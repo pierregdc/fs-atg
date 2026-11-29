@@ -1,8 +1,8 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.6 pour Antigravity : agent principal natif « france-student » (App & CLI), délégation directe sur disque avec /undo, Chat, Web Search, Canvas Live, tri des modèles fort → faible, mémoire projet FRST.md/FRSTCLI.md, compaction serveur, protection budget stricte à 0 % (hors-quota Mistral uniquement, aucun repli vers un modèle à quota), bridge local Gemini API / OpenAI (fs_bridge.mjs) pour le /model d'Antigravity CLI et le SDK Python, panneau mat épuré avec option Liquid Glass, + Computer Use et Sequential Thinking.",
-  "version": "2.6.0",
+  "description": "Orchestrateur France Student v2.6.1 pour Antigravity : agent principal natif « france-student » (App & CLI), Computer Use autonome (vison JPEG + viseur rouge + OCR WinRT + UWP), Auto-Updater GitHub, installateurs multi-PC, délégation directe sur disque avec /undo, Web Search, Canvas Live, Média/HyperFrames, tri des modèles fort → faible et hors-quota Mistral strict à 0 %.",
+  "version": "2.6.1",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour créer ou modifier directement ce module avec France Student",
