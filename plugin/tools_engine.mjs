@@ -638,12 +638,117 @@ export function fitToolOutputs(results, perResult = 32_000, total = 96_000) {
   return fitted;
 }
 
+/** Loads safe PostToolUse hooks from .frst/settings.json or .fsatg/settings.json (compatible with project-frstcli / Claude Code). */
+function loadPostToolUseHooks(workspaceRoot) {
+  if (!workspaceRoot) return [];
+  const candidates = [
+    join(workspaceRoot, '.fsatg', 'settings.json'),
+    join(workspaceRoot, '.frst', 'settings.json'),
+  ];
+  const out = [];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf-8').replace(/^\uFEFF/, ''));
+      const rawHooks = parsed?.hooks?.PostToolUse;
+      if (!Array.isArray(rawHooks)) continue;
+      for (const h of rawHooks) {
+        if (!h || typeof h !== 'object') continue;
+        if (typeof h.command === 'string' && h.command.trim()) {
+          out.push({ matcher: h.matcher || '', glob: h.glob || '', command: h.command.trim(), timeout: Number(h.timeout) || 30 });
+        } else if (Array.isArray(h.hooks)) {
+          for (const sub of h.hooks) {
+            if (sub?.type === 'command' && typeof sub.command === 'string' && sub.command.trim()) {
+              out.push({ matcher: h.matcher || '', glob: sub.glob || h.glob || '', command: sub.command.trim(), timeout: Number(sub.timeout || h.timeout) || 30 });
+            }
+          }
+        }
+      }
+    } catch { /* ignore invalid settings.json */ }
+  }
+  return out;
+}
+
+function matchGlobSimple(relPath, pattern) {
+  if (!pattern) return true;
+  const rx = new RegExp('^' + String(pattern).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*').replace(/\?/g, '.') + '$', 'i');
+  return rx.test(relPath) || rx.test(basename(relPath));
+}
+
 /** Creates an isolated, permission-enforced workspace tool runner for one delegation job. */
 export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', jobId = null, onMutation, onCommand }) {
   const freshness = new FreshnessTracker();
   const mutations = new Map();
   const commandsRun = [];
+  const todoItems = [];
   const allowedTools = new Set(toolsForPermissionMode(permissionMode));
+
+  async function runMatchingPostHooks(toolName, relPath) {
+    if (permissionMode !== 'full') return '';
+    const hooks = loadPostToolUseHooks(workspaceRoot);
+    if (!hooks.length) return '';
+    const reports = [];
+    for (const h of hooks) {
+      if (h.matcher) {
+        try { if (!new RegExp(h.matcher, 'i').test(toolName)) continue; } catch { continue; }
+      }
+      if (!matchGlobSimple(relPath, h.glob)) continue;
+      const expanded = h.command.replace(/\{file\}/g, relPath);
+      try {
+        const policy = evaluateCommandPolicy(expanded, '.', workspaceRoot);
+        const timeout = Math.min(60_000, Math.max(1_000, Number(h.timeout || 30) * 1000));
+        let target = policy.prog;
+        let args = policy.args;
+        if (process.platform === 'win32' && (policy.baseProg === 'npm' || policy.baseProg === 'npx')) {
+          const cli = findNodePackageCli(policy.baseProg);
+          if (cli) { target = cli.file; args = [cli.cli, ...policy.args]; }
+        }
+        let code = 0;
+        let text = '';
+        try {
+          const { stdout, stderr } = await execFileAsync(target, args, { cwd: policy.cwd, shell: false, windowsHide: true, timeout, maxBuffer: 512 * 1024, env: safeChildEnv() });
+          text = [stdout, stderr].filter(Boolean).join('\n');
+        } catch (err) {
+          code = Number.isInteger(err?.code) ? err.code : 1;
+          text = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n');
+        }
+        reports.push(`[PostToolUse hook exit=${code}] ${expanded}\n${clipText(redactSecrets(text.trim() || '(ok)'), 2000)}`);
+      } catch (err) {
+        reports.push(`[PostToolUse hook refusé] ${err?.message ?? err}`);
+      }
+    }
+    return reports.length ? '\n' + reports.join('\n') : '';
+  }
+
+  function runVirtualTodo(rawCmd) {
+    const rest = rawCmd.replace(/^todo\s*/i, '').trim();
+    const renderTodo = () => todoItems.length
+      ? todoItems.map((it, i) => `${i + 1}. [${it.status === 'done' ? 'x' : (it.status === 'in_progress' ? '~' : ' ')}] ${it.text}`).join('\n')
+      : '(liste todo vide)';
+    if (!rest || /^list$/i.test(rest)) return renderTodo();
+    if (/^clear$/i.test(rest)) { todoItems.length = 0; return 'Liste todo vidée.'; }
+    const setM = /^set\s+([\s\S]+)$/i.exec(rest);
+    if (setM) {
+      todoItems.length = 0;
+      const items = [...setM[1].matchAll(/"([^"]+)"|'([^']+)'|(\S+)/g)].map((m) => m[1] || m[2] || m[3]).filter(Boolean);
+      items.forEach((t) => todoItems.push({ text: t, status: 'pending' }));
+      return renderTodo();
+    }
+    const addM = /^add\s+([\s\S]+)$/i.exec(rest);
+    if (addM) {
+      todoItems.push({ text: addM[1].replace(/^["']|["']$/g, '').trim(), status: 'pending' });
+      return renderTodo();
+    }
+    const stateM = /^(start|done|reset)\s+(\d+)$/i.exec(rest);
+    if (stateM) {
+      const idx = Number(stateM[2]) - 1;
+      if (idx < 0 || idx >= todoItems.length) throw new Error(`Tâche todo #${stateM[2]} introuvable.`);
+      const act = stateM[1].toLowerCase();
+      todoItems[idx].status = act === 'done' ? 'done' : (act === 'start' ? 'in_progress' : 'pending');
+      return renderTodo();
+    }
+    throw new Error('Syntaxe todo : todo list | todo set "a" "b" | todo add "..." | todo start <n> | todo done <n> | todo clear');
+  }
 
   function recordMutation(rel, info) {
     const prev = mutations.get(rel);
@@ -848,26 +953,13 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
   }
 
   async function runShellSafe({ command, cwd, timeout_ms }) {
-    // Virtual in-process bridge (inspired by project-frstcli): lets delegated France Student models
-    // call any enabled Hub MCP server directly via `mcp-call <connectorId> <toolName> [jsonArgs]`.
     const rawCmd = String(command || '').trim();
-    if (/^mcp-call\b/i.test(rawCmd)) {
-      const m = /^mcp-call\s+([\w.\-]+)\s+([\w.\-:\/]+)(?:\s+([\s\S]+))?$/i.exec(rawCmd);
-      if (!m) throw new Error('Syntaxe : mcp-call <serveur> <outil> [jsonArgs]');
-      const [, connectorId, toolName, jsonPart] = m;
-      let toolArgs = {};
-      if (jsonPart && jsonPart.trim()) {
-        try { toolArgs = JSON.parse(jsonPart.trim()); }
-        catch { throw new Error('Arguments JSON invalides pour mcp-call.'); }
-      }
-      const t0 = Date.now();
-      const { executeMcpHubAction } = await import('./mcp_hub.mjs');
-      const res = await executeMcpHubAction({ action: 'call', connectorId, toolName, toolArgs, workspaceRoot });
-      const durationMs = Date.now() - t0;
-      const digested = redactSecrets(digestCommandOutput(JSON.stringify(res, null, 2), 12_000));
-      commandsRun.push({ command: rawCmd.slice(0, 140), exitCode: res?.ok === false ? 1 : 0, durationMs });
+    // Virtual in-process `todo` checklist (project-frstcli parity — zero shell)
+    if (/^todo(?:\s|$)/i.test(rawCmd)) {
+      const out = runVirtualTodo(rawCmd);
+      commandsRun.push({ command: rawCmd.slice(0, 140), exitCode: 0, durationMs: 0 });
       onCommand?.([...commandsRun]);
-      return `exit=${res?.ok === false ? 1 : 0} (${durationMs}ms)\n${digested}`;
+      return `exit=0 (0ms)\n${out}`;
     }
 
     const policy = evaluateCommandPolicy(command, cwd, workspaceRoot);
@@ -926,8 +1018,18 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
           case 'list_directory': output = runListDirectory(args); break;
           case 'read_file': output = runReadFile(args); break;
           case 'search_files': output = runSearchFiles(args); break;
-          case 'edit_file': output = runEditFile(args); break;
-          case 'write_file': output = runWriteFile(args); break;
+          case 'edit_file': {
+            output = runEditFile(args);
+            const hookOut = await runMatchingPostHooks('edit_file', resolveWorkspacePath(workspaceRoot, args.path).rel);
+            if (hookOut) output += hookOut;
+            break;
+          }
+          case 'write_file': {
+            output = runWriteFile(args);
+            const hookOut = await runMatchingPostHooks('write_file', resolveWorkspacePath(workspaceRoot, args.path).rel);
+            if (hookOut) output += hookOut;
+            break;
+          }
           case 'run_command': output = await runShellSafe(args); break;
           default: throw new Error(`Outil inconnu : ${call.name}`);
         }

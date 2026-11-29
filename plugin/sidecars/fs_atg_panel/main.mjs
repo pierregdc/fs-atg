@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import {
@@ -16,7 +16,6 @@ import {
   buildReasoningDirective,
   clearGlobalCooldown,
   compactChatContext,
-  controlDeskDock,
   enrichModelsCatalog,
   estimateAntigravityJobSavings,
   estimateTokens,
@@ -31,8 +30,10 @@ import {
   getModelTelemetry,
   globalSlotStatus,
   groupModelsByTier,
+  isQuotaExemptModel,
   loadModelPoliciesFile,
   loadState,
+  modelSupportsClientTools,
   normalizeProviderTokenUsage,
   normalizeReasoningEffort,
   normalizeTriggerMode,
@@ -51,7 +52,20 @@ import {
   syncAgentsRule,
   updateUserPersonalization,
   webAccessExpiresInMs,
+  HISTORY_LIMIT,
+  buildApprovalFields,
+  prepareVisionAttachments,
+  runAutonomousComputerLoop,
+  uploadFileToFs,
+  VISION_LIVE_INSTRUCTIONS,
 } from '../../fs_core.mjs';
+import {
+  applyGithubUpdate,
+  checkForGithubUpdate,
+  readLocalPluginVersion,
+  readUpdateMeta,
+} from '../../updater.mjs';
+import { executeMediaAction } from '../../media_tools.mjs';
 import { clearLogs, countRecentErrors, logEvent, readLogs } from '../../logger.mjs';
 import {
   cancelBrowserLogin,
@@ -76,20 +90,8 @@ import {
   undoLastChange,
 } from '../../tools_engine.mjs';
 import { executeComputerAction } from '../../computer_use.mjs';
-import { executeBrowserAction, getBrowserSessionStatus } from '../../browser_use.mjs';
-import { executeSystemAction } from '../../system_tools.mjs';
-import { MCP_HUB_CATEGORIES, MCP_HUB_CATALOG, allHubConnectors, executeMcpHubAction } from '../../mcp_hub.mjs';
-import {
-  executeArenaAction,
-  executeCanvasAction,
-  executeDataAction,
-  executeDocAction,
-  executeResearchAction,
-  executeScheduleAction,
-  executeVisionAction,
-  executeVoiceAction,
-  loadSchedules,
-} from '../../classic_ai_tools.mjs';
+import { executeCanvasAction } from '../../canvas_tools.mjs';
+import { executeThinkingAction, getThinkingSnapshot } from '../../thinking_tools.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -97,6 +99,11 @@ let state = loadState();
 let quotaCache = null;
 let modelCache = null;
 let catalogCache = null;
+let updateStatusCache = readUpdateMeta().lastResult || {
+  ok: true,
+  localVersion: readLocalPluginVersion(),
+  updateAvailable: false,
+};
 const jobs = new Map();
 const running = new Map();
 const queue = [];
@@ -116,7 +123,7 @@ const ROUTING_PROFILES = new Set(['auto', 'eco', 'fast', 'quality', 'security', 
 
 function profileState(st, profile) {
   const routingProfile = ROUTING_PROFILES.has(profile) ? profile
-    : (ROUTING_PROFILES.has(st.routingProfile) ? st.routingProfile : 'quality');
+    : (ROUTING_PROFILES.has(st.routingProfile) ? st.routingProfile : 'auto');
   return { ...st, routingProfile };
 }
 
@@ -144,9 +151,152 @@ function normalizeDelegation(task, requestedMode, requestedProfile, requestedPer
   return { task: directives.prompt, rawTask, executionMode, routingProfile, permissionMode, reasoningEffort };
 }
 
-async function preparePanelChat(st) {
+// ─── Ciblage explicite du projet (workspaceRoot) ─────────────────────────────
+// `lastWorkspaceRoot` reste le chemin mémorisé (compat). `workspaceRootConfirmed` indique qu'il a été
+// choisi explicitement (panneau ou fs_delegate MCP) : sans confirmation, aucune écriture silencieuse.
+const READ_ONLY_EXECUTION_MODES = new Set(['plan', 'patch', 'dry-run']);
+
+/** Erreur API portant un statut HTTP et un corps `{ ok: false, error, code, ... }`. */
+class ApiError extends Error {
+  constructor(status, code, message, extra = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.statusCode = status;
+    this.code = code;
+    this.ok = false;
+    Object.assign(this, extra);
+  }
+}
+
+const WORKSPACE_REASONS = {
+  not_absolute: 'le chemin doit être absolu (ex. C:\\Users\\moi\\projet)',
+  not_found: 'le dossier est introuvable',
+  not_directory: 'ce chemin n’est pas un dossier',
+  invalid: 'chemin invalide',
+};
+
+/** Valide un chemin de workspace : absolu, existant, dossier. Ne lève jamais. */
+function inspectWorkspacePath(raw) {
+  const input = String(raw ?? '').trim().replace(/^"(.*)"$/, '$1').trim();
+  if (!input) return { input: '', root: '', valid: false, reason: 'empty' };
+  if (input.includes('\0')) return { input, root: '', valid: false, reason: 'invalid' };
+  if (!isAbsolute(input)) return { input, root: '', valid: false, reason: 'not_absolute' };
+  const root = resolve(input);
+  try {
+    if (!statSync(root).isDirectory()) return { input, root: '', valid: false, reason: 'not_directory' };
+  } catch {
+    return { input, root: '', valid: false, reason: 'not_found' };
+  }
+  return { input, root, valid: true, reason: null };
+}
+
+/** Vrai si la demande peut écrire sur disque (acceptEdits/full, hors /plan, /patch, /dry-run, outils locaux actifs). */
+function isWriteRequested(permissionMode, executionMode, useClientTools = true) {
+  const perm = PERMISSION_MODES.includes(permissionMode) ? permissionMode : 'acceptEdits';
+  if (useClientTools === false) return false;
+  if (READ_ONLY_EXECUTION_MODES.has(executionMode)) return false;
+  return perm === 'acceptEdits' || perm === 'full';
+}
+
+/** Vue publique du workspace mémorisé (exposée par /api/state, /api/settings, /api/workspace). */
+function workspaceView(st, { permissionMode, useClientTools } = {}) {
+  const stored = String(st?.lastWorkspaceRoot || '').trim();
+  const info = stored ? inspectWorkspacePath(stored) : null;
+  const valid = Boolean(info?.valid);
+  const confirmed = valid && st?.workspaceRootConfirmed === true;
+  const writeMode = isWriteRequested(
+    permissionMode ?? st?.permissionMode,
+    undefined,
+    useClientTools ?? (st?.useClientTools !== false),
+  );
+  return {
+    workspaceRoot: stored || null,
+    workspaceName: stored ? (basename(stored.replace(/[\\/]+$/, '')) || stored) : null,
+    workspaceRootValid: valid,
+    workspaceRootConfirmed: confirmed,
+    workspaceRootSource: confirmed ? (st?.workspaceRootSource || 'panel') : null,
+    workspaceRootConfirmedAt: confirmed ? (st?.workspaceRootConfirmedAt ?? null) : null,
+    workspaceWriteBlocked: writeMode && !confirmed,
+  };
+}
+
+function persistWorkspace(st, root, source = 'panel') {
+  st.lastWorkspaceRoot = root;
+  st.workspaceRootConfirmed = true;
+  st.workspaceRootSource = source;
+  st.workspaceRootConfirmedAt = Date.now();
+}
+
+function clearWorkspace(st) {
+  st.lastWorkspaceRoot = null;
+  delete st.workspaceRootConfirmed;
+  delete st.workspaceRootSource;
+  delete st.workspaceRootConfirmedAt;
+}
+
+/** Applique un `workspaceRoot` reçu du panneau sur `st` (chaîne vide/null = effacer). Lève ApiError 400 si invalide. */
+function applyWorkspaceUpdate(st, raw, source = 'panel') {
+  if (raw === null || String(raw).trim() === '') {
+    clearWorkspace(st);
+    return false;
+  }
+  const info = inspectWorkspacePath(raw);
+  if (!info.valid) {
+    throw new ApiError(400, 'WORKSPACE_INVALID', `Workspace invalide : ${WORKSPACE_REASONS[info.reason] || WORKSPACE_REASONS.invalid}.`, {
+      workspaceRoot: info.input,
+      reason: info.reason,
+    });
+  }
+  persistWorkspace(st, info.root, source);
+  return true;
+}
+
+/**
+ * Détermine le workspace cible d'une demande.
+ * - `workspaceRoot` explicite : doit être valide (sinon 400), considéré comme confirmé.
+ * - sinon : on n'utilise le chemin mémorisé que s'il a déjà été confirmé.
+ * - si `requireForWrite` et aucun workspace confirmé : 400 `WORKSPACE_REQUIRED` (jamais d'écriture silencieuse).
+ */
+function resolveTargetWorkspace(explicitRaw, st, { requireForWrite = false } = {}) {
+  const explicitInput = String(explicitRaw ?? '').trim();
+  if (explicitInput) {
+    const info = inspectWorkspacePath(explicitInput);
+    if (!info.valid) {
+      throw new ApiError(400, 'WORKSPACE_INVALID', `Workspace invalide : ${WORKSPACE_REASONS[info.reason] || WORKSPACE_REASONS.invalid}.`, {
+        workspaceRoot: info.input,
+        reason: info.reason,
+      });
+    }
+    return { root: info.root, explicit: true, confirmed: true };
+  }
+  const view = workspaceView(st);
+  if (view.workspaceRootValid && view.workspaceRootConfirmed) {
+    return { root: resolve(view.workspaceRoot), explicit: false, confirmed: true };
+  }
+  if (requireForWrite) {
+    const suggestion = view.workspaceRootValid ? view.workspaceRoot : null;
+    throw new ApiError(
+      400,
+      'WORKSPACE_REQUIRED',
+      suggestion
+        ? `Workspace non confirmé : renseigne ou confirme le dossier du projet (« ${suggestion} ») avant d’autoriser l’écriture, ou passe en mode Lecture / /plan.`
+        : 'Aucun workspace défini : renseigne le dossier du projet (chemin absolu) avant d’autoriser l’écriture, ou passe en mode Lecture / /plan.',
+      { writeRequested: true, workspaceRoot: view.workspaceRoot, suggestedWorkspaceRoot: suggestion },
+    );
+  }
+  return { root: view.workspaceRootValid ? resolve(view.workspaceRoot) : '', explicit: false, confirmed: false };
+}
+
+function panelModelKey(modelId) {
+  const m = String(modelId || '').trim().toLowerCase();
+  return m ? `panel::${m}` : 'panel';
+}
+
+async function preparePanelChat(st, modelId) {
   if (st.reuseChat === false) return undefined;
-  const chatId = st.directChats?.panel;
+  const fullKey = panelModelKey(modelId);
+  const chatId = st.directChats?.[fullKey];
   if (!chatId) return undefined;
   try {
     const context = await fetchChatContext(st, chatId);
@@ -157,7 +307,7 @@ async function preparePanelChat(st) {
     return chatId;
   } catch (e) {
     if (String(e?.message ?? e).includes('HTTP 404')) {
-      delete st.directChats.panel;
+      delete st.directChats[fullKey];
       saveState(st);
       return undefined;
     }
@@ -165,20 +315,22 @@ async function preparePanelChat(st) {
   }
 }
 
-function rememberPanelChat(chatId) {
+function rememberPanelChat(chatId, modelId) {
   if (!chatId) return;
   const st = loadState();
   if (st.reuseChat === false) return;
-  st.directChats = { ...(st.directChats || {}), panel: chatId };
+  const fullKey = panelModelKey(modelId);
+  st.directChats = { ...(st.directChats || {}), [fullKey]: chatId, panel: chatId };
   saveState(st);
 }
 
 async function panelSession(action = 'status') {
   state = loadState();
-  const chatId = state.directChats?.panel;
+  const panelKeys = Object.keys(state.directChats || {}).filter((k) => k === 'panel' || k.startsWith('panel::'));
+  const chatId = state.directChats?.panel || (panelKeys.length ? state.directChats[panelKeys[panelKeys.length - 1]] : undefined);
   if (action === 'new') {
-    if (chatId) {
-      delete state.directChats.panel;
+    if (panelKeys.length) {
+      for (const k of panelKeys) delete state.directChats[k];
       saveState(state);
     }
     logEvent('info', 'panel', 'session.new', 'Session du panneau réinitialisée.');
@@ -255,26 +407,63 @@ async function fetchQuota(force = false) {
   return quotaCache;
 }
 
+// Garde-fou : modelCache / catalogCache ne contiennent JAMAIS un résultat échoué ou vide.
+// Un échec transitoire ne remplace donc pas le dernier catalogue valide (l'onglet Modèles ne tombe plus à 0).
+const MODEL_CACHE_TTL_MS = 10 * 60_000;
+const MODEL_RETRY_DELAY_MS = 15_000; // anti-martelage uniquement : l'échec n'est pas mis en cache
+let modelRetryAt = 0;
+let catalogRetryAt = 0;
+
+function bundleIsUsable(bundle) {
+  return Boolean(bundle?.available && bundle.ids?.length);
+}
+
 async function fetchModels(force = false) {
   state = loadState();
   const credential = await apiCredentialStatus(state);
   if (!credential.configured) {
+    modelCache = null;
     return { ids: [], agentMap: new Map(), metaMap: new Map(), available: false, source: 'not-authenticated', at: Date.now() };
   }
-  if (!force && modelCache && Date.now() - modelCache.at < 10 * 60_000) return modelCache;
-  const bundle = await fetchAgentsAndModels(state);
-  modelCache = { ...bundle, at: Date.now() };
-  return modelCache;
+  if (!force && modelCache && Date.now() - modelCache.at < MODEL_CACHE_TTL_MS) return modelCache;
+  const failed = () => ({ ids: [], agentMap: new Map(), metaMap: new Map(), available: false, source: 'unavailable', at: Date.now() });
+  if (!force && Date.now() < modelRetryAt) return modelCache || failed();
+  let bundle = null;
+  let failure = null;
+  try {
+    bundle = await fetchAgentsAndModels(state);
+  } catch (error) {
+    failure = error;
+  }
+  if (bundleIsUsable(bundle)) {
+    modelCache = { ...bundle, at: Date.now() };
+    modelRetryAt = 0;
+    return modelCache;
+  }
+  modelRetryAt = Date.now() + MODEL_RETRY_DELAY_MS;
+  logEvent('warn', 'panel', 'models.refresh_failed', failure ? String(failure?.message ?? failure).slice(0, 220) : 'Liste de modèles vide ou indisponible : dernier catalogue valide conservé.', { hadCache: Boolean(modelCache) });
+  if (modelCache) return modelCache;
+  if (failure) throw failure;
+  return { ...failed(), source: bundle?.source ?? 'unavailable' };
 }
 
 async function fetchRawCatalog(force = false) {
   state = loadState();
   const credential = await apiCredentialStatus(state);
-  if (!credential.configured) return { models: [], at: Date.now() };
-  if (!force && catalogCache && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache;
-  const res = await fetchModelCatalog(state).catch(() => ({ models: [] }));
-  catalogCache = { models: res?.models || [], at: Date.now() };
-  return catalogCache;
+  if (!credential.configured) {
+    catalogCache = null;
+    return { models: [], at: Date.now() };
+  }
+  if (!force && catalogCache && Date.now() - catalogCache.at < MODEL_CACHE_TTL_MS) return catalogCache;
+  if (!force && Date.now() < catalogRetryAt) return catalogCache || { models: [], at: Date.now() };
+  const res = await fetchModelCatalog(state).catch(() => null);
+  if (Array.isArray(res?.models) && res.models.length) {
+    catalogCache = { models: res.models, at: Date.now() };
+    catalogRetryAt = 0;
+    return catalogCache;
+  }
+  catalogRetryAt = Date.now() + MODEL_RETRY_DELAY_MS;
+  return catalogCache || { models: [], at: Date.now() };
 }
 
 function publicView(j) {
@@ -286,6 +475,7 @@ function publicView(j) {
   return {
     jobId: j.id || j.jobId,
     id: j.id || j.jobId,
+    chatId: j.chatId ?? null,
     title: j.title,
     task: j.task || '',
     status: j.status,
@@ -323,6 +513,7 @@ function publicView(j) {
     generatedImages: j.generatedImages ?? [],
     canvasDocuments: j.canvasDocuments ?? [],
     canvasPreview: j.canvasPreview ?? null,
+    computerSteps: j.computerSteps ?? null,
     antigravitySavings: j.antigravitySavings ?? null,
   };
 }
@@ -353,11 +544,11 @@ function finishJob(job, status) {
   }
   const stored = {
     ...job,
-    response: String(job.response ?? '').slice(0, 30_000),
+    response: String(job.response ?? '').slice(0, 120_000),
     summary: String(job.summary ?? '').slice(0, 400),
     thoughts: (job.thoughts || []).slice(-12),
   };
-  state.history = [stored, ...(state.history || [])].slice(0, 20);
+  state.history = [stored, ...(state.history || []).filter((h) => String(h?.jobId || h?.id || '') !== String(job.id))].slice(0, HISTORY_LIMIT);
   saveState(state);
   pump();
 }
@@ -376,27 +567,37 @@ async function runJob(job) {
   try {
     state = profileState(loadState(), job.routingProfile);
     const q = await fetchQuota();
-    state = profileState(loadState(), job.routingProfile);
-    if (q?.remainingPct !== null && q?.remainingPct < state.cutoffPercent) {
-      throw new Error(`Coupe-circuit : il reste ${q.remainingPct.toFixed(0)} % (seuil ${state.cutoffPercent} %).`);
-    }
     const { ids, agentMap, metaMap } = await fetchModels();
     state = profileState(loadState(), job.routingProfile);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'deep');
     state.reasoningEffort = effectiveEffort;
-    const wsRoot = job.workspaceRoot || state.lastWorkspaceRoot || '';
+    const wsRoot = job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || '';
     const preUseTools = Boolean(state.useClientTools !== false && wsRoot && job.executionMode !== 'patch');
+    const hasImages = Boolean(job.attachScreenshot || job.imagePaths?.length || job.liveComputerMode);
     const route = pickModel(job.rawTask ?? job.task, ids, state, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
       workspaceRoot: wsRoot,
       useClientTools: preUseTools,
+      hasImages,
       webSearchMode: job.webSearchMode ?? null,
       canvasMode: job.canvasMode ?? null,
       imageGenMode: job.imageGenMode ?? null,
+      quotaRemainingPct: q?.remainingPct ?? null,
+      cutoffPercent: state.cutoffPercent ?? 15,
     });
+    if (route.quotaBypass) {
+      job.thoughts.push(`Budget chat (${q?.remainingPct?.toFixed?.(0) ?? 0} %) : bascule hors-quota sur ${route.model}.`);
+    }
     if (route.needsApproval) {
-      throw new Error(`Confirmation requise avant d'utiliser ${route.model} (« À demander »).`);
+      // Sécurité : ne jamais transformer « À demander » en erreur technique.
+      job.model = route.model;
+      job.routeReason = route.reason;
+      Object.assign(job, buildApprovalFields(route, state));
+      job.approvalPrompt = job.rawTask ?? job.task;
+      job.summary = job.approvalMessage;
+      finishJob(job, 'needs_approval');
+      return;
     }
     job.model = route.model;
     job.routeReason = route.reason;
@@ -406,6 +607,7 @@ async function runJob(job) {
     job.reasoningEffort = route.reasoningEffort ?? effectiveEffort;
     job.triggeredCapabilities = {
       intent: route.intent || 'general',
+      specialty: route.specialty || null,
       webSearch: Boolean(route.enableWebSearch),
       canvas: Boolean(route.enableCanvas),
       imageGen: Boolean(route.enableImageGen),
@@ -413,6 +615,7 @@ async function runJob(job) {
     job.contextMode = 'minimal';
 
     const useTools = Boolean(
+      modelSupportsClientTools(route.model) &&
       state.useClientTools !== false &&
       wsRoot &&
       job.executionMode !== 'patch' &&
@@ -431,8 +634,8 @@ async function runJob(job) {
 
     logEvent('info', 'panel', 'panel.job.start', `Démarrage job panneau ${job.id} (${route.model}).`, { jobId: job.id, model: route.model, tools: clientTools.length, reasoningEffort: job.reasoningEffort, triggers: job.triggeredCapabilities });
 
-    const usePersistent = job.executionMode !== 'plan' && job.executionMode !== 'dry-run';
-    const chatId = usePersistent ? await preparePanelChat(state) : undefined;
+    const usePersistent = job.executionMode !== 'dry-run' && state.reuseChat !== false;
+    const chatId = usePersistent ? await preparePanelChat(state, route.model) : undefined;
     if (chatId) job.chatId = chatId;
 
     let finalPrompt = route.prompt;
@@ -441,6 +644,21 @@ async function runJob(job) {
       const annex = buildTurn1Annex(wsRoot, { includeShortContext: Boolean(clientTools.length) });
       if (annex) finalPrompt += `\n\n${annex}`;
     }
+    let visionFileIds = [];
+    if (job.attachScreenshot || job.imagePaths?.length) {
+      const vision = await prepareVisionAttachments({
+        job: { ...job, workspaceRoot: wsRoot || job.workspaceRoot },
+        state,
+        permissionMode: job.permissionMode || state.permissionMode || 'acceptEdits',
+        executeComputerAction,
+        uploadFile: uploadFileToFs,
+        onThought: (t) => { job.thoughts.push(t); job.thoughts = job.thoughts.slice(-20); },
+      });
+      visionFileIds = vision.fileIds;
+      job.attachedFiles = vision.fileIds.length;
+    }
+    const visionLive = Boolean(job.liveComputerMode || visionFileIds.length);
+    const visionSuffix = visionLive ? VISION_LIVE_INSTRUCTIONS : '';
     job.inputEstimateTokens = estimateTokens(finalPrompt);
 
     job.thoughts.push('En attente d’un créneau France Student partagé.');
@@ -451,14 +669,72 @@ async function runJob(job) {
     let liveText = '';
     let result;
     try {
+      if (job.liveComputerMode && job.permissionMode !== 'plan') {
+        const screenIdx = Number.isInteger(job.screenIndex) ? job.screenIndex : (Number(state.selectedScreenIndex ?? 0) || 0);
+        const loopRes = await runAutonomousComputerLoop({
+          state,
+          goal: route.prompt,
+          model: route.model,
+          chatId,
+          screenIndex: screenIdx,
+          maxSteps: job.maxComputerSteps || 6,
+          permissionMode: job.permissionMode || state.permissionMode || 'acceptEdits',
+          reasoningEffort: job.reasoningEffort || 'standard',
+          signal: ac.signal,
+          executeComputerAction,
+          uploadFile: uploadFileToFs,
+          streamTurn: (req) => streamGenerationWithRefusalFallback({
+            state,
+            model: req.model,
+            approvedModel: job.approveModel || null,
+            availableModels: ids,
+            quotaBypass: Boolean(route.quotaBypass),
+            quotaRemainingPct: q?.remainingPct ?? null,
+            agentMap,
+            instructions: req.instructions,
+            prompt: req.prompt,
+            fileIds: req.fileIds,
+            chatId: req.chatId,
+            enableWebSearch: false,
+            signal: req.signal,
+            onChatId: (cid) => { job.chatId = cid; },
+            onText: (d) => {
+              job.receivedChars += d.length;
+              liveText += d;
+              job.summary = `[Computer Use] ${liveText.slice(-260)}`;
+            },
+          }),
+          onThought: (t) => { job.thoughts.push(t); job.thoughts = job.thoughts.slice(-20); },
+          onStep: (s) => {
+            job.computerSteps = [...(job.computerSteps || []), s];
+            job.toolTurns = job.computerSteps.length;
+          },
+        });
+        flushThought();
+        job.chatId = loopRes.chatId ?? job.chatId;
+        job.model = loopRes.model ?? job.model;
+        if (usePersistent && loopRes.chatId) rememberPanelChat(loopRes.chatId, job.model || route.model);
+        job.computerSteps = loopRes.steps;
+        job.toolTurns = loopRes.stepsCount;
+        job.response = String(loopRes.text || '').slice(0, 160_000);
+        job.summary = job.response.slice(0, 400);
+        quotaCache = null;
+        void fetchQuota(true).catch(() => null);
+        finishJob(job, 'done');
+        return;
+      }
       try {
         result = await streamGenerationWithRefusalFallback({
           state,
           model: route.model,
           approvedModel: job.approveModel || null,
           availableModels: ids,
+          quotaBypass: Boolean(route.quotaBypass),
+          quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
-          instructions: panelInstructions(job.executionMode, { useTools: clientTools.length > 0, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }),
+          instructions: panelInstructions(job.executionMode, { useTools: clientTools.length > 0, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+          fallbackInstructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+          fileIds: visionFileIds,
           prompt: finalPrompt,
           chatId,
           clientTools,
@@ -516,8 +792,11 @@ async function runJob(job) {
             model: route.model,
             approvedModel: job.approveModel || null,
             availableModels: ids,
+            quotaBypass: Boolean(route.quotaBypass),
+            quotaRemainingPct: q?.remainingPct ?? null,
             agentMap,
-            instructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }),
+            instructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+            fileIds: visionFileIds,
             prompt: route.prompt,
             chatId: undefined,
             clientTools: [],
@@ -545,8 +824,8 @@ async function runJob(job) {
     }
     flushThought();
     job.chatId = result.chatId ?? job.chatId;
-    if (usePersistent && result.chatId) rememberPanelChat(result.chatId);
     job.model = result.model ?? job.model;
+    if (usePersistent && result.chatId) rememberPanelChat(result.chatId, job.model || route.model);
     job.refusals = result.refusals ?? job.refusals ?? [];
     job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
     job.toolTurns = result.toolTurns ?? 0;
@@ -561,7 +840,7 @@ async function runJob(job) {
       localPromptEstimateTokens: job.inputEstimateTokens,
       providerUsage: normalizeProviderTokenUsage(result.usage),
     };
-    job.response = String(result.text ?? '').trim().slice(0, 30_000);
+    job.response = String(result.text ?? '').trim().slice(0, 160_000);
     if ((route.enableCanvas || job.canvasDocuments.length) && job.response) {
       const nativeVisual = job.canvasDocuments.find((d) => ['html', 'svg', 'mermaid'].includes(String(d.kind || '').toLowerCase()));
       const htmlMatch = !nativeVisual ? /```html\s*\n([\s\S]+?)```/i.exec(job.response) : null;
@@ -595,6 +874,10 @@ async function runJob(job) {
     else {
       job.refusals = e.refusals ?? job.refusals ?? [];
       job.attemptedModels = e.attemptedModels ?? job.attemptedModels;
+      if (e?.blockedModel) {
+        job.model = e.model || job.explicitModel || job.model;
+        job.blockedModel = true;
+      }
       job.error = e.message;
       finishJob(job, 'error');
     }
@@ -612,7 +895,10 @@ function pump() {
 
 const app = new SidecarApp();
 
-app.page('/', () => readFileSync(join(__dirname, 'index.html'), 'utf-8'));
+app.page('/', () => new Response(readFileSync(join(__dirname, 'index.html'), 'utf-8'), {
+  contentType: 'text/html; charset=utf-8',
+  headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+}));
 app.page('/favicon.ico', () => new Response(readFileSync(join(__dirname, 'favicon.ico')), { contentType: 'image/x-icon' }));
 
 app.api('/api/state', async () => {
@@ -640,7 +926,9 @@ app.api('/api/state', async () => {
   const wsRoot = state.lastWorkspaceRoot || '';
   const permMode = PERMISSION_MODES.includes(state.permissionMode) ? state.permissionMode : 'acceptEdits';
   const useClientTools = state.useClientTools !== false;
+  const wsView = workspaceView(state, { permissionMode: permMode, useClientTools });
   return {
+    uiMtime: (() => { try { return Math.round(statSync(join(__dirname, 'index.html')).mtimeMs); } catch { return 0; } })(),
     hasKey: credential.configured === true,
     credential,
     authLogin: getBrowserLoginStatus(),
@@ -648,22 +936,36 @@ app.api('/api/state', async () => {
     cooldown: getGlobalCooldown(state),
     cutoff: state.cutoffPercent,
     mode: state.mode,
-    routingProfile: ROUTING_PROFILES.has(state.routingProfile) ? state.routingProfile : 'quality',
+    routingProfile: ROUTING_PROFILES.has(state.routingProfile) ? state.routingProfile : 'auto',
     permissionMode: permMode,
     useClientTools,
     computerUseEnabled: state.computerUseEnabled !== false,
+    selectedScreenIndex: Number(state.selectedScreenIndex ?? 0),
+    liveComputerMode: Boolean(state.liveComputerMode),
+    canvasEnabled: state.canvasMode !== 'off',
+    deepThinkingEnabled: state.deepThinkingEnabled !== false,
+    mediaToolsEnabled: state.mediaToolsEnabled !== false,
+    thinkingSummary: getThinkingSnapshot(),
     webSearchMode: normalizeTriggerMode(state.webSearchMode ?? (state.enableWebSearch === false ? 'off' : 'auto'), 'auto'),
     canvasMode: normalizeTriggerMode(state.canvasMode ?? 'on', 'on'),
     imageGenMode: normalizeTriggerMode(state.imageGenMode ?? 'auto', 'auto'),
     smartRouting: state.smartRouting !== false,
-    browserSession: getBrowserSessionStatus(),
-    mcpHub: {
-      total: MCP_HUB_CATALOG.length,
-      categories: MCP_HUB_CATEGORIES,
-      connectors: allHubConnectors(),
-    },
-    schedules: loadSchedules(),
+    opusEconomyGuard: state.opusEconomyGuard !== false,
+    specialtyRouting: state.specialtyRouting !== false,
+    compactUi: Boolean(state.compactUi),
+    liquidGlass: state.liquidGlass !== false,
     lastWorkspaceRoot: wsRoot || null,
+    // Projet ciblé : chemin, validité (dossier existant), confirmation explicite, source et blocage d'écriture.
+    ...wsView,
+    workspace: {
+      root: wsView.workspaceRoot,
+      name: wsView.workspaceName,
+      valid: wsView.workspaceRootValid,
+      confirmed: wsView.workspaceRootConfirmed,
+      source: wsView.workspaceRootSource,
+      confirmedAt: wsView.workspaceRootConfirmedAt,
+      writeBlocked: wsView.workspaceWriteBlocked,
+    },
     undoEntries: wsRoot ? listUndoEntries(wsRoot, 15) : [],
     projectMemory: getProjectMemory(wsRoot),
     autoDelegate: state.autoDelegate !== false,
@@ -696,8 +998,12 @@ app.api('/api/state', async () => {
     antigravityQuota: ANTIGRAVITY_QUOTA_VISIBILITY,
     antigravitySavings: state.antigravitySavings ?? { jobsOffloaded: 0, turnsSavedEst: 0, inputTokensSavedEst: 0, outputTokensSavedEst: 0, totalTokensSavedEst: 0 },
     recentErrors: countRecentErrors(),
+    updateStatus: updateStatusCache,
+    directChats: state.directChats || {},
     active: [...localActive, ...mcpActive],
-    history: (state.history || []).map((h) => (h.jobId ? h : publicView(h))),
+    history: (state.history || [])
+      .filter((h) => !/^fs_/i.test(String(h?.model || '')))
+      .map((h) => (h.jobId ? h : publicView(h))),
   };
 }, 'GET');
 
@@ -805,6 +1111,10 @@ app.api('/api/auth/login-cancel', () => ({ ok: true, authLogin: cancelBrowserLog
 
 app.api('/api/settings', (data) => {
   state = loadState();
+  // Ciblage du projet : validé en premier pour ne rien modifier si le chemin est refusé (400).
+  if (data && Object.prototype.hasOwnProperty.call(data, 'workspaceRoot')) {
+    applyWorkspaceUpdate(state, data.workspaceRoot, 'panel');
+  }
   if (data.mode === 'eco' || data.mode === 'fast') state.mode = data.mode;
   if (ROUTING_PROFILES.has(data.routingProfile)) state.routingProfile = data.routingProfile;
   if (typeof data.autoDelegate === 'boolean') {
@@ -819,18 +1129,45 @@ app.api('/api/settings', (data) => {
   if (typeof data.computerUseEnabled === 'boolean') {
     state.computerUseEnabled = data.computerUseEnabled;
   }
+  if (typeof data.deepThinkingEnabled === 'boolean') {
+    state.deepThinkingEnabled = data.deepThinkingEnabled;
+  }
   if (data.webSearchMode !== undefined) {
     state.webSearchMode = normalizeTriggerMode(data.webSearchMode, 'auto');
     state.enableWebSearch = state.webSearchMode !== 'off';
   }
   if (data.canvasMode !== undefined) {
     state.canvasMode = normalizeTriggerMode(data.canvasMode, 'auto');
+  } else if (typeof data.canvasEnabled === 'boolean') {
+    state.canvasMode = data.canvasEnabled ? (state.canvasMode && state.canvasMode !== 'off' ? state.canvasMode : 'on') : 'off';
+  }
+  if (data.selectedScreenIndex !== undefined && data.selectedScreenIndex !== null && data.selectedScreenIndex !== '') {
+    const si = Number(data.selectedScreenIndex);
+    if (Number.isInteger(si) && si >= 0 && si <= 16) state.selectedScreenIndex = si;
+  }
+  if (typeof data.liveComputerMode === 'boolean') {
+    state.liveComputerMode = data.liveComputerMode;
   }
   if (data.imageGenMode !== undefined) {
     state.imageGenMode = normalizeTriggerMode(data.imageGenMode, 'auto');
   }
   if (typeof data.smartRouting === 'boolean') {
     state.smartRouting = data.smartRouting;
+  }
+  if (typeof data.mediaToolsEnabled === 'boolean') {
+    state.mediaToolsEnabled = data.mediaToolsEnabled;
+  }
+  if (typeof data.opusEconomyGuard === 'boolean') {
+    state.opusEconomyGuard = data.opusEconomyGuard;
+  }
+  if (typeof data.specialtyRouting === 'boolean') {
+    state.specialtyRouting = data.specialtyRouting;
+  }
+  if (typeof data.compactUi === 'boolean') {
+    state.compactUi = data.compactUi;
+  }
+  if (typeof data.liquidGlass === 'boolean') {
+    state.liquidGlass = data.liquidGlass;
   }
   if (typeof data.autoDelegate === 'boolean' || PERMISSION_MODES.includes(data.permissionMode)) {
     syncAgentsRule(state.autoDelegate !== false, state.permissionMode);
@@ -880,27 +1217,43 @@ app.api('/api/settings', (data) => {
     permissionMode: state.permissionMode || 'acceptEdits',
     modelPolicies: state.modelPolicies || {},
     blockedModels: state.blockedModels || [],
+    ...workspaceView(state),
   };
+});
+
+// Définit, confirme ou efface explicitement le projet ciblé : { workspaceRoot: "C:\\chemin\\projet" } (vide/null = effacer).
+app.api('/api/workspace', (data) => {
+  state = loadState();
+  if (!data || !Object.prototype.hasOwnProperty.call(data, 'workspaceRoot')) {
+    throw new ApiError(400, 'WORKSPACE_MISSING_FIELD', 'Champ workspaceRoot manquant.');
+  }
+  const set = applyWorkspaceUpdate(state, data.workspaceRoot, 'panel');
+  saveState(state);
+  logEvent('info', 'panel', set ? 'workspace.set' : 'workspace.clear', set ? `Workspace ciblé : ${state.lastWorkspaceRoot}` : 'Workspace effacé.');
+  return { ok: true, ...workspaceView(state) };
 });
 
 app.api('/api/computer', async (data) => {
   state = loadState();
-  return await executeComputerAction(data, {
+  const params = { ...(data || {}) };
+  if (params.action === 'screenshot' && params.screenIndex === undefined && !params.deviceName && !params.region && !params.windowTitle) {
+    params.screenIndex = Number(state.selectedScreenIndex ?? 0) || 0;
+  }
+  return await executeComputerAction(params, {
     permissionMode: state.permissionMode || 'acceptEdits',
     computerUseEnabled: state.computerUseEnabled !== false,
   });
 });
 
-app.api('/api/browser', async (data) => await executeBrowserAction(data));
-
-app.api('/api/system', async (data) => await executeSystemAction(data));
-
-app.api('/api/mcp-hub', async (data) => {
+app.api('/api/thinking', async (data) => {
   state = loadState();
-  return await executeMcpHubAction({
-    ...data,
-    workspaceRoot: data?.workspaceRoot || state.lastWorkspaceRoot || '',
+  return await executeThinkingAction(data, {
+    deepThinkingEnabled: state.deepThinkingEnabled !== false,
   });
+});
+
+app.api('/api/canvas', async (data) => {
+  return await executeCanvasAction(data);
 });
 
 app.api('/api/fs-personalization', async (data) => {
@@ -937,7 +1290,7 @@ app.api('/api/chats', async (data) => {
     saveState(state);
     return { ok: true, chatId: String(data.chatId), message: 'Conversation reprise sur le panneau.' };
   }
-  const res = await fsJson(state, 'GET', '/chats');
+  const res = await fsJson(state, 'GET', '/chats?limit=20');
   const list = Array.isArray(res) ? res : (res?.data || res?.items || res?.chats || []);
   return { ok: true, chats: list.slice(0, 20), activePanelChatId: state.directChats?.panel || null };
 });
@@ -946,26 +1299,6 @@ app.api('/api/token-activity', async () => {
   state = loadState();
   const res = await fsJson(state, 'GET', '/user/tokenusage');
   return { ok: true, activity: res };
-});
-
-app.api('/api/deskdock', async (data) => {
-  state = loadState();
-  return await controlDeskDock(state, data?.action || 'status');
-});
-
-app.api('/api/classic-ai', async (data) => {
-  state = loadState();
-  const tool = String(data?.tool || '').trim().toLowerCase();
-  const payload = { ...data, workspaceRoot: data?.workspaceRoot || state.lastWorkspaceRoot || '' };
-  if (tool === 'data') return await executeDataAction(payload);
-  if (tool === 'research') return await executeResearchAction(payload);
-  if (tool === 'canvas') return await executeCanvasAction(payload);
-  if (tool === 'vision') return await executeVisionAction(payload);
-  if (tool === 'arena') return await executeArenaAction(payload);
-  if (tool === 'doc') return await executeDocAction(payload);
-  if (tool === 'voice') return await executeVoiceAction(payload);
-  if (tool === 'schedule') return await executeScheduleAction(payload);
-  throw new Error(`Outil classic-ai inconnu : "${tool}".`);
 });
 
 app.api('/api/undo/diff', (data) => {
@@ -991,6 +1324,7 @@ app.api('/api/config/export', () => {
       reasoningEffort: state.reasoningEffort,
       cutoffPercent: state.cutoffPercent,
       maxParallel: state.maxParallel,
+      liquidGlass: state.liquidGlass !== false,
       tiers: state.tiers,
       allowedModels: state.allowedModels || [],
       blockedModels: state.blockedModels || [],
@@ -1022,6 +1356,7 @@ app.api('/api/config/import', (data) => {
   if (cfg.reasoningEffort !== undefined) { state.reasoningEffort = normalizeReasoningEffort(cfg.reasoningEffort, state.reasoningEffort || 'deep'); applied.push('reasoningEffort'); }
   if (typeof cfg.cutoffPercent === 'number') { state.cutoffPercent = Math.max(0, Math.min(90, cfg.cutoffPercent)); applied.push('cutoffPercent'); }
   if (typeof cfg.maxParallel === 'number') { state.maxParallel = Math.max(1, Math.min(6, cfg.maxParallel)); applied.push('maxParallel'); }
+  if (typeof cfg.liquidGlass === 'boolean') { state.liquidGlass = cfg.liquidGlass; applied.push('liquidGlass'); }
   const cleanList = (a) => (Array.isArray(a) ? a.map((s) => String(s).trim()).filter(Boolean) : null);
   if (cfg.tiers && typeof cfg.tiers === 'object') {
     state.tiers = {
@@ -1045,8 +1380,49 @@ app.api('/api/undo', (data) => {
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
   if (!ws) throw new Error('Aucun workspace actif pour /undo.');
   const res = undoLastChange(ws, data?.undoId || null);
-  if (res.ok) logEvent('info', 'panel', 'undo.applied', `Restauré ${res.undone.rel} (${res.undone.action}).`, res.undone);
+  if (res.ok) {
+    logEvent('info', 'panel', 'undo.applied', `Restauré ${res.undone.rel} (${res.undone.action}).`, res.undone);
+  }
   return { ...res, undoEntries: listUndoEntries(ws, 15) };
+});
+
+app.api('/api/update', async (data) => {
+  const action = String(data?.action || 'check').toLowerCase();
+  if (action === 'apply') {
+    const res = await applyGithubUpdate();
+    updateStatusCache = res;
+    return res;
+  }
+  const res = await checkForGithubUpdate({ force: Boolean(data?.force) });
+  updateStatusCache = res;
+  return res;
+});
+
+app.api('/api/health', async () => {
+  state = loadState();
+  const mediaCaps = await executeMediaAction({ action: 'capabilities' }, { mediaToolsEnabled: true }).catch(() => ({ ok: false }));
+  return {
+    ok: true,
+    pluginVersion: readLocalPluginVersion(),
+    nodeVersion: process.versions.node,
+    platform: process.platform,
+    arch: process.arch,
+    media: mediaCaps,
+    updateStatus: updateStatusCache,
+    directChatsCount: Object.keys(state.directChats || {}).length,
+  };
+});
+
+app.api('/api/session/reset-model', (data) => {
+  const key = String(data?.key || '').trim();
+  state = loadState();
+  if (!key) return { ok: false, error: 'Clé de session manquante.' };
+  if (state.directChats && key in state.directChats) {
+    delete state.directChats[key];
+    saveState(state);
+    return { ok: true, removed: key, directChats: state.directChats };
+  }
+  return { ok: true, removed: null, directChats: state.directChats || {} };
 });
 
 app.api('/api/memory', (data) => {
@@ -1082,22 +1458,82 @@ app.api('/api/logs/clear', () => {
 });
 
 app.api('/api/delegate', async (data) => {
+  const rawInput = String(data?.task ?? '').trim();
+  // Workspace explicite envoyé par le panneau (`workspaceRoot`) ; invalide => 400. Sans lui, seul un workspace déjà confirmé sert de repli.
+  const explicitWs = String(data?.workspaceRoot ?? '').trim();
+  const rememberWs = (target) => {
+    if (!target.explicit) return;
+    const cur = loadState();
+    if (cur.lastWorkspaceRoot !== target.root || cur.workspaceRootConfirmed !== true) {
+      persistWorkspace(cur, target.root, 'panel');
+      saveState(cur);
+      state = cur;
+    }
+  };
+  // Instant local slash commands (FranceStudent_Desktop V.0.9 + project-frstcli parity)
+  const remM = /^\/remember\s+([\s\S]+)$/i.exec(rawInput);
+  if (remM) {
+    const target = resolveTargetWorkspace(explicitWs, loadState());
+    rememberWs(target);
+    const r = addProjectNote(target.root, remM[1]);
+    return { ok: true, localAction: 'remember', message: `Note mémorisée (${r.total} au total).` };
+  }
+  if (/^\/(?:compact|compacter)(?:\s|$)/i.test(rawInput)) {
+    const res = await panelSession('compact');
+    return { ok: true, localAction: 'compact', message: res.message || 'Session compactée avec succès.' };
+  }
+  if (/^\/(?:new|clear)$/i.test(rawInput)) {
+    const res = await panelSession('new');
+    return { ok: true, localAction: 'new', message: res.message || 'Nouvelle session prête.' };
+  }
+  if (/^\/undo$/i.test(rawInput)) {
+    // /undo modifie le disque : workspace explicite ou déjà confirmé obligatoire.
+    const target = resolveTargetWorkspace(explicitWs, loadState(), { requireForWrite: true });
+    rememberWs(target);
+    const res = undoLastChange(target.root, null);
+    return { ok: Boolean(res.ok), localAction: 'undo', message: res.ok ? `Annulé : ${res.undone.rel}` : (res.message || 'Rien à annuler.') };
+  }
+
   const delegation = normalizeDelegation(data.task, data.executionMode, data.routingProfile, data.permissionMode, data.reasoningEffort);
   if (!delegation.task) throw new Error('Tâche vide après les commandes locales.');
   const st = profileState(loadState(), delegation.routingProfile);
   st.reasoningEffort = normalizeReasoningEffort(delegation.reasoningEffort || st.reasoningEffort, 'deep');
-  const { ids } = await fetchModels().catch(() => ({ ids: [] }));
+  // Garde-fou : jamais d'écriture (acceptEdits/full, hors /plan, /patch, /dry-run) sans workspace valide et confirmé.
+  const effectivePerm = delegation.permissionMode || st.permissionMode;
+  const writeRequested = isWriteRequested(effectivePerm, delegation.executionMode, st.useClientTools !== false);
+  const target = resolveTargetWorkspace(explicitWs, st, { requireForWrite: writeRequested });
+  rememberWs(target);
+  const { ids, metaMap } = await fetchModels().catch(() => ({ ids: [], metaMap: new Map() }));
   if (ids.length) {
-    const route = pickModel(delegation.rawTask, ids, st, data.model || undefined, { approvedModel: data.approveModel || null });
+    const wsRoot = target.root;
+    const preUseTools = Boolean(st.useClientTools !== false && wsRoot && delegation.executionMode !== 'patch');
+    const route = pickModel(delegation.rawTask, ids, st, data.model || undefined, {
+      approvedModel: data.approveModel || null,
+      metaMap,
+      workspaceRoot: wsRoot,
+      useClientTools: preUseTools,
+      webSearchMode: data.webSearch ?? null,
+      canvasMode: data.canvas ?? null,
+      imageGenMode: data.imageGen ?? null,
+    });
     if (route.needsApproval) {
       return {
         ok: false,
         needsApproval: true,
         model: route.model,
         reason: route.reason,
-        alternatives: route.alternatives,
+        ...buildApprovalFields(route, st),
+        task: delegation.rawTask,
       };
     }
+  }
+  // Approbation en 1 clic depuis l'historique : retire l'entrée « À demander » d'origine.
+  const approvalOf = String(data?.approvalOf || '').trim();
+  if (approvalOf) {
+    state = loadState();
+    const before = (state.history || []).length;
+    state.history = (state.history || []).filter((h) => !(String(h.jobId || h.id || '') === approvalOf && h.status === 'needs_approval'));
+    if (state.history.length !== before) saveState(state, { replaceHistory: true });
   }
   const firstLine = delegation.task.split('\n')[0];
   const job = {
@@ -1105,7 +1541,7 @@ app.api('/api/delegate', async (data) => {
     title: `${ATG} ${firstLine.slice(0, 70)}${firstLine.length > 70 ? '…' : ''}`,
     task: delegation.task,
     rawTask: delegation.rawTask,
-    workspaceRoot: data.workspaceRoot || loadState().lastWorkspaceRoot || undefined,
+    workspaceRoot: target.root || undefined,
     explicitModel: data.model || undefined,
     approveModel: data.approveModel || undefined,
     executionMode: delegation.executionMode,
@@ -1115,6 +1551,10 @@ app.api('/api/delegate', async (data) => {
     webSearchMode: data.webSearch ?? undefined,
     canvasMode: data.canvas ?? undefined,
     imageGenMode: data.imageGen ?? undefined,
+    attachScreenshot: Boolean(data.attachScreenshot),
+    screenIndex: Number.isInteger(Number(data.screenIndex)) && Number(data.screenIndex) >= 0 && data.screenIndex !== null && data.screenIndex !== '' ? Number(data.screenIndex) : undefined,
+    imagePaths: Array.isArray(data.imagePaths) ? data.imagePaths.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 6) : [],
+    liveComputerMode: typeof data.liveComputerMode === 'boolean' ? data.liveComputerMode : Boolean(loadState().liveComputerMode && data.attachScreenshot),
     status: 'queued',
     createdAt: Date.now(),
     receivedChars: 0,
@@ -1161,6 +1601,16 @@ setInterval(async () => {
     await resolveAuthToken(st, { forceRefresh: true });
   } catch { /* surfaced on next real request */ }
 }, 45_000).unref?.();
+
+// Vérification automatique des mises à jour GitHub : au démarrage (+3s) puis toutes les heures.
+const runSilentUpdateCheck = async () => {
+  try {
+    const res = await checkForGithubUpdate({ force: true });
+    if (res?.ok) updateStatusCache = res;
+  } catch { /* non-blocking */ }
+};
+setTimeout(runSilentUpdateCheck, 3_000).unref?.();
+setInterval(runSilentUpdateCheck, 60 * 60_000).unref?.();
 
 logEvent('info', 'panel', 'panel.started', `Panneau latéral France Student [ATG] v${CONNECTOR_VERSION} démarré.`);
 app.run();

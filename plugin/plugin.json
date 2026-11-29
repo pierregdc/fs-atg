@@ -1,21 +1,16 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.6 pour Antigravity : 24 outils MCP + Hub universel de 68+ serveurs MCP (stdio/HTTP/SSE, auto-détection IDE, Cloud MCP, Roblox Studio, Blender, Firecrawl, Stripe, n8n…) + Tri automatique des modèles du plus fort au plus faible + Routage intelligent & déclencheurs natifs Web Search / Canvas / Images IA + Suite IA Classique (Data, Research, Canvas, Vision OCR, Arena, Doc, Voice, Watch), Computer Use et Navigateur CDP.",
+  "description": "Orchestrateur France Student v2.6 pour Antigravity : agent principal natif « france-student » (App & CLI), délégation directe sur disque avec /undo, Chat, Web Search, Canvas Live, tri des modèles fort → faible, mémoire projet FRST.md/FRSTCLI.md, compaction serveur, protection budget stricte à 0 % (hors-quota Mistral uniquement, aucun repli vers un modèle à quota), bridge local Gemini API / OpenAI (fs_bridge.mjs) pour le /model d'Antigravity CLI et le SDK Python, panneau mat épuré avec option Liquid Glass, + Computer Use et Sequential Thinking.",
   "version": "2.6.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour créer ou modifier directement ce module avec France Student",
-    "Utilise /mcp pour activer ou appeler Blender, Roblox Studio, Unity, Postgres, Docker…",
-    "Utilise /data pour profiler ce CSV/JSON et générer un graphique SVG",
-    "Utilise /research pour lancer une Deep Research multi-sources sourcée",
-    "Utilise /canvas pour créer un artifact interactif HTML/Mermaid/3D en live",
-    "Utilise /vision pour lire le texte à l'écran via l'OCR natif Windows",
-    "Utilise /arena pour comparer 2 ou 3 modèles France Student en parallèle",
-    "Utilise /doc pour extraire ou chercher dans un PDF, Word, Excel ou ZIP",
-    "Utilise /voice pour annoncer vocalement le résultat ou générer un fichier WAV",
-    "Utilise /watch pour surveiller automatiquement un fichier, une URL ou une commande",
-    "Utilise /computer pour capturer l'écran, lister les fenêtres ou cliquer/taper",
-    "Utilise /browse pour ouvrir et inspecter une page web via Chrome CDP"
+    "Utilise /max pour résoudre ce problème complexe avec raisonnement Maximum",
+    "Utilise /think pour structurer un raisonnement approfondi étape par étape",
+    "Utilise /canvas pour créer un artifact interactif HTML/SVG/Mermaid en aperçu live",
+    "Utilise /computer pour capturer l'écran, lister les fenêtres ou piloter le bureau",
+    "Utilise /plan pour obtenir un plan détaillé sans modifier le code",
+    "Utilise /quota pour vérifier le budget restant et le routage hors-quota"
   ]
 }

@@ -362,7 +362,9 @@ export async function clearWebSession(state) {
   }
   if (state && typeof state === 'object') {
     delete state.webSession;
-    delete state.webSessionConfigured;
+    // `false` explicite (et non `delete`) : saveState() y voit une déconnexion volontaire
+    // et ne restaure pas la session depuis le disque.
+    state.webSessionConfigured = false;
     delete state.webSessionStorage;
     delete state.webSessionUpdatedAt;
   }

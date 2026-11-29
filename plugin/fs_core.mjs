@@ -1,7 +1,7 @@
 import tls from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   clearStateCredential,
@@ -32,9 +32,9 @@ export const SESSION_COOKIE_NAMES = Object.freeze(['__Secure-next-auth.session-t
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 export const RULES_PATH = join(__dirname, 'rules', 'AGENTS.md');
 export const RECENT_MODEL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-export const HEAVY_PRIORITY = Object.freeze(['opus', 'ultra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'astra', 'o4', 'o3', 'gpt-6.1-sol', 'gpt-6-sol', 'fable', 'kimi-k3']);
-export const MEDIUM_PRIORITY = Object.freeze(['sonnet', 'gpt-5.6-sol', 'terra', 'plus']);
-export const LIGHT_PRIORITY = Object.freeze(['haiku', 'flash', 'mini', 'gpt-6-luna', 'luna', 'ministral', 'nano']);
+export const HEAVY_PRIORITY = Object.freeze(['gpt-6.2-astra', 'astra', 'opus', 'ultra', 'o4', 'o3', 'fable', 'kimi-k3']);
+export const MEDIUM_PRIORITY = Object.freeze(['gpt-6.2-sol', 'sonnet', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol', 'terra', 'plus']);
+export const LIGHT_PRIORITY = Object.freeze(['gpt-6-luna', 'haiku', 'flash', 'mini', 'luna', 'ministral', 'nano']);
 const TIER_PRIORITY = { heavy: HEAVY_PRIORITY, medium: MEDIUM_PRIORITY, light: LIGHT_PRIORITY };
 export const TRIGGER_MODES = Object.freeze(['auto', 'on', 'off']);
 
@@ -180,6 +180,49 @@ export function modelIsAllowed(id, state, { allowAsk = false } = {}) {
   return allowAsk ? p !== 'deny' : p === 'allow';
 }
 
+/** Garde-fou absolu : un modèle réglé sur « Non » ne doit jamais recevoir de requête. */
+export function assertModelNotDenied(model, state) {
+  if (!model) return;
+  if (getModelPolicy(model, state) !== 'deny') return;
+  const err = new Error(`Modèle « ${model} » désactivé (Non) — jamais utilisé.`);
+  err.noPlanB = true;
+  err.blockedModel = true;
+  err.model = model;
+  throw err;
+}
+
+/** Champs structurés d'un job « À demander » (partagés MCP + panneau). Alternatives = uniquement des modèles « Oui ». */
+export function buildApprovalFields(route, state) {
+  const approvalModel = String(route?.model || '');
+  const alternatives = (Array.isArray(route?.alternatives) ? route.alternatives : [])
+    .filter((id) => id && id !== approvalModel && getModelPolicy(id, state) === 'allow')
+    .slice(0, 3);
+  const approvalReason = String(route?.reason || '').trim();
+  const approvalMessage = `« ${approvalModel} » est réglé sur « À demander » : ton accord est nécessaire avant de l’utiliser.`
+    + (alternatives.length ? ` Alternative autorisée : ${alternatives[0]}.` : '');
+  return { needsApproval: true, approvalModel, approvalReason, alternatives, approvalMessage };
+}
+
+const QUOTA_EXEMPT_MODEL_RE = /(?:mistral|ministral|codestral|devstral|pixtral|magistral)/i;
+
+/** Returns true for Mistral-family models that bypass France Student chat quotas. */
+export function isQuotaExemptModel(id, meta = null) {
+  const s = String(id || '').trim();
+  const provider = String(meta?.provider ?? meta?.owned_by ?? '').trim();
+  return QUOTA_EXEMPT_MODEL_RE.test(s) || /^mistral$/i.test(provider);
+}
+
+/** False when a model endpoint is known not to execute local clientTools (falls back to patch/text mode). */
+export function modelSupportsClientTools(id) {
+  return !/\bministral/i.test(String(id || ''));
+}
+
+/** Detects France Student chat budget / quota exhaustion errors (Mistral remains usable). */
+export function isQuotaExhaustedError(errorOrMessage) {
+  const msg = String(errorOrMessage?.message ?? errorOrMessage ?? '');
+  return /CHAT_BUDGET_EXHAUSTED|chat[_\s-]?budget[_\s-]?exhausted|budget.*(?:épuisé|epuise|exhausted)|insufficient_quota/i.test(msg);
+}
+
 /**
  * Extracts a numeric semantic version from any model ID (present or future),
  * ignoring parameter sizes (14b, 70b, 405b) and build dates (20250514).
@@ -207,6 +250,20 @@ function extractParamBillions(id) {
   return m ? Number(m[1]) : null;
 }
 
+export function detectModelProvider(id, meta = null) {
+  const s = String(id || '').toLowerCase();
+  const rawProv = String(meta?.provider || meta?.owned_by || '').toLowerCase();
+  if (/mistral|ministral|codestral|devstral|pixtral|magistral/i.test(s) || rawProv.includes('mistral')) return 'mistral';
+  if (/claude|opus|sonnet|haiku|fable/i.test(s) || rawProv.includes('anthropic')) return 'anthropic';
+  if (/(?:^|\b)(?:gpt|o1|o3|o4|codex|astra|\bsol\b|terra|luna)/i.test(s) || /\b(?:sol|astra|terra|luna)\b/i.test(s) || rawProv.includes('openai')) return 'openai';
+  if (/gemini/i.test(s) || rawProv.includes('google')) return 'google';
+  return 'other';
+}
+
+export function isExpensiveClaudeModel(id) {
+  return /\b(?:opus|fable)\b/i.test(String(id || ''));
+}
+
 /**
  * Computes a universal power score (higher = stronger) so ANY current or unseen
  * future model is automatically sorted strongest -> weakest across heavy -> medium -> light.
@@ -225,15 +282,14 @@ export function scoreModelPower(id, { meta = null, state = null, telemetry = nul
     else if (/\bo4\b/.test(s)) familyBonus = 385;
     else if (/\bo3\b/.test(s)) familyBonus = 365;
     else if (s.includes('max')) familyBonus = 355;
-    else if (s.includes('sol')) familyBonus = 330;
     else if (s.includes('fable')) familyBonus = 310;
     else if (s.includes('reasoner') || /\br[12]\b/.test(s) || s.includes('thinking')) familyBonus = 300;
     else if (s.includes('pro') || s.includes('large')) familyBonus = 285;
     else if (s.includes('kimi')) familyBonus = 260;
   } else if (tier === 'medium') {
-    if (s.includes('sonnet')) familyBonus = 380;
-    else if (s.includes('sol')) familyBonus = 310;
-    else if (s.includes('terra')) familyBonus = 280;
+    if (s.includes('sonnet')) familyBonus = 360;
+    else if (/\bsol\b/.test(s) || s.includes('sol')) familyBonus = 340;
+    else if (s.includes('terra')) familyBonus = 300;
     else if (s.includes('plus')) familyBonus = 260;
     else if (s.includes('medium') || s.includes('maverick')) familyBonus = 240;
     else if (s.includes('4o') || s.includes('codestral')) familyBonus = 225;
@@ -280,15 +336,47 @@ export function rankModelsBestToWorst(models = [], state = null, { includeAsk = 
   });
 }
 
-function pickTierCandidate(pool, tier, state, metaMap = null) {
-  const tierPool = pool.filter((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === tier);
+function pickTierCandidate(pool, tier, state, metaMap = null, {
+  preferredProvider = null,
+  preferredPatterns = [],
+  avoidExpensiveClaude = false,
+  preferAllowOverAsk = true,
+} = {}) {
+  const tierPool = pool.filter((id) => getModelPolicy(id, state) !== 'deny' && classifyTier(id, state, metaMap?.get?.(id) || null) === tier);
   const ready = tierPool.filter((id) => !isModelOnCooldown(id));
-  const candidates = ready.length ? ready : tierPool;
-  if (!candidates.length) return null;
+  const readyOrTier = ready.length ? ready : tierPool;
+  if (!readyOrTier.length) return null;
+  const allowPool = preferAllowOverAsk ? readyOrTier.filter((id) => getModelPolicy(id, state) === 'allow') : [];
+  const candidates = allowPool.length ? allowPool : readyOrTier;
   const telemetryAll = getModelTelemetry();
+  const useSpecialty = state?.specialtyRouting !== false;
+  const pats = Array.isArray(preferredPatterns) ? preferredPatterns.filter(Boolean) : [];
+  const selectionScore = (id) => {
+    const meta = metaMap?.get?.(id) || null;
+    const low = id.toLowerCase();
+    let score = scoreModelPower(id, { meta, state, telemetry: telemetryAll[id] || null });
+    if (useSpecialty) {
+      for (let i = 0; i < pats.length; i++) {
+        if (low.includes(String(pats[i]).toLowerCase())) {
+          score += Math.max(200, 500 - i * 60);
+          break;
+        }
+      }
+      if (preferredProvider && detectModelProvider(id, meta) === preferredProvider) {
+        score += 250;
+      }
+    }
+    if (avoidExpensiveClaude && isExpensiveClaudeModel(id)) {
+      score -= 900;
+    }
+    if (low.includes('fable')) {
+      score -= 120;
+    }
+    return score;
+  };
   const sorted = [...candidates].sort((a, b) => {
-    const sa = scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state, telemetry: telemetryAll[a] || null });
-    const sb = scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state, telemetry: telemetryAll[b] || null });
+    const sb = selectionScore(b);
+    const sa = selectionScore(a);
     if (sb !== sa) return sb - sa;
     return a.localeCompare(b);
   });
@@ -301,19 +389,13 @@ export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_job_status', label: 'Suivi', writesWorkspace: false },
   { name: 'fs_undo', label: 'Annuler (/undo)', writesWorkspace: true },
   { name: 'fs_memory', label: 'Mémoire projet', writesWorkspace: false },
-  { name: 'fs_computer', label: 'Computer Use (/computer)', writesWorkspace: false },
-  { name: 'fs_browser', label: 'Navigateur CDP (/browse)', writesWorkspace: false },
-  { name: 'fs_web', label: 'Lecture & Recherche Web (/web)', writesWorkspace: false },
-  { name: 'fs_system', label: 'Système, Ports & Processus', writesWorkspace: false },
-  { name: 'fs_mcp_hub', label: 'Hub 62+ MCP (Roblox, Blender, Firecrawl, Stripe, Cloud…)', writesWorkspace: false },
-  { name: 'fs_data', label: 'Code Interpreter & Data Analyst (/data)', writesWorkspace: false },
-  { name: 'fs_research', label: 'Deep Research Multi-Sources (/research)', writesWorkspace: false },
-  { name: 'fs_canvas', label: 'Artifacts & Live Canvas (/canvas)', writesWorkspace: false },
-  { name: 'fs_vision', label: 'Vision & OCR Écran Natif (/vision)', writesWorkspace: false },
-  { name: 'fs_arena', label: 'Consensus Multi-Modèles (/arena)', writesWorkspace: false },
-  { name: 'fs_doc', label: 'Lecteur Documents PDF/Office (/doc)', writesWorkspace: false },
-  { name: 'fs_voice', label: 'Voix & Synthèse TTS (/voice)', writesWorkspace: false },
-  { name: 'fs_schedule', label: 'Tâches Planifiées & Watchers (/watch)', writesWorkspace: false },
+  { name: 'fs_canvas', label: 'Canvas Live (/canvas)', writesWorkspace: false },
+  { name: 'fs_computer', label: 'Computer Use + UIA (/computer)', writesWorkspace: false },
+  { name: 'fs_thinking', label: 'Raisonnement approfondi (/think)', writesWorkspace: false },
+  { name: 'fs_fetch', label: 'Web Fetch SSRF-safe (Markdown)', writesWorkspace: false },
+  { name: 'fs_doc_read', label: 'Lecture Docs Office/PDF/CSV', writesWorkspace: false },
+  { name: 'fs_git', label: 'Git lecture seule (status/diff/log)', writesWorkspace: false },
+  { name: 'fs_media', label: 'Média, Image, SVG, FFmpeg & HyperFrames', writesWorkspace: true },
   { name: 'fs_logs', label: 'Journal de bord', writesWorkspace: false },
   { name: 'fs_session', label: 'Session', writesWorkspace: false },
   { name: 'fs_quota', label: 'Quota France Student', writesWorkspace: false },
@@ -492,14 +574,14 @@ export function buildReasoningDirective(effort = 'deep', executionMode = 'genera
 }
 
 export const DEFAULT_STATE = {
-  stateVersion: 2,
+  stateVersion: 3,
   apiKey: '',
   // Non-secret change marker used to invalidate an in-process Credential
   // Manager cache when another Antigravity surface stores or removes a key.
   credentialVersion: '',
   cutoffPercent: 15,
   mode: 'eco',
-  routingProfile: 'quality',
+  routingProfile: 'auto',
   permissionMode: 'acceptEdits',
   autoDelegate: true,
   maxParallel: 3,
@@ -507,11 +589,19 @@ export const DEFAULT_STATE = {
   reasoningEffort: 'deep',
   useClientTools: true,
   computerUseEnabled: true,
+  selectedScreenIndex: 0,
+  liveComputerMode: false,
+  deepThinkingEnabled: true,
+  mediaToolsEnabled: true,
   enableWebSearch: true,
   webSearchMode: 'auto',
   canvasMode: 'on',
   imageGenMode: 'auto',
   smartRouting: true,
+  opusEconomyGuard: true,
+  specialtyRouting: true,
+  compactUi: false,
+  liquidGlass: true,
   reuseChat: true,
   contextCompactPercent: 80,
   // Minimal does not inject a project map or the content of files.
@@ -523,8 +613,8 @@ export const DEFAULT_STATE = {
   blockedModels: [],
   tiers: {
     light: ['haiku', 'luna', 'mini', 'nano', 'flash', 'ministral', 'lite', 'instant', 'scout'],
-    medium: ['sonnet', 'terra', 'gpt-5.6-sol', 'kimi-k2', 'plus', 'maverick', 'codestral'],
-    heavy: ['opus', 'ultra', 'astra', 'fable', 'gpt-6.2', 'gpt-6-sol', 'gpt-6.1-sol', 'o4', 'o3', 'kimi-k3', 'deepseek-r1', 'deepseek-r2', 'reasoner'],
+    medium: ['sonnet', 'sol', 'terra', 'kimi-k2', 'plus', 'maverick', 'codestral'],
+    heavy: ['opus', 'ultra', 'astra', 'fable', 'o4', 'o3', 'kimi-k3', 'deepseek-r1', 'deepseek-r2', 'reasoner'],
   },
   history: [],
 };
@@ -593,10 +683,31 @@ export function loadState() {
       if (Object.keys(merged.modelPolicies).length > 0 && Object.keys(filePolicies).length === 0) {
         saveModelPoliciesFile(merged.modelPolicies);
       }
-      if (!parsed.stateVersion || Number(parsed.stateVersion) < 2) {
-        merged.stateVersion = 2;
+      const prevVer = Number(parsed.stateVersion || 0);
+      if (prevVer < 3) {
+        merged.stateVersion = 3;
         merged.useClientTools = true;
         merged.permissionMode = PERMISSION_MODES.includes(parsed.permissionMode) ? parsed.permissionMode : 'acceptEdits';
+        merged.opusEconomyGuard = parsed.opusEconomyGuard !== false;
+        merged.specialtyRouting = parsed.specialtyRouting !== false;
+        const legacyHeavyRemoved = new Set(['gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2']);
+        const baseTiers = { ...DEFAULT_STATE.tiers, ...(merged.tiers || {}) };
+        const cleanHeavy = (Array.isArray(baseTiers.heavy) ? baseTiers.heavy : DEFAULT_STATE.tiers.heavy)
+          .filter((kw) => !legacyHeavyRemoved.has(String(kw || '').toLowerCase().trim()));
+        const nextMedium = Array.isArray(baseTiers.medium) ? [...baseTiers.medium] : [...DEFAULT_STATE.tiers.medium];
+        if (!nextMedium.some((kw) => String(kw || '').toLowerCase().trim() === 'sol')) {
+          const idx = nextMedium.indexOf('gpt-5.6-sol');
+          if (idx >= 0) nextMedium.splice(idx, 1, 'sol');
+          else nextMedium.push('sol');
+        }
+        merged.tiers = {
+          light: Array.isArray(baseTiers.light) ? [...baseTiers.light] : [...DEFAULT_STATE.tiers.light],
+          medium: nextMedium,
+          heavy: cleanHeavy,
+        };
+        if (parsed.routingProfile === 'quality') {
+          merged.routingProfile = 'auto';
+        }
         saveState(merged);
       }
       return merged;
@@ -605,7 +716,9 @@ export function loadState() {
   return { ...DEFAULT_STATE, modelPolicies: filePolicies };
 }
 
-function mergeHistoryLists(incoming = [], disk = [], limit = 25) {
+export const HISTORY_LIMIT = 50;
+
+function mergeHistoryLists(incoming = [], disk = [], limit = HISTORY_LIMIT) {
   const byId = new Map();
   const add = (item) => {
     if (!item || typeof item !== 'object') return;
@@ -623,6 +736,28 @@ function mergeHistoryLists(incoming = [], disk = [], limit = 25) {
     .slice(0, limit);
 }
 
+const WEB_SESSION_FLAG_KEYS = ['webSessionConfigured', 'webSessionUpdatedAt', 'webSessionStorage'];
+
+/**
+ * Garde-fou : un objet d'état partiel (ancien snapshot, état reconstruit, etc.) ne doit jamais
+ * effacer la session web du fichier disque. Les clés non définies (`undefined`) sont reprises
+ * depuis le disque. Seule une déconnexion volontaire (`webSessionConfigured === false`,
+ * posé par clearWebSession) laisse le champ tel quel.
+ */
+function preserveWebSessionFlags(st) {
+  if (!st || typeof st !== 'object' || st._ephemeral) return;
+  if (st.webSessionConfigured === false) return;
+  const missing = WEB_SESSION_FLAG_KEYS.filter((key) => st[key] === undefined);
+  if (!missing.length) return;
+  try {
+    if (!existsSync(STATE_PATH)) return;
+    const disk = JSON.parse(readFileSync(STATE_PATH, 'utf-8').replace(/^\uFEFF/, ''));
+    for (const key of missing) {
+      if (disk?.[key] !== undefined && disk?.[key] !== null) st[key] = disk[key];
+    }
+  } catch { /* fichier illisible : on n'écrase rien de plus */ }
+}
+
 export function saveState(st, { replaceHistory = false } = {}) {
   const incomingPolicies = (st?.modelPolicies && typeof st.modelPolicies === 'object' && !Array.isArray(st.modelPolicies))
     ? st.modelPolicies
@@ -632,13 +767,14 @@ export function saveState(st, { replaceHistory = false } = {}) {
   }
   const diskPolicies = loadModelPoliciesFile();
   const mergedPolicies = { ...diskPolicies, ...incomingPolicies };
+  preserveWebSessionFlags(st);
   let mergedHistory = Array.isArray(st?.history) ? st.history : [];
   if (!replaceHistory && st && typeof st === 'object') {
     try {
       if (existsSync(STATE_PATH)) {
         const diskRaw = JSON.parse(readFileSync(STATE_PATH, 'utf-8').replace(/^\uFEFF/, ''));
         if (Array.isArray(diskRaw?.history)) {
-          mergedHistory = mergeHistoryLists(mergedHistory, diskRaw.history, 25);
+          mergedHistory = mergeHistoryLists(mergedHistory, diskRaw.history, HISTORY_LIMIT);
         }
       }
     } catch { /* ignore */ }
@@ -677,22 +813,36 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
     ? (writesDirectly
       ? `PRIORITÉ ABSOLUE — Mode Automatique actif (permission : \`${effectivePerm}\`) : pour **toute création de fichier, modification, refactorisation, débogage, exploration de code, planification${effectivePerm === 'full' ? ', exécution de tests/commandes' : ''} ou analyse technique**, appelle **IMMÉDIATEMENT EN PREMIER** \`fs_delegate\` avec \`workspaceRoot\` (chemin absolu du projet), \`contextMode="minimal"\` et \`waitSeconds=120\`. **INTERDICTION** de lire les fichiers (\`read_file\`, \`grep_search\`, \`find_by_name\`) ou de les éditer (\`edit_file\`, \`write_file\`) en natif avant d’appeler \`fs_delegate\` : France Student dispose de ses propres outils locaux (\`list_directory\`, \`search_files\`, \`read_file\`, \`edit_file\`, \`write_file\`${effectivePerm === 'full' ? ', \`run_command\`' : ''}) avec sauvegarde atomique \`/undo\`, agit directement sur le disque et te renvoie un bilan court (\`filesWritten\`, \`commandsRun\`).`
       : 'PRIORITÉ ABSOLUE — Mode Automatique actif (permission : `plan` — lecture seule) : délègue immédiatement en premier à `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) **sans lire les fichiers en natif avant** pour : **modifications (`executionMode="patch"`), plans (`executionMode="plan"`), exploration, revues/audits, debug et génération de code**.')
-    : 'Mode Manuel actif : n’appelle `fs_delegate`, `fs_undo`, `fs_memory`, `fs_session`, `fs_logs`, `fs_quota` ou `fs_diagnostics` **que** si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou une commande slash officielle (`/fs`, `/max`, `/patch`, `/plan`, `/eco`, `/undo`, `/remember`, `/quota`).';
+    : 'Mode Manuel actif : n’appelle `fs_delegate`, `fs_undo`, `fs_memory`, `fs_session`, `fs_logs`, `fs_quota` ou `fs_diagnostics` **que** si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou une commande slash officielle (`/fs`, `/max`, `/patch`, `/plan`, `/eco`, `/undo`, `/remember`, `/quota`, `/canvas`, `/computer`, `/think`), ou si l’agent principal `france-student` est actif.';
   const content = [
     '# France Student [ATG]',
     '',
     header,
     '',
-    '- **Commandes slash officielles** (Mode Automatique et Mode Manuel) : `/fs` (déléguer, écriture directe `workspaceRoot` + `/undo`), `/max` (`reasoningEffort="max"` + modèle Fort), `/patch` (patch ciblé), `/plan` (plan en lecture seule), `/eco` (profil Éco), `/undo` → `fs_undo`, `/remember` → `fs_memory`, `/quota` → `fs_quota` + `fs_diagnostics`.',
+    '- **Agent principal natif** : l’agent `france-student` (`agents/france-student.md`) applique ce workflow ; sélectionne-le dans Antigravity App (agent principal) ou via `/agents` dans Antigravity CLI.',
+    '- **Routage intelligent par spécialité (y compris en MAX) & Économie Opus** : adapte toujours le modèle à la complexité et à la spécialité, **jamais Opus H24** :\n' +
+    '  - **Recherche / exploration simple, Q/R, résumé, traduction, typo, petite doc** → léger (`gpt-6-luna` / `claude-haiku-5-5`, `routingProfile="eco"`, `reasoningEffort="standard"` ; ou `invoke_subagent` avec `Model="flash_lite"`/`"flash"`).\n' +
+    '  - **Backend, scripts, SQL, data, tests, debug standard** → équilibré OpenAI (`gpt-6.2-sol`, `routingProfile="auto"`, `reasoningEffort="deep"`).\n' +
+    '  - **UI, CSS, Svelte/React, Canvas, rédaction soignée** → équilibré Anthropic (`claude-sonnet-5-5`, `routingProfile="auto"`, `reasoningEffort="deep"`).\n' +
+    '  - **Vision Live / Computer Use** → `gpt-6.1-terra`.\n' +
+    '  - **Algorithmes complexes, concurrence, maths** → fort OpenAI (`gpt-6.2-astra`, `reasoningEffort="max"`).\n' +
+    '  - **Architecture multi-fichiers lourde / sécurité critique** → fort Anthropic (`claude-opus-5-5`, réservé aux vrais gros chantiers et évité sous 30 % de budget sauf `/opus`).',
+    '- **Commandes slash officielles** (Mode Automatique et Mode Manuel) : `/fs` (déléguer, écriture directe `workspaceRoot` + `/undo`), `/max` (`reasoningEffort="max"` + priorité Fort sur tâches complexes), `/patch` (patch ciblé), `/plan` (plan en lecture seule), `/eco` (profil Éco), `/undo` → `fs_undo`, `/remember` → `fs_memory`, `/quota` → `fs_quota` + `fs_diagnostics`, `/canvas` → `fs_canvas`, `/computer` → `fs_computer`, `/think` → `fs_thinking`.',
+    '- **Budget 0 % strict** : à 0 % (ou sous la réserve), France Student route uniquement vers les modèles hors-quota Mistral, sans recherche ni repli vers un modèle à quota ; ne force pas d’autre modèle via `model`. Si aucun modèle hors-quota n’est autorisé, informe l’utilisateur au lieu de réessayer.',
+    '- **Cooldown `IA non dispo`** : ne rappelle pas `fs_delegate` en boucle ; exécute en natif Antigravity pendant le cooldown (≈ 10 min) en le signalant (et utilise `Model="flash"`/`"flash_lite"` sur `invoke_subagent` pour les tâches simples), puis reviens à `fs_delegate`.',
     writesDirectly
       ? '- **Zéro gaspillage de quota Antigravity** : ne fais jamais d’exploration ou de réécriture native quand `fs_delegate` peut tout exécuter de bout en bout sur disque avec `workspaceRoot`. Une fois `fs_delegate` terminé (`status: "done"` avec `filesWritten`), présente directement le résultat à l’utilisateur sans relire ni rééditer les fichiers modifiés. Si besoin d’annuler : `/undo` → `fs_undo`.'
       : '- **Lecture seule (`plan`)** : passe `workspaceRoot` à `fs_delegate`, utilise `executionMode="patch"` ou `executionMode="plan"`, et applique uniquement les courts extraits retournés avec `edit_file`.',
-    '- **Exceptions natives strictes** : garde en natif Antigravity **uniquement** : (1) micro-retouche triviale `< 5 lignes` déjà visible dans le message, (2) question purement conversationnelle sans accès au code, (3) recherche web externe (`search_web`) ou navigateur (`browser`).',
+    '- **Exceptions natives strictes** : garde en natif Antigravity **uniquement** : (1) réponse ultra-courte de confirmation/clarification (`<= 2` lignes), (2) micro-retouche triviale `< 5 lignes` déjà entièrement visible dans le message, (3) recherche web externe (`search_web`) ou navigateur (`browser`).',
     '- **Raisonnement boosté & Mémoire** : utilise `reasoningEffort="max"` (ou `/max`) sur les tâches complexes ; `/remember` appelle `fs_memory` (`FRST.md` + notes + faits appris sont injectés automatiquement au 1er tour).',
     '- **Contrôle par modèle (Oui / À demander / Non)** : si `fs_delegate` renvoie `status: "needs_approval"`, demande explicitement l’accord de l’utilisateur avant d’utiliser le modèle recommandé (ou propose une alternative autorisée), puis relance `fs_delegate` avec `approveModel="<modelId>"` (ou `model="<alternative>"`). N’utilise jamais un modèle réglé sur « Non ».',
     '- **Cascade 502/429 & Cooldown 10 min (`IA non dispo`)** : en cas d’erreur 502/503/429, France Student bascule automatiquement du meilleur modèle au moins fort (`heavy` → `medium` → `light`). Si aucun modèle ne répond, un cooldown de 10 min est activé avec le motif `IA non dispo` : pendant ce cooldown, exécute directement la tâche en natif sans rappeler `fs_delegate`.',
+    '- **Mistral hors quota** : les modèles Mistral (`ministral*`) passent outre les quotas France Student (utilisables sans limite même à 0 % de budget restant ou sous la réserve, sauf s’ils sont réglés sur « Non »).',
     '- **Plan B** : si Plan A échoue hors `IA non dispo`, relance en `planB: true` avec `parts` (2–4 petits blocs) ; n’exécute nativement qu’en tout dernier recours.',
     '- **Quota & état** : `/quota` → `fs_quota` (quota, cooldown `IA non dispo`) puis `fs_diagnostics` (connexion, modèles) ; `fs_logs` et `fs_session` restent disponibles comme outils. `/usage` mesure Antigravity.',
+    `- **Computer Use (bureau Windows, \`/computer\`)** : \`fs_computer\` pilote le vrai bureau (souris, clavier, fenêtres, presse-papiers) et expose Windows UI Automation (\`action="ui_tree"\` en lecture seule pour lister boutons/champs avec coordonnées exactes, \`action="ui_click"\` par \`name\`/\`automationId\`). Commence par \`action="screen_info"\` ou \`action="ui_tree"\`, puis \`action="screenshot"\` avec \`screenIndex\` (0 = 1er écran, défaut ${Number(st.selectedScreenIndex ?? 0)}) ou \`deviceName\`. Les actions qui modifient le bureau sont bloquées en mode \`plan\`.`,
+    `- **Outils locaux zéro-dépendance** : \`fs_fetch\` (lecture web Markdown protégée SSRF), \`fs_doc_read\` (Markdown/Texte/CSV/HTML, \`.docx\`/\`.pptx\`/\`.xlsx\` natifs Windows et PDF si extracteur présent), \`fs_git\` (inspection Git lecture seule : \`status\`, \`diff\`, \`log\`, \`branch\`, \`show\`) et \`fs_media\` (images natives Windows, export SVG→PNG, vidéo FFmpeg et rendu HTML→MP4 HyperFrames).`,
+    `- **Boucle Vision Live** : pour une tâche visuelle, appelle \`fs_delegate\` avec \`attachScreenshot: true\` (+ \`screenIndex\`) ou \`imagePaths\`, et \`liveComputerMode: true\`${st.liveComputerMode ? ' (actif par défaut dans le panneau)' : ''}. France Student voit la capture et répond par UNE action \`fs_computer\` à exécuter ; exécute-la, puis relance \`fs_delegate\` avec une nouvelle capture. Répète jusqu’à ce que la tâche soit finie (max ~10 tours), et arrête-toi au moindre doute (paiement, suppression, envoi de message).`,
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
@@ -1201,6 +1351,129 @@ export async function fsJson(state, method, path, body, signal) {
   return txt ? JSON.parse(txt) : undefined;
 }
 
+const UPLOAD_MIME_TYPES = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+const UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
+
+export function guessUploadMimeType(filePath) {
+  return UPLOAD_MIME_TYPES[extname(String(filePath || '')).toLowerCase()] || 'application/octet-stream';
+}
+
+/**
+ * Envoie un fichier local (capture d'écran, image) vers France Student
+ * (POST /filesv2, multipart, champ "file") et renvoie son identifiant,
+ * à passer ensuite dans `fileIds` de streamGeneration.
+ */
+export async function uploadFileToFs(state, filePath, { signal } = {}) {
+  const p = String(filePath || '').trim();
+  if (!p) throw new Error('uploadFileToFs : chemin de fichier manquant.');
+  if (!existsSync(p)) throw new Error(`uploadFileToFs : fichier introuvable (${p}).`);
+  const size = statSync(p).size;
+  if (!size) throw new Error(`uploadFileToFs : fichier vide (${p}).`);
+  if (size > UPLOAD_MAX_BYTES) throw new Error(`uploadFileToFs : fichier trop gros (${Math.round(size / 1024 / 1024)} Mo > 20 Mo).`);
+  let apiKey = await resolveAuthToken(state);
+  if (!apiKey) throw new Error('Aucune clé API / session France Student enregistrée.');
+  const bytes = readFileSync(p);
+  const mimeType = guessUploadMimeType(p);
+  const fileName = basename(p);
+  const doUpload = (token) => {
+    // FormData doit être recréé à chaque tentative (le corps est consommé).
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: mimeType }), fileName);
+    return fetch(`${OFFICIAL_API_BASE_URL}/filesv2`, {
+      method: 'POST',
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+  };
+  let res = await doUpload(apiKey);
+  if (res.status === 401 && state?.webSessionConfigured) {
+    await res.body?.cancel?.().catch(() => {});
+    apiKey = await resolveAuthToken(state, { forceRefresh: true });
+    res = await doUpload(apiKey);
+  }
+  if (!res.ok) {
+    const txt = (await res.text().catch(() => '')).slice(0, 220);
+    throw new Error(`Upload /filesv2 échoué : HTTP ${res.status}${txt ? ' — ' + txt : ''}`);
+  }
+  const raw = await res.text();
+  let fileObj;
+  try { fileObj = raw ? JSON.parse(raw) : null; } catch { fileObj = null; }
+  const id = fileObj?.id ?? fileObj?.file?.id ?? fileObj?.data?.id;
+  if (!id) throw new Error(`Upload /filesv2 : réponse sans identifiant de fichier (${raw.slice(0, 160)}).`);
+  logEvent('info', 'core', 'files.uploaded', `Fichier envoyé (${fileName}, ${size} octets) → ${id}.`, { fileName, size, mimeType });
+  return String(id);
+}
+
+export const VISION_LIVE_INSTRUCTIONS = `\n\nMode Computer Use Autonome (France Student pilote le PC Windows) :
+À chaque tour, tu reçois une capture d'écran JPEG compressée (dimensions exactes indiquées dans le contexte) ainsi que, si disponible, la liste des fenêtres ouvertes et les contrôles UIA.
+Quand un clic vient d'être exécuté au tour précédent, un VISEUR ROUGE avec un point central et l'étiquette "(x, y)" est dessiné sur la capture à l'endroit exact où le clic a atterri : vérifie-le immédiatement pour savoir si la cible a été touchée ou s'il faut ajuster !
+Réponds TOUJOURS par une phrase ultra-courte décrivant ce que tu vois, suivie d'UN SEUL bloc JSON strict indiquant la prochaine action :
+- Cliquer sur un bouton nommé (le plus fiable) : {"action":"ui_click","name":"...","title":"..."}
+- Cliquer à des coordonnées sur l'image capturée : {"action":"click","x":640,"y":360,"coordSpace":"image"} (ou "double_click" / "right_click")
+- Activer une fenêtre : {"action":"focus_window","title":"Deezer"}
+- Raccourci clavier (ex: ouvrir menu Démarrer / recherche Windows) : {"action":"hotkey","keys":"ctrl+esc"} ou {"action":"key","key":"enter"}
+- Taper du texte : {"action":"type","text":"Deezer"}
+- Attendre l'ouverture d'une fenêtre : {"action":"wait_for","windowTitle":"Deezer","timeoutMs":5000}
+- Lire le texte à l'écran si flou : {"action":"ocr_screen"}
+- Si la tâche est terminée : {"action":"done","summary":"Deezer est ouvert et prêt."}
+- Si action sensible (paiement, suppression, envoi de message, mot de passe) : {"action":"confirm","reason":"..."}
+Privilégie les actions les plus économes en tours (ex: focus_window ou hotkey Win + type + Enter au lieu de 5 clics successifs). Ne donne jamais plus d'UN objet JSON par tour.`;
+
+/**
+ * Prépare les pièces jointes visuelles d'un job (capture d'écran + images
+ * locales), les envoie sur /filesv2 et renvoie leurs identifiants.
+ * Les dépendances sont injectées pour rester testable sans écran ni réseau.
+ */
+export async function prepareVisionAttachments({
+  job,
+  state,
+  permissionMode = 'acceptEdits',
+  executeComputerAction,
+  uploadFile = uploadFileToFs,
+  onThought = () => {},
+} = {}) {
+  const paths = [];
+  const errors = [];
+  if (job?.attachScreenshot) {
+    const screenIndex = Number.isInteger(job.screenIndex) ? job.screenIndex : Number(state?.selectedScreenIndex ?? 0) || 0;
+    try {
+      if (typeof executeComputerAction !== 'function') throw new Error('Computer Use indisponible.');
+      const res = await executeComputerAction(
+        { action: 'screenshot', screenIndex },
+        { permissionMode, computerUseEnabled: state?.computerUseEnabled !== false },
+      );
+      if (res?.path) {
+        paths.push(res.path);
+        onThought(`Capture écran jointe (Écran #${(res.screenIndex ?? screenIndex) + 1}${res.screensCount ? `/${res.screensCount}` : ''}, ${res.width}x${res.height}${res.protectedSurface ? ', surface protégée' : ''})`);
+      }
+    } catch (e) {
+      errors.push(`Capture écran impossible : ${e?.message || e}`);
+    }
+  }
+  for (const p of Array.isArray(job?.imagePaths) ? job.imagePaths : []) {
+    const s = String(p || '').trim();
+    if (s) paths.push(isAbsolute(s) || !job?.workspaceRoot ? s : join(job.workspaceRoot, s));
+  }
+  const fileIds = [];
+  for (const p of paths.slice(0, 6)) {
+    try {
+      fileIds.push(await uploadFile(state, p));
+    } catch (e) {
+      errors.push(`Image non envoyée (${basename(p)}) : ${e?.message || e}`);
+    }
+  }
+  for (const err of errors) onThought(err);
+  if (paths.length > 6) onThought(`Seules les 6 premières images ont été jointes (${paths.length} fournies).`);
+  return { fileIds, paths, errors };
+}
+
 export async function fetchQuotaSnapshot(state) {
   const [usage, tokens] = await Promise.all([
     fsJson(state, 'GET', '/user/usage'),
@@ -1547,6 +1820,7 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
       provider: meta?.provider || raw?.owned_by || (id.startsWith('claude') ? 'anthropic' : 'openai'),
       tier,
       powerScore,
+      quotaExempt: isQuotaExemptModel(id, meta),
       policy,
       blocked: policy === 'deny',
       contextWindow: meta?.contextWindow ?? null,
@@ -1571,16 +1845,25 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
   return rows;
 }
 
-const HEAVY = /(architect|refactor|migration|sécurité|security|concurren|optimi[sz]|algorithm|debug|bug|race condition|performance|plusieurs fichiers|full[\s-]?stack|audit|économie|economie)/i;
+const DOC_TARGET_RE = /(?:\breadme(?:\.md)?\b|\.md\b|markdown|\bskill\.md\b|\bagents\.md\b|\bchangelog\b|documentation|page\s+de\s+pr[ée]sentation|docstrings?|\bcommentaire(?:s)?\b|\btypo(?:s)?\b|orthographe)/i;
+const DOC_REWRITE_RE = /(?:refonte|refais|revoi[st]|r[ée][ée]cri[st]|compl[èe]t|entier|enti[èe]rement|toute\s+la\s+page)/i;
+const CODE_SEARCH_RE = /(?:^(?:recherche|cherche|trouve|localise|liste|inspecte|v[ée]rifie|regarde|lis|explore|scanne|rep[èe]re|o[ùu]\s+(?:est|sont|se\s+trouve)|quels?\s+(?:sont|fichiers?|outils?|endpoints?))\b|\bgrep\b|\bfind\b|dans\s+(?:le\s+)?(?:projet|d[ée]p[ôo]t|repo|codebase)\s+(?:o[ùu]|quels?|lesquels?))/i;
+const WRITE_ACTION_RE = /\b(?:cr[ée]{1,2}|[ée]cri[st]|modifi|ajout|impl[ée]ment|supprim|retir|refactor|corrige|patch)\b/i;
+const HEAVY_ALGO_RE = /(?:race\s+condition|deadlock|interblocage|concurren(?:ce|t)|multi[- ]?thread|memory\s+leak|fuite\s+m[ée]moire|algorithme\s+(?:complexe|avanc[ée]|optimal|de\s+graphe)|programmation\s+dynamique|complexit[ée]\s+asymptotique|preuve\s+math[ée]matique|optimisation\s+(?:m[ée]moire|cpu|requ[êe]te\s+sql|critique|bas\s+niveau)|debug(?:ging)?\s+(?:profond|complexe|critique|bloquant)|bug\s+(?:critique|intermittent|concurren|m[ée]moire))/i;
+const HEAVY_ARCH_RE = /(?:refonte\s+(?:compl[èe]te|globale|d['’]architecture)|architecture\s+(?:compl[èe]te|multi[- ]?(?:couches?|services?|modules?|fichiers?)|distribu[ée]e)|migration\s+(?:compl[èe]te|majeure|de\s+sch[ée]ma|base\s+de\s+donn[ée]es)|refactoris(?:ation|e|er)\s+(?:compl[èe]te|globale|multi[- ]?fichiers?|majeure)|vuln[ée]rabilit[ée]|faille\s+de\s+s[ée]curit[ée]|audit\s+de\s+s[ée]curit[ée]\s+(?:code|auth|crypto|backend)|chiffrement|cryptograph|authentification\s+(?:oauth|jwt|rbac|sso)\s+compl[èe]te)/i;
+const HEAVY = new RegExp(`${HEAVY_ALGO_RE.source}|${HEAVY_ARCH_RE.source}`, 'i');
+const FRONTEND_UI_RE = /(?:\bcss\b|\bscss\b|\bhtml\b|\bsvg\b|\bui\b|\bux\b|frontend|front[- ]?end|svelte|react|vue|tailwind|design|maquette|mise\s+en\s+page|layout|responsive|th[èe]me|palette|animation|glass|composant\s+(?:ui|visuel|svelte|react)|bouton|modale|sidebar|panneau|dashboard|three\.?js|webgl|canvas)/i;
+const BACKEND_DATA_RE = /(?:backend|back[- ]?end|\bsql\b|postgres|sqlite|mysql|mongodb|redis|base\s+de\s+donn[ée]es|endpoint|route\s+api|serveur|node\.?js|rust|cargo|tauri|python|script|cli|regex|parser|algorithme|calcul|donn[ée]es|json|csv|etl|test(?:s)?\s+unitaires?|jest|vitest|pytest|benchmark|\bbug\b|\berreur\b|\bcrash\b|\bfix\b|corrig)/i;
 const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|script|fonction|classe|endpoint|route|backend|frontend|base de donn|sql|test|build|vid[ée]o|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
-const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|formate|format|tradui|translate|lint|import)/i;
-const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche(?:\s+web|\s+approfondie|\s+internet|\s+en\s+ligne)?|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
+const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|faute|orthographe|grammaire|formate|format|tradui|translate|lint|import|résume|resume|synth[èe]se|reformule|simplifie)/i;
+const SIMPLE_TEXT_RE = /^(?:bonjour|salut|hello|hi|coucou|merci|explique|dis[- ]moi|c['’]est\s+quoi|qu['’]est[- ]ce\s+que|quelle?\s+(?:est|sont)|comment\s+(?:marche|fonctionne|faire)|pourquoi|résume|synth[ée]tise|tradui[st]|reformule|corrige\s+(?:l['’]orthographe|la\s+grammaire|le\s+texte|les\s+fautes)|donne(?:-moi)?\s+(?:un|des)\s+exemples?|liste|énum[èe]re|rédige\s+(?:un\s+)?(?:court|petit|message|mail|email|commit|résumé))/i;
+const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche\s+(?:web|approfondie|internet|en\s+ligne|google|github)|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
 const CANVAS_ARTIFACT_RE = /(?:\bcanva[s]?\b|\bartefact(?:s)?\b|\bartifact(?:s)?\b|page\s+(?:web\s+)?interactive|maquette(?:\s+ui|\s+html)?|prototype(?:\s+interactif)?|infographie|dashboard\s+interactif|tableau\s+de\s+bord\s+(?:interactif|visuel)|diaporama|pr[ée]sentation\s+(?:interactive|visuelle|slides?)|\bslides?\b|sch[ée]ma\s+(?:visuel|interactif|architecture)|diagramme(?:\s+mermaid|\s+svg)?|\bmermaid\b|graphique\s+(?:svg|interactif)|fiche\s+de\s+r[ée]vision|document\s+(?:structur[ée]|format[ée]|visuel)|aper[çc]u\s+visuel|mini[- ]?app(?:lication)?|widget\s+interactif|carte\s+interactive)/i;
 const IMAGE_GEN_RE = /(?:g[ée]n[èe]re(?:r)?\s+(?:une\s+)?image|cr[ée]{1,2}(?:r)?\s+(?:une\s+)?(?:image|illustration|affiche|banni[èe]re|ic[ôo]ne|logo|wallpaper|poster)|dessine(?:-moi)?|illustration\s+photor[ée]aliste|visuel\s+(?:photor[ée]aliste|3d|publicitaire))/i;
 
 const AUTO_LIGHT_RE = /(?:haiku|luna|mini(?!stral)|ministral|nano|flash|lite|instant|micro|tiny|small|fast|scout|spark)/i;
 const AUTO_HEAVY_RE = /(?:opus|ultra|astra|fable|pro-max|promax|\bmax\b|\bo4\b|\bo3\b|o1-pro|deepseek-r[12]|\br[12]\b|reasoner|thinking|kimi-k[3-9]|grok-[3-9]|mistral-large|codestral-large|\bpro\b)/i;
-const AUTO_MEDIUM_RE = /(?:sonnet|terra|gpt-5\.6-sol|kimi-k2|\bplus\b|medium|balanced|4o|maverick|codestral|mistral-small)/i;
+const AUTO_MEDIUM_RE = /(?:sonnet|terra|\bsol\b|kimi-k2|\bplus\b|medium|balanced|4o|maverick|codestral|mistral-small)/i;
 
 export function classifyTier(id, state, meta = null) {
   const s = String(id || '').toLowerCase();
@@ -1595,9 +1878,7 @@ export function classifyTier(id, state, meta = null) {
   if (has(tiers.light) || AUTO_LIGHT_RE.test(s) || (paramsB !== null && paramsB <= 20)) return 'light';
 
   // 2. Explicit heavy list or universal flagship patterns (including future gpt-7/claude-6 without light/medium marker).
-  const ver = extractModelVersion(s);
-  const isSolHeavy = s.includes('sol') && !s.includes('5.6') && (ver === 0 || ver >= 6);
-  if (has(tiers.heavy) || AUTO_HEAVY_RE.test(s) || isSolHeavy || (paramsB !== null && paramsB >= 100)) {
+  if (has(tiers.heavy) || AUTO_HEAVY_RE.test(s) || (paramsB !== null && paramsB >= 100)) {
     return 'heavy';
   }
 
@@ -1648,15 +1929,28 @@ export function analyzeTaskIntent(prompt, {
   canvasMode = 'on',
   imageGenMode = 'auto',
   explicitCanvas = false,
+  hasImages = false,
 } = {}) {
   const text = String(prompt ?? '').trim();
   const isWebResearch = WEB_RESEARCH_RE.test(text);
   const isCanvasArtifact = CANVAS_ARTIFACT_RE.test(text);
   const isImageGen = IMAGE_GEN_RE.test(text);
-  const isHeavyCode = HEAVY.test(text) || text.length > 3800;
+  const isDocTarget = DOC_TARGET_RE.test(text);
+  const isCodeSearch = CODE_SEARCH_RE.test(text);
+  const hasWriteAction = WRITE_ACTION_RE.test(text);
+  const isHeavyAlgo = HEAVY_ALGO_RE.test(text);
+  const isHeavyArch = !isDocTarget && (HEAVY_ARCH_RE.test(text) || text.length > 6000);
+  const isHeavyCode = isHeavyAlgo || isHeavyArch;
+  const isFrontendUi = FRONTEND_UI_RE.test(text);
+  const isBackendData = BACKEND_DATA_RE.test(text);
   const isCoding = CODING_MEDIUM.test(text);
-  const isLightTask = LIGHT.test(text) && text.length < 900;
+  const isLightTask = LIGHT.test(text) && !isHeavyCode && text.length < 1100;
+  const isTrivialDocOrText = isLightTask && !/(?:nouvelle?\s+(?:fonctionnalit|feature|route|endpoint|composant|page|api|table)|base de donn|sql|backend|frontend|application|full[\s-]?stack)/i.test(text);
   const hasWorkspaceWrite = Boolean(workspaceRoot && useClientTools && executionMode === 'apply');
+  const isSimpleText = !isHeavyCode && !isCanvasArtifact && !isImageGen && text.length < 1100 && (
+    (SIMPLE_TEXT_RE.test(text) && !hasWorkspaceWrite) ||
+    (!isCoding && !isBackendData && !isFrontendUi && !hasWorkspaceWrite && text.length < 700)
+  );
 
   const wsMode = normalizeTriggerMode(webSearchMode, 'auto');
   const cvMode = normalizeTriggerMode(canvasMode, 'on');
@@ -1664,47 +1958,136 @@ export function analyzeTaskIntent(prompt, {
 
   const enableWebSearch = wsMode === 'on' ? true : (wsMode === 'off' ? false : isWebResearch);
   const isPureWebLookup = isWebResearch && !isCanvasArtifact && !isCoding;
-  const canUseCanvas = explicitCanvas || (!hasWorkspaceWrite && executionMode !== 'patch' && executionMode !== 'plan' && !isPureWebLookup);
+  const canUseCanvas = explicitCanvas || (!hasWorkspaceWrite && !isSimpleText && !isCodeSearch && !isDocTarget && executionMode !== 'patch' && executionMode !== 'plan' && !isPureWebLookup);
   const enableCanvas = cvMode === 'off'
     ? false
     : (cvMode === 'on' ? canUseCanvas : Boolean(isCanvasArtifact && canUseCanvas));
   const enableImageGen = igMode === 'on' ? true : (igMode === 'off' ? false : isImageGen);
 
   let intent = 'general';
-  let recommendedTier = null;
-  let rationale = '';
+  let recommendedTier = 'medium';
+  let recommendedEffort = 'deep';
+  let specialty = 'gpt_code';
+  let preferredProvider = 'openai';
+  let preferredPatterns = ['gpt-6.2-sol', 'sol', 'sonnet'];
+  let rationale = 'tâche générale → GPT équilibré';
 
   if (isImageGen && !isHeavyCode) {
     intent = 'image_generation';
     recommendedTier = 'light';
-    rationale = 'image IA (modèle léger suffisant + générateur natif)';
+    recommendedEffort = 'standard';
+    specialty = 'fast_text';
+    preferredProvider = 'openai';
+    preferredPatterns = ['luna', 'haiku'];
+    rationale = 'image IA → modèle léger + générateur natif';
+  } else if (hasImages) {
+    intent = 'vision_computer';
+    recommendedTier = 'medium';
+    recommendedEffort = 'standard';
+    specialty = 'vision_computer';
+    preferredProvider = 'openai';
+    preferredPatterns = ['terra', 'sonnet', 'sol'];
+    rationale = 'Vision Live / Computer Use → modèle visuel équilibré';
+  } else if (isDocTarget && !isHeavyAlgo && !(isBackendData && /\b(?:sql|endpoint|route\s+api|serveur|rust|tauri|postgres|test(?:s)?\s+unitaires?)\b/i.test(text))) {
+    intent = isLightTask && text.length < 400 ? 'light_edit' : 'doc_edit';
+    const isShortTargetedDoc = text.length < 1500 && !DOC_REWRITE_RE.test(text);
+    recommendedTier = isShortTargetedDoc ? 'light' : 'medium';
+    recommendedEffort = 'standard';
+    specialty = isShortTargetedDoc ? 'docs_light' : 'docs_writing';
+    preferredProvider = 'anthropic';
+    preferredPatterns = isShortTargetedDoc ? ['haiku', 'luna'] : ['sonnet', 'sol', 'terra'];
+    rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → Claude léger' : 'refonte documentation → Claude équilibré';
+  } else if (isCodeSearch && !isHeavyCode && (!hasWorkspaceWrite || executionMode === 'plan' || !hasWriteAction)) {
+    intent = 'code_search';
+    recommendedTier = 'light';
+    recommendedEffort = 'standard';
+    specialty = 'search_triage';
+    preferredProvider = 'openai';
+    preferredPatterns = ['luna', 'haiku'];
+    rationale = 'recherche / inspection code → modèle léger rapide';
   } else if (isWebResearch && !isHeavyCode && !hasWorkspaceWrite) {
     intent = isCanvasArtifact ? 'research_canvas' : 'web_research';
-    recommendedTier = isCanvasArtifact || isCoding || text.length > 900 ? 'medium' : 'light';
-    rationale = isCanvasArtifact
-      ? 'recherche web + Canvas (modèle équilibré)'
-      : (recommendedTier === 'light'
-        ? 'recherche web (modèle léger suffisant + recherche web active)'
-        : 'recherche web technique (modèle équilibré + recherche web active)');
+    recommendedTier = isCanvasArtifact || text.length > 1400 ? 'medium' : 'light';
+    recommendedEffort = 'standard';
+    specialty = isCanvasArtifact ? 'claude_ui' : 'search_triage';
+    preferredProvider = isCanvasArtifact ? 'anthropic' : 'openai';
+    preferredPatterns = isCanvasArtifact ? ['sonnet', 'sol'] : ['luna', 'haiku'];
+    rationale = isCanvasArtifact ? 'recherche web + Canvas → Claude équilibré' : 'recherche web → modèle léger';
+  } else if (isSimpleText || (isTrivialDocOrText && !isCoding && !isBackendData && !isFrontendUi)) {
+    intent = isTrivialDocOrText || isLightTask ? 'light_edit' : 'simple_text';
+    recommendedTier = 'light';
+    recommendedEffort = 'standard';
+    specialty = intent === 'light_edit' ? 'docs_light' : 'fast_text';
+    preferredProvider = intent === 'light_edit' ? 'anthropic' : 'openai';
+    preferredPatterns = intent === 'light_edit' ? ['haiku', 'luna'] : ['luna', 'haiku'];
+    rationale = intent === 'light_edit' ? 'texte / typo légère → modèle léger' : 'texte simple / question → modèle léger';
   } else if (isCanvasArtifact && !hasWorkspaceWrite && executionMode !== 'patch') {
     intent = 'canvas_artifact';
     recommendedTier = isHeavyCode ? 'heavy' : 'medium';
-    rationale = 'Canvas / artefact visuel (modèle équilibré + outils Canvas)';
-  } else if (isHeavyCode) {
-    intent = 'heavy_engineering';
+    recommendedEffort = isHeavyCode ? 'deep' : 'standard';
+    specialty = 'claude_ui';
+    preferredProvider = 'anthropic';
+    preferredPatterns = isHeavyCode ? ['opus', 'sonnet', 'astra'] : ['sonnet', 'terra', 'sol'];
+    rationale = 'Canvas / artefact visuel → Claude équilibré';
+  } else if (isHeavyAlgo) {
+    intent = 'deep_reasoning_algo';
     recommendedTier = 'heavy';
-    rationale = 'ingénierie complexe (modèle fort)';
-  } else if (isLightTask && !isCoding) {
-    intent = 'light_edit';
-    recommendedTier = 'light';
-    rationale = 'tâche légère (modèle rapide)';
+    recommendedEffort = 'max';
+    specialty = 'gpt_heavy';
+    preferredProvider = 'openai';
+    preferredPatterns = ['astra', 'o4', 'o3', 'opus'];
+    rationale = 'algorithme / concurrence complexe → GPT fort';
+  } else if (isHeavyArch) {
+    intent = 'heavy_agentic_arch';
+    recommendedTier = 'heavy';
+    recommendedEffort = 'max';
+    specialty = 'claude_heavy';
+    preferredProvider = 'anthropic';
+    preferredPatterns = ['opus', 'astra', 'sonnet'];
+    rationale = 'architecture multi-fichiers / sécurité critique → Claude fort';
+  } else if (isFrontendUi && (!isBackendData || /\b(?:svelte|css|html|svg|design|maquette|th[èe]me|animation|glass)\b/i.test(text))) {
+    intent = 'frontend_ui';
+    recommendedTier = 'medium';
+    recommendedEffort = 'deep';
+    specialty = 'claude_ui';
+    preferredProvider = 'anthropic';
+    preferredPatterns = ['sonnet', 'terra', 'sol'];
+    rationale = 'UI / Frontend / CSS → Claude équilibré';
+  } else if (isBackendData || isCoding) {
+    intent = isBackendData ? 'backend_algo_data' : 'standard_coding';
+    recommendedTier = 'medium';
+    recommendedEffort = 'deep';
+    specialty = 'gpt_code';
+    preferredProvider = 'openai';
+    preferredPatterns = ['gpt-6.2-sol', 'sol', 'terra', 'sonnet'];
+    rationale = isBackendData ? 'backend / SQL / tests / fix → GPT équilibré' : 'tâche code standard → GPT équilibré';
   }
 
   return {
     intent,
     recommendedTier,
+    recommendedEffort,
+    specialty,
+    preferredProvider,
+    preferredPatterns,
     rationale,
-    signals: { isWebResearch, isCanvasArtifact, isImageGen, isHeavyCode, isCoding, isLightTask, hasWorkspaceWrite },
+    signals: {
+      isWebResearch,
+      isCanvasArtifact,
+      isImageGen,
+      isDocTarget,
+      isCodeSearch,
+      isHeavyAlgo,
+      isHeavyArch,
+      isHeavyCode,
+      isFrontendUi,
+      isBackendData,
+      isCoding,
+      isLightTask,
+      isSimpleText,
+      hasImages,
+      hasWorkspaceWrite,
+    },
     enableWebSearch,
     enableCanvas,
     enableImageGen,
@@ -1800,7 +2183,8 @@ const TIER_ALIASES = {
 
 const MODEL_ALIASES = {
   fable: 'fable', opus: 'opus', sonnet: 'sonnet', haiku: 'haiku',
-  terra: 'terra', sol: 'sol', luna: 'luna', gpt: 'gpt-', claude: 'claude-',
+  astra: 'astra', terra: 'terra', sol: 'sol', luna: 'luna', gpt: 'gpt-', claude: 'claude-',
+  mistral: 'mistral', ministral: 'ministral',
 };
 
 function normalizedDirective(value) {
@@ -1846,7 +2230,7 @@ export function parseTaskDirectives(raw) {
     if (command === 'dry-run' || command === 'dryrun' || command === 'preview') { executionMode = 'dry-run'; prompt = next; continue; }
     if (command === 'apply') { executionMode = 'apply'; prompt = next; continue; }
     if (command === 'think' || command === 'deep' || command === 'reason') { reasoningEffort = 'deep'; prompt = next; continue; }
-    if (command === 'max' || command === 'boost' || command === 'xhigh') { reasoningEffort = 'max'; requested = requested ?? { kind: 'tier', value: 'heavy' }; prompt = next; continue; }
+    if (command === 'max' || command === 'boost' || command === 'xhigh') { reasoningEffort = 'max'; profile = profile ?? 'quality'; prompt = next; continue; }
     if (command === 'search' || command === 'websearch' || command === 'online') { webSearchMode = 'on'; prompt = next; continue; }
     if (command === 'noweb' || command === 'nosearch' || command === 'offline') { webSearchMode = 'off'; prompt = next; continue; }
     if (command === 'canvas' || command === 'canva' || command === 'artefact' || command === 'artifact') { canvasMode = 'on'; prompt = next; continue; }
@@ -1896,7 +2280,7 @@ export function clientToolsForExecutionMode(clientTools, executionMode = 'apply'
   return tools.filter((name) => ['list_directory', 'read_file', 'search_files'].includes(name));
 }
 
-function profileTier(profile, prompt) {
+function profileTier(profile, prompt, { smartRouting = true } = {}) {
   switch (profile) {
     case 'eco':
       if (HEAVY.test(prompt) || prompt.length > 3500) return 'medium';
@@ -1904,6 +2288,10 @@ function profileTier(profile, prompt) {
       return 'light';
     case 'fast': return CODING_MEDIUM.test(prompt) ? 'medium' : 'light';
     case 'quality':
+      if (smartRouting && !HEAVY.test(prompt) && prompt.length < 6000) {
+        return (CODING_MEDIUM.test(prompt) || BACKEND_DATA_RE.test(prompt) || FRONTEND_UI_RE.test(prompt)) ? 'medium' : 'light';
+      }
+      return 'heavy';
     case 'security':
     case 'refactor': return 'heavy';
     default: return null;
@@ -1915,13 +2303,21 @@ export function pickModel(raw, available, state, explicit, {
   metaMap = null,
   workspaceRoot = '',
   useClientTools = false,
+  hasImages = false,
   webSearchMode = null,
   canvasMode = null,
   imageGenMode = null,
+  quotaRemainingPct = null,
+  cutoffPercent = null,
 } = {}) {
   const has = (id, pats) => pats.some((p) => id.toLowerCase().includes(p.toLowerCase()));
   const pool = (available || []).filter((id) => getModelPolicy(id, state) !== 'deny');
   if (!pool.length) throw new Error('Aucun modèle autorisé disponible (vérifie l’onglet Modèles).');
+  const exemptPool = pool.filter((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null));
+  const quotaPct = typeof quotaRemainingPct === 'number' && Number.isFinite(quotaRemainingPct) ? quotaRemainingPct : null;
+  const cutoffPct = typeof cutoffPercent === 'number' && Number.isFinite(cutoffPercent) ? cutoffPercent : (state?.cutoffPercent ?? 15);
+  const underCutoff = quotaPct !== null && quotaPct < cutoffPct;
+  const depleted = quotaPct !== null && quotaPct <= 0;
   const directives = parseTaskDirectives(raw);
   const prompt = directives.prompt;
   const requested = directives.requested;
@@ -1947,6 +2343,7 @@ export function pickModel(raw, available, state, explicit, {
     executionMode: directives.executionMode,
     workspaceRoot,
     useClientTools,
+    hasImages,
     webSearchMode: resolvedWsMode,
     canvasMode: resolvedCanvasMode,
     imageGenMode: resolvedImgMode,
@@ -1955,6 +2352,8 @@ export function pickModel(raw, available, state, explicit, {
 
   const triggers = {
     intent: intentInfo.intent,
+    specialty: intentInfo.specialty || null,
+    preferredProvider: intentInfo.preferredProvider || null,
     enableWebSearch: intentInfo.enableWebSearch,
     enableCanvas: intentInfo.enableCanvas,
     enableImageGen: intentInfo.enableImageGen,
@@ -1965,11 +2364,16 @@ export function pickModel(raw, available, state, explicit, {
   const finalize = (result) => {
     const policy = getModelPolicy(result.model, state);
     const needsApproval = policy === 'ask' && approvedModel !== result.model;
+    const altSource = result.quotaBypass ? exemptPool : pool;
     const alternatives = needsApproval
-      ? rankModelsBestToWorst(pool, state, { includeAsk: false, metaMap }).slice(0, 3)
+      ? rankModelsBestToWorst(altSource, state, { includeAsk: false, metaMap }).slice(0, 3)
       : [];
+    const chosenTier = result.tier || classifyTier(result.model, state, metaMap?.get?.(result.model) || null);
     return {
       ...result,
+      tier: chosenTier,
+      specialty: intentInfo.specialty || null,
+      preferredProvider: intentInfo.preferredProvider || null,
       intent: intentInfo.intent,
       enableWebSearch: intentInfo.enableWebSearch,
       enableCanvas: intentInfo.enableCanvas,
@@ -1983,36 +2387,119 @@ export function pickModel(raw, available, state, explicit, {
 
   const effectiveEffort = normalizeReasoningEffort(directives.reasoningEffort || state?.reasoningEffort, 'deep');
   if (wanted && !forcedTier) {
-    const matching = pool.filter((id) => has(id, [wanted]));
+    const matching = wantedNorm === 'mistral'
+      ? exemptPool
+      : pool.filter((id) => has(id, [wanted]));
     const hit = matching.length ? rankModelsBestToWorst(matching, state, { includeAsk: true, approvedModel, metaMap })[0] : null;
-    if (hit) return finalize({ model: hit, prompt, reason: `forcé : ${wanted}`, profile, executionMode: directives.executionMode, permissionMode: directives.permissionMode, reasoningEffort: effectiveEffort });
-    const rawHit = (available || []).find((id) => has(id, [wanted]));
-    if (rawHit && getModelPolicy(rawHit, state) === 'deny') {
-      throw new Error(`Modèle « ${wanted} » désactivé (Non) dans l’onglet Modèles.`);
+    if (hit) {
+      const exemptHit = isQuotaExemptModel(hit, metaMap?.get?.(hit) || null);
+      if ((underCutoff || depleted) && !exemptHit) {
+        const quotaErr = new Error(
+          `Coupe-circuit : il reste ${quotaPct.toFixed(0)} % (seuil ${cutoffPct} %).`
+          + (exemptPool.length ? ` Passe en mode Auto ou utilise « ${exemptPool[0]} » (hors quota).` : '')
+        );
+        quotaErr.noPlanB = true;
+        throw quotaErr;
+      }
+      return finalize({
+        model: hit,
+        prompt,
+        reason: `forcé : ${wanted}${exemptHit && (underCutoff || depleted) ? ' (hors quota)' : ''}`,
+        quotaBypass: Boolean(exemptHit && (underCutoff || depleted)),
+        profile,
+        executionMode: directives.executionMode,
+        permissionMode: directives.permissionMode,
+        reasoningEffort: effectiveEffort,
+      });
     }
-    throw new Error(`Modèle « ${wanted} » indisponible ou bloqué.`);
+    const rawHit = wantedNorm === 'mistral'
+      ? (available || []).find((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null))
+      : (available || []).find((id) => has(id, [wanted]));
+    if (rawHit && getModelPolicy(rawHit, state) === 'deny') {
+      const denyErr = new Error(`Modèle « ${rawHit} » désactivé (Non) — jamais utilisé.`);
+      denyErr.noPlanB = true;
+      denyErr.blockedModel = true;
+      denyErr.model = rawHit;
+      throw denyErr;
+    }
+    const unavailErr = new Error(`Modèle « ${wanted} » indisponible ou bloqué.`);
+    unavailErr.noPlanB = true;
+    throw unavailErr;
   }
 
-  // Smart intent routing: when user didn't explicitly type /max, /quality, /security, /refactor,
-  // automatically pick a lighter/balanced model for pure web search, image gen, or Canvas artifacts!
-  const explicitStrictProfile = Boolean(directives.profile && ['quality', 'security', 'refactor'].includes(directives.profile));
+  let routingPool = pool;
+  let quotaBypass = false;
+  if (underCutoff || depleted) {
+    if (exemptPool.length) {
+      routingPool = exemptPool;
+      quotaBypass = true;
+    } else if (underCutoff || depleted) {
+      const quotaErr = new Error(`Coupe-circuit : il reste ${(quotaPct ?? 0).toFixed(0)} % (seuil ${cutoffPct} %). Aucun modèle Mistral hors-quota autorisé.`);
+      quotaErr.noPlanB = true;
+      throw quotaErr;
+    }
+  }
+
+  // Smart specialty routing: even when MAX/Fort is active, downshift search, simple text,
+  // docs, UI, and standard coding to the optimal cost/capability model (reserving Opus).
+  const smartEnabled = state?.smartRouting !== false;
+  const opusEconomyGuard = state?.opusEconomyGuard !== false;
+  const explicitSpecializedProfile = Boolean(directives.profile && ['security', 'refactor'].includes(directives.profile));
+  const explicitLightProfile = Boolean(directives.profile && ['eco', 'fast'].includes(directives.profile));
   const explicitMaxDirective = directives.reasoningEffort === 'max';
+  const downshiftEligibleIntents = [
+    'simple_text', 'light_edit', 'code_search', 'doc_edit', 'web_research',
+    'image_generation', 'vision_computer', 'canvas_artifact', 'research_canvas',
+    'frontend_ui', 'backend_algo_data', 'standard_coding', 'general',
+  ];
   const smartOverrideTier = (
-    state?.smartRouting !== false &&
+    smartEnabled &&
     !forcedTier &&
-    !explicitMaxDirective &&
-    !explicitStrictProfile &&
-    ['web_research', 'research_canvas', 'canvas_artifact', 'image_generation'].includes(intentInfo.intent) &&
+    !explicitSpecializedProfile &&
+    downshiftEligibleIntents.includes(intentInfo.intent) &&
     intentInfo.recommendedTier
   ) ? intentInfo.recommendedTier : null;
 
-  const preferredTier = smartOverrideTier || (effectiveEffort === 'max' ? 'heavy' : profileTier(profile, prompt));
-  const tier = forcedTier || preferredTier || (HEAVY.test(prompt) || prompt.length > 4000 ? 'heavy'
-    : LIGHT.test(prompt) && prompt.length < 800 ? 'light' : 'medium');
-  const order = tier === 'heavy' ? ['heavy', 'medium', 'light']
-    : tier === 'light' ? ['light', 'medium', 'heavy'] : ['medium', 'heavy', 'light'];
+  const resolvedEffort = (
+    smartOverrideTier === 'light' && !forcedTier
+      ? (intentInfo.recommendedEffort || 'standard')
+      : (smartOverrideTier === 'medium' && effectiveEffort === 'max' && !explicitMaxDirective && !forcedTier
+        ? (intentInfo.recommendedEffort || 'deep')
+        : effectiveEffort)
+  );
+
+  const preferredTier = smartOverrideTier || (
+    (explicitMaxDirective || (resolvedEffort === 'max' && !explicitLightProfile))
+      ? 'heavy'
+      : profileTier(profile, prompt, { smartRouting: smartEnabled })
+  );
+  const tier = forcedTier || preferredTier || intentInfo.recommendedTier || 'medium';
+  const isHeavyArchIntent = intentInfo.intent === 'heavy_agentic_arch' || explicitSpecializedProfile;
+  const lowBudgetForOpus = quotaPct !== null && quotaPct < 30;
+  const avoidExpensiveClaude = Boolean(
+    !forcedTier &&
+    opusEconomyGuard &&
+    (tier !== 'heavy' || !isHeavyArchIntent || lowBudgetForOpus)
+  );
+  let preferredProvider = intentInfo.preferredProvider || null;
+  let preferredPatterns = Array.isArray(intentInfo.preferredPatterns) ? [...intentInfo.preferredPatterns] : [];
+  if (explicitLightProfile && tier === 'light') {
+    preferredProvider = preferredProvider || 'openai';
+  }
+  if (tier === 'heavy' && avoidExpensiveClaude && preferredProvider === 'anthropic') {
+    preferredProvider = 'openai';
+    preferredPatterns = ['astra', 'o4', 'o3', ...preferredPatterns.filter((p) => !['opus', 'fable'].includes(p))];
+  }
+
+  const order = tier === 'heavy'
+    ? ['heavy', 'medium', 'light']
+    : (tier === 'light' ? ['light', 'medium'] : ['medium', 'light', 'heavy']);
   for (const t of order) {
-    const hit = pickTierCandidate(pool, t, state, metaMap);
+    const hit = pickTierCandidate(routingPool, t, state, metaMap, {
+      preferredProvider,
+      preferredPatterns,
+      avoidExpensiveClaude: avoidExpensiveClaude || t !== 'heavy',
+    });
     if (hit) {
       const label = t === 'light' ? 'faible' : t === 'heavy' ? 'fort' : 'équilibré';
       const triggerNotes = [
@@ -2020,30 +2507,40 @@ export function pickModel(raw, available, state, explicit, {
         intentInfo.enableCanvas ? 'Canvas' : null,
         intentInfo.enableImageGen ? 'Image' : null,
       ].filter(Boolean);
-      const baseReason = forcedTier ? `catégorie : ${label}`
-        : (smartOverrideTier ? `smart ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}`
-          : (effectiveEffort === 'max' ? `raisonnement max : ${label}`
-            : (preferredTier ? `profil ${profile} : ${label}${t !== tier ? ' (repli)' : ''}`
-              : `auto : ${label}${t !== tier ? ' (repli)' : ''}`)));
+      const opusAvoidedNote = (tier === 'heavy' && isHeavyArchIntent && lowBudgetForOpus && opusEconomyGuard && !isExpensiveClaudeModel(hit))
+        ? ' · budget < 30 % (Opus évité)'
+        : '';
+      const baseReason = quotaBypass
+        ? `hors-quota Mistral (budget ${Math.max(0, Math.round(quotaPct))} %)`
+        : (forcedTier ? `catégorie : ${label}`
+          : (smartOverrideTier ? `smart ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}`
+            : (resolvedEffort === 'max' ? `raisonnement max : ${intentInfo.rationale || label}${opusAvoidedNote}`
+              : (preferredTier ? `profil ${profile} : ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}${opusAvoidedNote}`
+                : `auto : ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}`))));
       return finalize({
         model: hit,
+        tier: t,
         prompt,
         reason: triggerNotes.length ? `${baseReason} [${triggerNotes.join('+')}]` : baseReason,
+        quotaBypass,
         profile,
         executionMode: directives.executionMode,
         permissionMode: directives.permissionMode,
-        reasoningEffort: effectiveEffort,
+        reasoningEffort: resolvedEffort,
       });
     }
   }
   return finalize({
-    model: pool[0],
+    model: routingPool[0],
     prompt,
-    reason: profile === 'auto' ? 'auto : premier modèle autorisé' : `profil ${profile} : premier modèle autorisé`,
+    reason: quotaBypass
+      ? `hors-quota Mistral (budget ${Math.max(0, Math.round(quotaPct))} %)`
+      : (profile === 'auto' ? 'auto : premier modèle autorisé' : `profil ${profile} : premier modèle autorisé`),
+    quotaBypass,
     profile,
     executionMode: directives.executionMode,
     permissionMode: directives.permissionMode,
-    reasoningEffort: effectiveEffort,
+    reasoningEffort: resolvedEffort,
   });
 }
 
@@ -2428,8 +2925,10 @@ export async function streamGeneration({
   instructions,
   prompt,
   chatId: existingChatId,
+  fileIds = [],
   clientTools = [],
   executeToolCall = null,
+  returnToolCalls = false,
   maxToolTurns = 12,
   enableWebSearch,
   enableCanvas,
@@ -2445,10 +2944,12 @@ export async function streamGeneration({
   onCanvasDocument,
   onCanvasProgress,
 }) {
+  assertModelNotDenied(model, state);
   const base = OFFICIAL_API_BASE_URL;
   let apiKey = await resolveAuthToken(state);
   if (!apiKey) throw new Error('Aucune clé API / session France Student enregistrée.');
   const agentId = agentMap?.get(model);
+  const attachedFileIds = Array.isArray(fileIds) ? fileIds.map((f) => String(f || '').trim()).filter(Boolean) : [];
   const localPromptEstimateTokens = estimateTokens(prompt);
   let activeChatId = existingChatId ?? null;
   const effectiveWebSearch = typeof enableWebSearch === 'boolean'
@@ -2550,7 +3051,7 @@ export async function streamGeneration({
   const runChatStream = async (id, chatIdToUse) => {
     let chatId = chatIdToUse ?? null;
     activeChatId = chatId;
-    const toolsList = Array.isArray(clientTools) && clientTools.length && typeof executeToolCall === 'function'
+    const toolsList = Array.isArray(clientTools) && clientTools.length && (typeof executeToolCall === 'function' || returnToolCalls)
       ? [...clientTools]
       : [];
     let lastNonEmptyTurnText = '';
@@ -2783,6 +3284,7 @@ export async function streamGeneration({
         enableCanvas: effectiveCanvas,
         ...(effectiveWebSearch !== undefined ? { enableWebSearch: effectiveWebSearch } : {}),
         ...(toolsList.length ? { clientTools: toolsList } : {}),
+        ...(attachedFileIds.length ? { files: attachedFileIds } : {}),
       }
       : {
         agentId: id,
@@ -2790,6 +3292,7 @@ export async function streamGeneration({
         ...(effectiveWebSearch !== undefined ? { enableWebSearch: effectiveWebSearch } : {}),
         initialContent,
         ...(toolsList.length ? { clientTools: toolsList } : {}),
+        ...(attachedFileIds.length ? { files: attachedFileIds } : {}),
       };
 
     const postChat = async (url, payload) => {
@@ -2815,7 +3318,7 @@ export async function streamGeneration({
 
     let turn = await consumeTurn(await postChat(base + (continuing ? `/chats/${chatId}` : '/chats/stream'), firstPayload));
 
-    while (turn.toolCalls?.length && toolsList.length && toolTurns < maxToolTurns && !effectiveSignal.aborted) {
+    while (!returnToolCalls && typeof executeToolCall === 'function' && turn.toolCalls?.length && toolsList.length && toolTurns < maxToolTurns && !effectiveSignal.aborted) {
       toolTurns += 1;
       const rawResults = [];
       for (const call of turn.toolCalls.slice(0, 32)) {
@@ -2849,13 +3352,15 @@ export async function streamGeneration({
         finalText = finalText.trim() ? `${finalText.trim()}\n\n${blocks.join('\n\n')}` : blocks.join('\n\n');
       }
     }
-    if (!toolTurns) {
+    const returnedToolCalls = returnToolCalls && Array.isArray(turn.toolCalls) ? turn.toolCalls : [];
+    if (!toolTurns && !returnedToolCalls.length) {
       const refusal = refusalReasonFromText(finalText, { allowArtifacts: effectiveCanvas || canvasDocuments.length > 0 });
       if (refusal) throw new ModelRefusalError(refusal, { chatId });
     }
 
     return {
       text: finalText,
+      toolCalls: returnedToolCalls,
       usage: aggregateUsage,
       written: [],
       toolTurns,
@@ -2890,6 +3395,15 @@ export async function streamGeneration({
   };
 
   try {
+    if (attachedFileIds.length && (agentId === undefined || agentId === null)) {
+      // /v1/responses ne sait pas lire les fichiers /filesv2 : on force /chats/stream.
+      const fallbackId = agentMap?.size ? agentMap.values().next().value : undefined;
+      if (fallbackId === undefined || fallbackId === null) {
+        throw new Error(`Pièces jointes impossibles avec ${model} : aucun agent France Student disponible pour /chats/stream.`);
+      }
+      logEvent('info', 'core', 'stream.files_force_chat', `${attachedFileIds.length} fichier(s) joint(s) : passage forcé par /chats/stream (${model}).`, { model, files: attachedFileIds.length });
+      return await tryChatCleanly(fallbackId, existingChatId);
+    }
     if (agentId !== undefined && agentId !== null) {
       return await tryChatCleanly(agentId, existingChatId);
     }
@@ -2908,12 +3422,98 @@ export async function streamGeneration({
   }
 }
 
+export function pickFallbackModel({
+  current,
+  reason = '',
+  startTier = 'medium',
+  tried = new Set(),
+  skippedQuota = new Set(),
+  rankedAll = [],
+  state = null,
+  onlyExempt = false,
+  sawQuotaExhausted = false,
+  metaMap = null,
+} = {}) {
+  const restrictExempt = onlyExempt || sawQuotaExhausted || isQuotaExhaustedError(reason);
+  const untried = (rankedAll || []).filter((c) => (
+    !tried.has(c) &&
+    !skippedQuota.has(c) &&
+    getModelPolicy(c, state) !== 'deny' &&
+    (!restrictExempt || isQuotaExemptModel(c, metaMap?.get?.(c) || null))
+  ));
+  if (!untried.length) return null;
+  const ready = untried.filter((c) => !isModelOnCooldown(c));
+  const pool = ready.length ? ready : untried;
+
+  if (isQuotaExhaustedError(reason) || restrictExempt) {
+    const exempt = pool.find((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null));
+    if (exempt) return exempt;
+  }
+
+  const tierOf = (id) => classifyTier(id, state, metaMap?.get?.(id) || null);
+  const curProv = current ? detectModelProvider(current, metaMap?.get?.(current) || null) : null;
+  const isUpstreamOutage = /502|503|504|BAD_GATEWAY|no responses upstream has available capacity|rate_limit_error|TOO_MANY_REQUESTS|\b429\b/i.test(String(reason));
+  const preferOtherProvider = (list) => {
+    if (!list.length) return null;
+    if (curProv && isUpstreamOutage) {
+      const alt = list.find((id) => detectModelProvider(id, metaMap?.get?.(id) || null) !== curProv);
+      if (alt) return alt;
+    }
+    if (curProv) {
+      const alt = list.find((id) => detectModelProvider(id, metaMap?.get?.(id) || null) !== curProv);
+      if (alt) return alt;
+    }
+    return list[0];
+  };
+
+  if (startTier === 'light') {
+    const lightPool = pool.filter((id) => tierOf(id) === 'light');
+    if (lightPool.length) return preferOtherProvider(lightPool);
+    const medPool = pool.filter((id) => tierOf(id) === 'medium');
+    if (medPool.length) return preferOtherProvider(medPool);
+    // Bounded fallback: never jump from light directly to heavy (Opus / Fable / Astra).
+    return null;
+  }
+
+  const economyGuard = state?.opusEconomyGuard !== false;
+  const sortHeavyEcoFirst = (list) => [...list].sort((a, b) => {
+    const aExp = isExpensiveClaudeModel(a) ? 1 : 0;
+    const bExp = isExpensiveClaudeModel(b) ? 1 : 0;
+    if (economyGuard && aExp !== bExp) return aExp - bExp;
+    return 0;
+  });
+
+  if (startTier === 'medium') {
+    const medPool = pool.filter((id) => tierOf(id) === 'medium');
+    if (medPool.length) return preferOtherProvider(medPool);
+    const lightPool = pool.filter((id) => tierOf(id) === 'light');
+    const heavyPool = sortHeavyEcoFirst(pool.filter((id) => tierOf(id) === 'heavy' && !/fable/i.test(id)));
+    if (isUpstreamOutage) {
+      if (lightPool.length) return preferOtherProvider(lightPool);
+      if (heavyPool.length) return heavyPool[0];
+    } else {
+      if (heavyPool.length) return heavyPool[0];
+      if (lightPool.length) return preferOtherProvider(lightPool);
+    }
+    return null;
+  }
+
+  // startTier === 'heavy'
+  const heavyPool = sortHeavyEcoFirst(pool.filter((id) => tierOf(id) === 'heavy'));
+  if (heavyPool.length) return preferOtherProvider(heavyPool);
+  const medPool = pool.filter((id) => tierOf(id) === 'medium');
+  if (medPool.length) return preferOtherProvider(medPool);
+  const lightPool = pool.filter((id) => tierOf(id) === 'light');
+  return lightPool[0] ?? pool[0] ?? null;
+}
+
 /**
- * Retries refusals, empty completions, 502/429/upstream errors or timeouts by
- * cascading through available models from BEST to WORST (heavy -> medium -> light).
+ * Retries refusals, empty completions, 502/429/upstream errors or timeouts while
+ * respecting the starting model tier (never escalating from light to Opus).
  * If no model succeeds, activates a 10-minute cooldown with motif "IA non dispo".
  */
-export async function streamGenerationWithRefusalFallback({ availableModels = [], approvedModel = null, onRetry, ...request }) {
+export async function streamGenerationWithRefusalFallback({ availableModels = [], approvedModel = null, quotaBypass = false, quotaRemainingPct = null, onRetry, ...request }) {
+  assertModelNotDenied(request.model, request.state);
   const gc = getGlobalCooldown(request.state);
   if (gc.active) {
     const mins = Math.max(1, Math.ceil(gc.remainingSec / 60));
@@ -2924,44 +3524,55 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
     throw cdErr;
   }
 
+  const onlyExempt = Boolean(
+    quotaBypass ||
+    (typeof quotaRemainingPct === 'number' && Number.isFinite(quotaRemainingPct) && quotaRemainingPct <= 0)
+  );
   const rankedAll = rankModelsBestToWorst(
     availableModels?.length ? availableModels : [request.model].filter(Boolean),
     request.state,
     { includeAsk: false, approvedModel }
-  );
+  ).filter((id) => getModelPolicy(id, request.state) !== 'deny' && (!onlyExempt || isQuotaExemptModel(id)));
+  if (!rankedAll.length && (onlyExempt || !request.model)) {
+    const noneErr = new Error(
+      onlyExempt
+        ? 'Budget chat à 0 % (ou sous réserve) : aucun modèle hors-quota Mistral autorisé (vérifie l’onglet Modèles).'
+        : 'Aucun modèle autorisé disponible (tous réglés sur « Non » ou « À demander »).'
+    );
+    noneErr.noPlanB = true;
+    if (onlyExempt) noneErr.quotaExhausted = true;
+    throw noneErr;
+  }
   const tried = new Set();
+  const skippedQuota = new Set();
   const refusals = [];
-  let model = request.model && rankedAll.includes(request.model) ? request.model : (rankedAll[0] || request.model);
+  let sawQuotaExhausted = onlyExempt;
+  let model = request.model && (!onlyExempt || isQuotaExemptModel(request.model)) && rankedAll.includes(request.model)
+    ? request.model
+    : (rankedAll[0] || request.model);
   if (isModelOnCooldown(model)) {
-    const firstReady = rankedAll.find((m) => !isModelOnCooldown(m));
+    const startTierCand = classifyTier(model, request.state);
+    const firstReady = rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) === startTierCand)
+      || rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) !== 'heavy')
+      || rankedAll.find((m) => !isModelOnCooldown(m));
     if (firstReady) model = firstReady;
   }
+  const startTier = classifyTier(model, request.state);
   let chatId = request.chatId;
   let activeRequest = { ...request };
   const maxAttempts = Math.max(1, rankedAll.length || 1);
 
-  const pickNextBestToWorst = (current, reason = '') => {
-    const untried = rankedAll.filter((c) => !tried.has(c));
-    if (!untried.length) return null;
-    const ready = untried.filter((c) => !isModelOnCooldown(c));
-    const pool = ready.length ? ready : untried;
-
-    // If an entire provider upstream just returned 502/429 capacity error, prefer trying the other provider family first while keeping best-to-worst order.
-    const isUpstreamOutage = /502|503|504|BAD_GATEWAY|no responses upstream has available capacity|rate_limit_error|TOO_MANY_REQUESTS|\b429\b/i.test(String(reason));
-    if (isUpstreamOutage && current) {
-      const curIsClaude = /claude|opus|sonnet|haiku|fable/i.test(current);
-      const otherFamily = pool.find((id) => (/claude|opus|sonnet|haiku|fable/i.test(id)) !== curIsClaude);
-      if (otherFamily) return otherFamily;
-    }
-
-    if (/artefact|tronquée|sans bloc de code|client tools are not supported/i.test(String(reason))) {
-      for (const kw of ['opus', 'sonnet', 'haiku']) {
-        const hit = pool.find((id) => id.toLowerCase().includes(kw));
-        if (hit) return hit;
-      }
-    }
-    return pool[0] ?? null;
-  };
+  const pickNextBestToWorst = (current, reason = '') => pickFallbackModel({
+    current,
+    reason,
+    startTier,
+    tried,
+    skippedQuota,
+    rankedAll,
+    state: request.state,
+    onlyExempt,
+    sawQuotaExhausted,
+  });
 
   for (;;) {
     tried.add(model);
@@ -2981,13 +3592,18 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
         chatId,
       });
       const trimmedText = String(result?.text ?? '').trim();
-      if (!trimmedText && !(result?.toolTurns > 0)) {
+      const hasCanvasDocs = Array.isArray(result?.canvasDocuments) && result.canvasDocuments.length > 0;
+      const hasReturnedTools = Array.isArray(result?.toolCalls) && result.toolCalls.length > 0;
+      if (!trimmedText && !(result?.toolTurns > 0) && !hasCanvasDocs && !hasReturnedTools) {
         const emptyErr = new Error('Réponse vide reçue du modèle.');
         emptyErr.retryable = true;
         throw emptyErr;
       }
-      const expectsCodeBlock = /(?:bloc|TARGET|```|javascript|typescript|python|html|css)/i.test(String(activeRequest.instructions ?? ''));
-      if (!result?.toolTurns && expectsCodeBlock && trimmedText.length < 65 && !trimmedText.includes('```')) {
+      const promptText = String(activeRequest.prompt ?? '');
+      const instrText = String(activeRequest.instructions ?? '');
+      const expectsCodeBlock = /TARGET:/i.test(instrText)
+        || (/(?:écris|génère|crée|code|script|fonction|composant|fichier|html|css|javascript|typescript|python)\b/i.test(promptText) && promptText.length > 60);
+      if (!result?.toolTurns && !hasCanvasDocs && !hasReturnedTools && expectsCodeBlock && trimmedText.length < 65 && !trimmedText.includes('```')) {
         const stubErr = new Error('Réponse trop courte/tronquée sans bloc de code.');
         stubErr.retryable = true;
         throw stubErr;
@@ -3007,20 +3623,60 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
       });
       return { ...result, model, refusals, attemptedModels: [...tried] };
     } catch (error) {
+      if (error?.blockedModel) throw error;
       const isRefusal = error instanceof ModelRefusalError;
       const status = Number(error?.status ?? 0);
       const msg = String(error?.message ?? '');
+
+      // If a persistent chatId held tool-call history from another model ("Unknown tool requested"), retry once on a clean isolated chat before failing or cooling down.
+      if (chatId && !activeRequest.signal?.aborted && /Unknown tool requested/i.test(msg)) {
+        logEvent('warn', 'core', 'chat.reset_unknown_tool', `Historique chat incompatible avec ${model} ; réessai sur session neuve isolée.`, { model, chatId });
+        chatId = undefined;
+        activeRequest = {
+          ...activeRequest,
+          clientTools: [],
+          executeToolCall: null,
+          ...(activeRequest.fallbackInstructions ? { instructions: activeRequest.fallbackInstructions } : {}),
+        };
+        onRetry?.({ from: model, to: model, reason: 'Session réinitialisée (outil inconnu)', attempt: attemptNum });
+        continue;
+      }
+
+      // If a quota-exempt model fails while enableWebSearch is active (budget 0%), retry once cleanly without webSearch on the same exempt model instead of touching quota models.
+      if (onlyExempt && activeRequest.enableWebSearch && !activeRequest.signal?.aborted && !activeRequest._retriedWithoutWebSearch) {
+        logEvent('warn', 'core', 'websearch.exempt_fallback', `Recherche web indisponible sur ${model} (hors-quota) ; réessai sans recherche web.`, { model });
+        activeRequest = {
+          ...activeRequest,
+          enableWebSearch: false,
+          _retriedWithoutWebSearch: true,
+        };
+        chatId = undefined;
+        onRetry?.({ from: model, to: model, reason: 'Hors-quota : réessai sans recherche web', attempt: attemptNum });
+        continue;
+      }
+
+      const isQuotaErr = isQuotaExhaustedError(error);
+      if (isQuotaErr) sawQuotaExhausted = true;
       const isUnavailableOr502 =
         status === 429 ||
         status >= 500 ||
         /502|503|504|BAD_GATEWAY|TOO_MANY_REQUESTS|rate_limit_error|limit reached|no responses upstream has available capacity|upstream|capacity|STREAM_FAILED|\b429\b/i.test(msg);
 
       if (isUnavailableOr502) {
-        recordModelCooldown(model, msg, UNAVAILABLE_REASON);
-        const isClaudeModel = /claude|opus|sonnet|haiku|fable/i.test(model);
-        if (!isClaudeModel && /openai_v2|no responses upstream has available capacity/i.test(msg)) {
+        if (!(isQuotaErr && isQuotaExemptModel(model))) {
+          recordModelCooldown(model, msg, UNAVAILABLE_REASON);
+        }
+        if (isQuotaErr && !isQuotaExemptModel(model)) {
+          // Shared France Student chat budget is exhausted: skip other quota-subject models immediately and jump to Mistral.
           for (const sibling of rankedAll) {
-            if (!tried.has(sibling) && !/claude|opus|sonnet|haiku|fable/i.test(sibling)) {
+            if (!tried.has(sibling) && !isQuotaExemptModel(sibling)) {
+              skippedQuota.add(sibling);
+            }
+          }
+        } else if (/^gpt/i.test(model) && /no responses upstream has available capacity/i.test(msg)) {
+          // Only bulk-cooldown OpenAI GPT siblings on true OpenAI pool exhaustion (never on single-model 502, and never Kimi/Mistral).
+          for (const sibling of rankedAll) {
+            if (!tried.has(sibling) && /^gpt/i.test(sibling)) {
               tried.add(sibling);
               recordModelCooldown(sibling, msg, UNAVAILABLE_REASON);
             }
@@ -3031,10 +3687,19 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
         recordModelTelemetry(model, { ok: false, status: status || null, fallback: isUnavailableOr502, durationMs: Date.now() - t0 });
       }
 
-      // Account lacks clientTools flag: retry cleanly once in inline/patch mode without clientTools.
-      if (error?.clientToolsAccountDisabled && activeRequest.clientTools?.length && !activeRequest.signal?.aborted) {
-        logEvent('warn', 'core', 'client_tools.disabled_fallback', `Outils client indisponibles sur ce compte ; bascule en mode texte/patch (${model}).`, { model });
-        activeRequest = { ...activeRequest, clientTools: [], executeToolCall: null };
+      // Account lacks clientTools (or quota-exempt Mistral refuses clientTools): retry cleanly once in inline/patch mode without clientTools.
+      if (activeRequest.clientTools?.length && !activeRequest.signal?.aborted && (
+        error?.clientToolsAccountDisabled ||
+        error?.clientToolsUnsupported ||
+        (isQuotaExemptModel(model) && isRefusal)
+      )) {
+        logEvent('warn', 'core', 'client_tools.disabled_fallback', `Outils client indisponibles (${model}) ; bascule en mode texte/patch.`, { model });
+        activeRequest = {
+          ...activeRequest,
+          clientTools: [],
+          executeToolCall: null,
+          ...(activeRequest.fallbackInstructions ? { instructions: activeRequest.fallbackInstructions } : {}),
+        };
         chatId = undefined;
         onRetry?.({ from: model, to: model, reason: 'Outils client désactivés -> mode texte/patch', attempt: attemptNum });
         continue;
@@ -3064,10 +3729,23 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
       const next = pickNextBestToWorst(model, msg);
       if (!next) {
         if (activeRequest.clientTools?.length && (error?.clientToolsUnsupported || error?.clientToolsAccountDisabled)) {
-          activeRequest = { ...activeRequest, clientTools: [], executeToolCall: null };
+          activeRequest = {
+            ...activeRequest,
+            clientTools: [],
+            executeToolCall: null,
+            ...(activeRequest.fallbackInstructions ? { instructions: activeRequest.fallbackInstructions } : {}),
+          };
           chatId = undefined;
           onRetry?.({ from: model, to: model, reason: 'Outils client indisponibles -> repli texte/patch', attempt: attemptNum });
           continue;
+        }
+        if (sawQuotaExhausted && !rankedAll.some((id) => isQuotaExemptModel(id))) {
+          const quotaOutErr = new Error('Budget chat France Student épuisé et aucun modèle Mistral hors-quota autorisé (vérifie l’onglet Modèles).');
+          quotaOutErr.noPlanB = true;
+          quotaOutErr.quotaExhausted = true;
+          quotaOutErr.attemptedModels = [...tried];
+          quotaOutErr.refusals = refusals;
+          throw quotaOutErr;
         }
         // Aucun modèle n'a fonctionné du meilleur au pire -> Cooldown global de 10 min avec motif "IA non dispo"
         const cd = recordGlobalCooldown(UNAVAILABLE_REASON, msg);
@@ -3083,6 +3761,14 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
       const reason = isRefusal ? (msg || MISSING_REFUSAL_REASON) : (isUnavailableOr502 ? `${UNAVAILABLE_REASON} (${msg.slice(0, 80)})` : msg.slice(0, 120));
       logEvent('warn', 'core', 'stream.fallback', `Bascule ${model} → ${next} (essai ${tried.size + 1}/${maxAttempts}).`, { from: model, to: next, reason });
       onRetry?.({ from: model, to: next, reason, attempt: tried.size + 1 });
+      if (activeRequest.clientTools?.length && !modelSupportsClientTools(next)) {
+        activeRequest = {
+          ...activeRequest,
+          clientTools: [],
+          executeToolCall: null,
+          ...(activeRequest.fallbackInstructions ? { instructions: activeRequest.fallbackInstructions } : {}),
+        };
+      }
       model = next;
       chatId = undefined;
     }
@@ -3173,4 +3859,298 @@ export function writeFileBlocks(rootDir, blocks) {
     written.push(rel);
   }
   return written;
+}
+
+const SENSITIVE_COMPUTER_RE = /\b(paiement|payer|carte bancaire|virement|supprimer définitivement|formatage|mot de passe|password|checkout|purchase|delete forever)\b/i;
+
+/**
+ * Extrait un objet JSON d'action Computer Use depuis la réponse texte de France Student.
+ * Accepte les blocs ```json ... ``` ou un objet JSON inline contenant "action".
+ */
+export function parseComputerActionJson(text) {
+  const src = String(text || '').trim();
+  if (!src) return null;
+  const fenced = [...src.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1].trim());
+  const candidates = [...fenced];
+  // Extraire aussi les objets JSON équilibrés simples contenant "action"
+  const braceStarts = [];
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === '{') braceStarts.push(i);
+  }
+  for (const start of braceStarts) {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let j = start; j < src.length; j++) {
+      const ch = src[j];
+      if (inStr) {
+        if (esc) { esc = false; }
+        else if (ch === '\\') { esc = true; }
+        else if (ch === '"') { inStr = false; }
+      } else {
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            const slice = src.slice(start, j + 1);
+            if (/"action"\s*:/.test(slice)) candidates.push(slice);
+            break;
+          }
+        }
+      }
+    }
+  }
+  for (const raw of candidates) {
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object' && typeof obj.action === 'string' && obj.action.trim()) {
+        return { ...obj, action: obj.action.trim().toLowerCase() };
+      }
+    } catch { /* ignore invalid json slice */ }
+  }
+  if (/(?:^|[^\p{L}])TERMIN[ÉE](?:$|[^\p{L}])/iu.test(src)) {
+    return { action: 'done', summary: src.slice(0, 300) };
+  }
+  return null;
+}
+
+/**
+ * Convertit une coordonnée (x, y) renvoyée par France Student (soit dans le repère de
+ * l'image JPEG redimensionnée, soit en coordonnées absolues bureau) vers les pixels
+ * absolus du bureau Windows.
+ */
+export function mapImageCoordToDesktop(x, y, shotMeta, coordSpace = 'auto') {
+  const nx = Number(x);
+  const ny = Number(y);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) return { x: null, y: null };
+  const originX = Number(shotMeta?.originX ?? shotMeta?.screenBounds?.x ?? 0) || 0;
+  const originY = Number(shotMeta?.originY ?? shotMeta?.screenBounds?.y ?? 0) || 0;
+  const imgW = Number(shotMeta?.width ?? 0) || 0;
+  const imgH = Number(shotMeta?.height ?? 0) || 0;
+  const capW = Number(shotMeta?.captureWidth ?? imgW) || imgW;
+  const capH = Number(shotMeta?.captureHeight ?? imgH) || imgH;
+  const scaleX = Number(shotMeta?.scaleX ?? (imgW > 0 ? capW / imgW : 1)) || 1;
+  const scaleY = Number(shotMeta?.scaleY ?? (imgH > 0 ? capH / imgH : 1)) || 1;
+
+  const space = String(coordSpace || 'auto').toLowerCase();
+  const isImageSpace = space === 'image' || (space === 'auto' && imgW > 0 && imgH > 0 && nx >= 0 && ny >= 0 && nx <= imgW + 2 && ny <= imgH + 2 && (scaleX > 1.01 || scaleY > 1.01 || originX !== 0 || originY !== 0));
+  if (isImageSpace) {
+    return {
+      x: Math.round(originX + nx * scaleX),
+      y: Math.round(originY + ny * scaleY),
+    };
+  }
+  return { x: Math.round(nx), y: Math.round(ny) };
+}
+
+/**
+ * Boucle autonome et économe Computer Use pilotée par France Student (Vision) :
+ * - 1 seule discussion sur ia.francestudent.org (même chatId réutilisé à chaque étape)
+ * - Captures JPEG redimensionnées (maxWidth 1280, ~60-80 Ko au lieu de 3 Mo PNG)
+ * - Viseur rouge "(x, y)" dessiné sur la capture suivante à l'endroit exact du clic précédent
+ * - Contexte léger (fenêtres ouvertes + UIA résumé au 1er tour) pour privilégier les actions rapides
+ * - Arrêt automatique si terminé, erreur bloquante ou action sensible demandant confirmation.
+ */
+export async function runAutonomousComputerLoop({
+  state,
+  goal,
+  model = 'gpt-6.1-terra',
+  chatId = undefined,
+  screenIndex = 0,
+  windowTitle = undefined,
+  maxSteps = 6,
+  maxWidth = 1280,
+  quality = 75,
+  permissionMode = 'acceptEdits',
+  reasoningEffort = 'standard',
+  signal = undefined,
+  executeComputerAction,
+  uploadFile = uploadFileToFs,
+  streamTurn = null,
+  onStep = () => {},
+  onThought = () => {},
+} = {}) {
+  if (typeof executeComputerAction !== 'function') {
+    throw new Error('runAutonomousComputerLoop : executeComputerAction requis.');
+  }
+  const limit = Math.max(1, Math.min(12, Number(maxSteps) || 6));
+  const computerOpts = { permissionMode, computerUseEnabled: state?.computerUseEnabled !== false };
+  const steps = [];
+  let currentChatId = chatId || undefined;
+  let activeModel = model || 'gpt-6.1-terra';
+  let lastClickMarker = null;
+  let lastActionSummary = '';
+  let finalText = '';
+  let finished = false;
+  let needsConfirmation = false;
+  let confirmationReason = '';
+
+  const runStream = streamTurn || ((req) => streamWithAutoFallback(state, req));
+
+  // Contexte initial ultra-compact : fenêtres ouvertes (aide France Student à faire focus_window directement en 1 tour)
+  let initialWindows = [];
+  try {
+    const winRes = await executeComputerAction({ action: 'windows' }, computerOpts);
+    initialWindows = (winRes?.windows || []).slice(0, 15).map((w) => `${w.processName}: "${w.title}"`);
+  } catch { /* best-effort */ }
+
+  for (let stepIdx = 1; stepIdx <= limit; stepIdx++) {
+    if (signal?.aborted) throw new Error('Annulé.');
+
+    // 1. Capture JPEG légère avec viseur rouge sur le clic précédent (si applicable)
+    onThought(`Étape ${stepIdx}/${limit} : capture écran${lastClickMarker ? ` avec viseur (${lastClickMarker.x},${lastClickMarker.y})` : ''}...`);
+    const shot = await executeComputerAction({
+      action: 'screenshot',
+      screenIndex,
+      windowTitle,
+      format: 'jpeg',
+      maxWidth,
+      quality,
+      ...(lastClickMarker ? { marker: lastClickMarker } : {}),
+    }, computerOpts);
+
+    if (!shot?.ok || !shot?.path) {
+      throw new Error(`Capture écran échouée à l'étape ${stepIdx} : ${shot?.error || 'inconnue'}`);
+    }
+
+    const fileId = await uploadFile(state, shot.path, { signal });
+
+    // 2. Prompt ultra-compact pour économiser les tokens
+    const promptLines = [];
+    if (stepIdx === 1) {
+      promptLines.push(`Objectif utilisateur : ${String(goal || '').trim()}`);
+      if (initialWindows.length) {
+        promptLines.push(`Fenêtres ouvertes : ${initialWindows.join(' | ')}`);
+      }
+    } else {
+      promptLines.push(`Résultat étape ${stepIdx - 1} : ${lastActionSummary}`);
+      if (lastClickMarker) {
+        promptLines.push(`Le viseur ROUGE sur la capture montre exactement où le clic (${lastClickMarker.x}, ${lastClickMarker.y}) a atterri. Vérifie si cela a fonctionné.`);
+      }
+    }
+    promptLines.push(`Capture jointe : ${shot.width}x${shot.height}px (origine bureau ${shot.originX ?? 0},${shot.originY ?? 0}, échelle ${shot.scaleX ?? 1}x${shot.scaleY ?? 1}, taille ${Math.round((shot.bytes || 0) / 1024)} Ko).`);
+    promptLines.push(`Indique ta prochaine action JSON unique (ou {"action":"done","summary":"..."} si l'objectif est atteint).`);
+
+    // 3. Appel France Student dans la MÊME discussion (currentChatId)
+    const turnRes = await runStream({
+      model: activeModel,
+      prompt: promptLines.join('\n'),
+      chatId: currentChatId,
+      instructions: stepIdx === 1 ? VISION_LIVE_INSTRUCTIONS : undefined,
+      fileIds: [fileId],
+      enableWebSearch: false,
+      reasoningEffort,
+      signal,
+    });
+
+    if (turnRes?.chatId) currentChatId = turnRes.chatId;
+    if (turnRes?.model) activeModel = turnRes.model;
+    finalText = String(turnRes?.text || '').trim();
+
+    const parsed = parseComputerActionJson(finalText);
+    const stepRecord = {
+      step: stepIdx,
+      screenshotPath: shot.path,
+      screenshotBytes: shot.bytes || 0,
+      markerDrawn: Boolean(shot.markerDrawn),
+      model: activeModel,
+      response: finalText.slice(0, 500),
+      parsedAction: parsed,
+      result: null,
+    };
+
+    if (!parsed) {
+      stepRecord.result = { ok: true, stopped: 'no_action_json' };
+      steps.push(stepRecord);
+      onStep(stepRecord);
+      finished = true;
+      break;
+    }
+
+    if (parsed.action === 'done') {
+      stepRecord.result = { ok: true, done: true, summary: parsed.summary || finalText };
+      steps.push(stepRecord);
+      onStep(stepRecord);
+      finished = true;
+      finalText = parsed.summary || finalText;
+      break;
+    }
+
+    if (parsed.action === 'confirm' || SENSITIVE_COMPUTER_RE.test(JSON.stringify(parsed))) {
+      needsConfirmation = true;
+      confirmationReason = parsed.reason || 'Action sensible détectée — confirmation utilisateur requise.';
+      stepRecord.result = { ok: false, needsConfirmation: true, reason: confirmationReason };
+      steps.push(stepRecord);
+      onStep(stepRecord);
+      finalText = `Confirmation requise avant de continuer : ${confirmationReason}`;
+      break;
+    }
+
+    // 4. Exécution locale de l'action demandée par France Student
+    const execParams = { ...parsed };
+    delete execParams.coordSpace;
+    let clickPoint = null;
+    if (['click', 'double_click', 'right_click', 'mouse_move', 'scroll'].includes(parsed.action) && parsed.x !== undefined && parsed.y !== undefined) {
+      const mapped = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'auto');
+      execParams.x = mapped.x;
+      execParams.y = mapped.y;
+      if (['click', 'double_click', 'right_click'].includes(parsed.action)) {
+        clickPoint = { x: mapped.x, y: mapped.y, label: `(${mapped.x},${mapped.y})` };
+      }
+    } else if (parsed.action === 'drag' && parsed.x !== undefined && parsed.y !== undefined && parsed.toX !== undefined && parsed.toY !== undefined) {
+      const m1 = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'auto');
+      const m2 = mapImageCoordToDesktop(parsed.toX, parsed.toY, shot, parsed.coordSpace || 'auto');
+      execParams.x = m1.x;
+      execParams.y = m1.y;
+      execParams.toX = m2.x;
+      execParams.toY = m2.y;
+      clickPoint = { x: m2.x, y: m2.y, label: `drop(${m2.x},${m2.y})` };
+    }
+
+    onThought(`Étape ${stepIdx}/${limit} : exécution ${execParams.action}${clickPoint ? ` à (${clickPoint.x}, ${clickPoint.y})` : ''}...`);
+    let execRes;
+    try {
+      execRes = await executeComputerAction(execParams, computerOpts);
+    } catch (e) {
+      execRes = { ok: false, error: String(e?.message || e) };
+    }
+
+    if (execRes?.matched?.x != null && execRes?.matched?.y != null) {
+      clickPoint = { x: execRes.matched.x, y: execRes.matched.y, label: execRes.matched.name || `(${execRes.matched.x},${execRes.matched.y})` };
+    }
+    lastClickMarker = clickPoint;
+
+    stepRecord.result = execRes;
+    steps.push(stepRecord);
+    onStep(stepRecord);
+
+    if (execRes?.ok === false) {
+      lastActionSummary = `Action ${execParams.action} échouée : ${execRes.error || 'erreur inconnue'}`;
+    } else if (execParams.action === 'ocr_screen') {
+      lastActionSummary = `OCR lu (${execRes.lineCount ?? 0} lignes) : ${String(execRes.text || '').slice(0, 600)}`;
+    } else if (execParams.action === 'ui_tree') {
+      const topCtrls = (execRes.controls || []).slice(0, 20).map((c) => `${c.controlType}:"${c.name || c.automationId}"(${c.x},${c.y})`).join(', ');
+      lastActionSummary = `UIA "${execRes.windowTitle}" (${execRes.count} contrôles) : ${topCtrls}`;
+    } else {
+      lastActionSummary = `Action ${execParams.action} exécutée (${clickPoint ? `clic ${clickPoint.x},${clickPoint.y}` : execRes.title || execRes.key || 'ok'}).`;
+    }
+
+    // Courte pause pour laisser Windows afficher l'effet du clic/raccourci avant la capture suivante
+    if (stepIdx < limit && !signal?.aborted) {
+      await sleep(450, signal);
+    }
+  }
+
+  return {
+    ok: !needsConfirmation,
+    finished,
+    needsConfirmation,
+    confirmationReason,
+    chatId: currentChatId,
+    model: activeModel,
+    stepsCount: steps.length,
+    steps,
+    text: finalText || (finished ? 'Tâche Computer Use terminée.' : `Boucle Computer Use arrêtée après ${steps.length} étapes.`),
+  };
 }

@@ -1,8 +1,12 @@
 {
   "name": "fs-atg-plugin",
-  "version": "0.7.0",
+  "version": "2.6.1",
   "type": "module",
   "private": true,
+  "scripts": {
+    "check": "node --check mcp_server.mjs && node --check fs_core.mjs && node --check tools_engine.mjs && node --check computer_use.mjs && node --check updater.mjs && node --check web_fetch.mjs && node --check doc_tools.mjs && node --check git_tools.mjs && node --check media_tools.mjs && node --check canvas_tools.mjs && node --check thinking_tools.mjs && node --check memory_store.mjs && node --check logger.mjs && node --check sidecars/fs_atg_panel/main.mjs && node tests/check-html-script.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.20.0",
     "zod": "^4.6.7"

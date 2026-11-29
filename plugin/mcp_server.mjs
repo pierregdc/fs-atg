@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -30,7 +30,9 @@ import {
   getGlobalCooldown,
   globalSlotStatus,
   isJobCancelRequested,
+  isQuotaExemptModel,
   loadState,
+  modelSupportsClientTools,
   normalizeProviderTokenUsage,
   normalizeReasoningEffort,
   parseTaskDirectives,
@@ -42,6 +44,11 @@ import {
   workspaceSketch,
   workspaceSymbolIndex,
   writeLiveJobs,
+  HISTORY_LIMIT,
+  buildApprovalFields,
+  prepareVisionAttachments,
+  runAutonomousComputerLoop,
+  VISION_LIVE_INSTRUCTIONS,
 } from './fs_core.mjs';
 import { LOG_PATH, countRecentErrors, logEvent, readLogs } from './logger.mjs';
 import {
@@ -64,20 +71,12 @@ import {
   undoLastChange,
 } from './tools_engine.mjs';
 import { COMPUTER_ACTIONS, executeComputerAction } from './computer_use.mjs';
-import { BROWSER_ACTIONS, executeBrowserAction } from './browser_use.mjs';
-import { WEB_ACTIONS, executeWebAction } from './web_tools.mjs';
-import { SYSTEM_ACTIONS, executeSystemAction } from './system_tools.mjs';
-import { executeMcpHubAction } from './mcp_hub.mjs';
-import {
-  executeArenaAction,
-  executeCanvasAction,
-  executeDataAction,
-  executeDocAction,
-  executeResearchAction,
-  executeScheduleAction,
-  executeVisionAction,
-  executeVoiceAction,
-} from './classic_ai_tools.mjs';
+import { executeCanvasAction } from './canvas_tools.mjs';
+import { THINKING_ACTIONS, executeThinkingAction } from './thinking_tools.mjs';
+import { executeWebFetch } from './web_fetch.mjs';
+import { executeDocRead } from './doc_tools.mjs';
+import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
+import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
 
 const CLIENT_TOOLS_INSTRUCTIONS = `Utilise directement les outils locaux fournis pour lire et modifier les fichiers demandés, puis termine par un court bilan.`;
 
@@ -128,9 +127,15 @@ function directSessionKey(job) {
   return job.workspaceRoot ? `workspace:${resolve(job.workspaceRoot).toLowerCase()}` : 'mcp:global';
 }
 
-async function prepareDirectChat(st, key) {
+function modelSessionKey(baseKey, modelId) {
+  const m = String(modelId || '').trim().toLowerCase();
+  return m ? `${baseKey}::${m}` : baseKey;
+}
+
+async function prepareDirectChat(st, baseKey, modelId) {
   if (st.reuseChat === false) return undefined;
-  const chatId = st.directChats?.[key];
+  const fullKey = modelSessionKey(baseKey, modelId);
+  const chatId = st.directChats?.[fullKey];
   if (!chatId) return undefined;
   try {
     const context = await fetchChatContext(st, chatId);
@@ -141,7 +146,7 @@ async function prepareDirectChat(st, key) {
     return chatId;
   } catch (e) {
     if (String(e?.message ?? e).includes('HTTP 404')) {
-      delete st.directChats[key];
+      delete st.directChats[fullKey];
       saveState(st);
       return undefined;
     }
@@ -149,11 +154,12 @@ async function prepareDirectChat(st, key) {
   }
 }
 
-function rememberDirectChat(key, chatId) {
+function rememberDirectChat(baseKey, chatId, modelId) {
   if (!chatId) return;
   const st = loadState();
   if (st.reuseChat === false) return;
-  st.directChats = { ...(st.directChats || {}), [key]: chatId };
+  const fullKey = modelSessionKey(baseKey, modelId);
+  st.directChats = { ...(st.directChats || {}), [fullKey]: chatId };
   saveState(st);
 }
 
@@ -193,8 +199,42 @@ function normalizedDelegation(task, requestedMode, requestedProfile, requestedPe
   return { task: directives.prompt, rawTask, executionMode, routingProfile, permissionMode, reasoningEffort };
 }
 
+// Ciblage explicite du projet : même contrat que le panneau (`lastWorkspaceRoot` + `workspaceRootConfirmed`).
+// Un `workspaceRoot` passé à fs_delegate est validé (absolu, dossier existant) puis mémorisé comme confirmé ;
+// sans lui, seul un workspace déjà confirmé sert de repli et toute écriture sans cible confirmée est refusée.
+function checkWorkspaceDir(raw) {
+  const input = String(raw ?? '').trim().replace(/^"(.*)"$/, '$1').trim();
+  if (!input) return { valid: false, root: '', reason: 'vide' };
+  if (!isAbsolute(input)) return { valid: false, root: '', reason: 'le chemin doit être absolu' };
+  const root = resolve(input);
+  try {
+    if (!existsSync(root) || !statSync(root).isDirectory()) return { valid: false, root: '', reason: 'dossier introuvable' };
+  } catch {
+    return { valid: false, root: '', reason: 'dossier inaccessible' };
+  }
+  return { valid: true, root, reason: null };
+}
+
+function resolveMcpWorkspace(explicitRaw, st, { requireForWrite = false } = {}) {
+  if (String(explicitRaw ?? '').trim()) {
+    const chk = checkWorkspaceDir(explicitRaw);
+    if (!chk.valid) throw new Error(`workspaceRoot invalide (${chk.reason}) : ${String(explicitRaw).trim()}`);
+    return { root: chk.root, explicit: true };
+  }
+  const stored = checkWorkspaceDir(st.lastWorkspaceRoot);
+  if (stored.valid && st.workspaceRootConfirmed === true) return { root: stored.root, explicit: false };
+  if (requireForWrite && stored.valid) {
+    // Un workspace mémorisé mais jamais confirmé ne doit pas recevoir d'écriture silencieuse.
+    throw new Error(
+      `workspaceRoot requis : « ${stored.root} » n’a jamais été confirmé comme cible. Passe workspaceRoot `
+      + '(chemin absolu du projet) pour autoriser l’écriture, ou utilise permissionMode="plan" / executionMode="plan" pour rester en lecture seule.',
+    );
+  }
+  return { root: '', explicit: false };
+}
+
 function profileState(st, profile) {
-  const routingProfile = ROUTING_PROFILES.has(profile) ? profile : (ROUTING_PROFILES.has(st.routingProfile) ? st.routingProfile : 'quality');
+  const routingProfile = ROUTING_PROFILES.has(profile) ? profile : (ROUTING_PROFILES.has(st.routingProfile) ? st.routingProfile : 'auto');
   return { ...st, routingProfile };
 }
 
@@ -242,14 +282,15 @@ function buildNaturalPrompt(basePrompt, job, st, hasPersistentChat, { useTools =
 
 async function sessionAction(action, workspaceRoot) {
   const st = loadState();
-  const key = workspaceRoot ? `workspace:${resolve(workspaceRoot).toLowerCase()}` : 'mcp:global';
-  const chatId = st.directChats?.[key];
+  const baseKey = workspaceRoot ? `workspace:${resolve(workspaceRoot).toLowerCase()}` : 'mcp:global';
+  const matchingKeys = Object.keys(st.directChats || {}).filter((k) => k === baseKey || k.startsWith(`${baseKey}::`));
+  const chatId = matchingKeys.length ? st.directChats[matchingKeys[matchingKeys.length - 1]] : undefined;
   if (action === 'new') {
-    if (chatId) {
-      delete st.directChats[key];
+    if (matchingKeys.length) {
+      for (const k of matchingKeys) delete st.directChats[k];
       saveState(st);
     }
-    logEvent('info', 'mcp', 'session.new', 'Session réinitialisée pour la prochaine requête.', { key });
+    logEvent('info', 'mcp', 'session.new', 'Session réinitialisée pour la prochaine requête.', { key: baseKey, cleared: matchingKeys.length });
     return { ok: true, action, chatId: null, message: 'La prochaine demande ouvrira une nouvelle session.' };
   }
   if (!chatId) return { ok: true, action, chatId: null, usagePercent: null, message: 'Aucune session active.' };
@@ -258,7 +299,7 @@ async function sessionAction(action, workspaceRoot) {
     logEvent('info', 'mcp', 'session.compact', `Contexte compacté pour la session ${chatId}.`, { chatId });
   }
   const context = await fetchChatContext(st, chatId).catch(() => ({}));
-  return { ok: true, action, chatId, usagePercent: context?.usagePercent ?? null };
+  return { ok: true, action, chatId, activeChats: matchingKeys.length, usagePercent: context?.usagePercent ?? null };
 }
 
 async function diagnosticsSnapshot() {
@@ -315,6 +356,7 @@ function publicView(j) {
   return {
     jobId: j.id || j.jobId,
     id: j.id || j.jobId,
+    chatId: j.chatId ?? null,
     title: j.title,
     task: j.task || '',
     status: j.status,
@@ -355,6 +397,7 @@ function publicView(j) {
     generatedImages: j.generatedImages ?? [],
     canvasDocuments: j.canvasDocuments ?? [],
     canvasPreview: j.canvasPreview ?? null,
+    computerSteps: j.computerSteps ?? null,
     antigravitySavings: j.antigravitySavings ?? null,
   };
 }
@@ -364,11 +407,13 @@ function mcpCompactView(j, verbose = false) {
     return {
       jobId: j.id ?? j.jobId,
       status: 'needs_approval',
-      model: j.model,
+      model: j.approvalModel || j.model,
       policy: 'ask',
-      reason: j.routeReason,
+      reason: j.approvalReason || j.routeReason,
       alternatives: j.alternatives ?? [],
       message: j.approvalMessage,
+      nextStep: `Après accord explicite de l’utilisateur : fs_delegate({ task, approveModel: "${j.approvalModel || j.model}" })`
+        + ((j.alternatives || []).length ? `, ou fs_delegate({ task, model: "${j.alternatives[0]}" }).` : '.'),
     };
   }
   if (verbose) return publicView(j);
@@ -379,10 +424,12 @@ function mcpCompactView(j, verbose = false) {
   const commandsRun = Array.isArray(j.commandsRun) && j.commandsRun.length ? j.commandsRun : undefined;
   return {
     jobId: j.id ?? j.jobId,
+    ...(j.chatId ? { chatId: j.chatId } : {}),
     status: j.status,
     model: j.model,
     ...(j.permissionMode ? { permissionMode: j.permissionMode } : {}),
     ...(j.toolTurns ? { toolTurns: j.toolTurns } : {}),
+    ...(j.computerSteps?.length ? { computerSteps: j.computerSteps.length } : {}),
     ...(j.triggeredCapabilities ? { triggeredCapabilities: j.triggeredCapabilities } : {}),
     ...(j.webSearchSources?.length ? { webSearchSources: j.webSearchSources.slice(0, 8) } : {}),
     ...(j.generatedImages?.length ? { generatedImages: j.generatedImages } : {}),
@@ -432,12 +479,12 @@ function finishJob(job, status) {
   }
   const stored = {
     ...job,
-    response: String(job.response ?? '').slice(0, 30_000),
+    response: String(job.response ?? '').slice(0, 120_000),
     summary: String(job.summary ?? '').slice(0, 400),
     thoughts: (job.thoughts || []).slice(-12),
   };
   if (job.workspaceRoot) st.lastWorkspaceRoot = resolve(job.workspaceRoot);
-  st.history = [stored, ...(st.history || [])].slice(0, 20);
+  st.history = [stored, ...(st.history || []).filter((h) => String(h?.jobId || h?.id || '') !== String(job.id))].slice(0, HISTORY_LIMIT);
   saveState(st);
   notify();
   pump();
@@ -459,25 +506,27 @@ async function runJob(job) {
   try {
     const st = profileState(loadState(), job.routingProfile);
     const q = await fetchQuotaSnapshot(st);
-    if (q?.remainingPct !== null && q.remainingPct < (st.cutoffPercent ?? 15)) {
-      const quotaErr = new Error(`Coupe-circuit : il reste ${q.remainingPct.toFixed(0)} % (seuil ${st.cutoffPercent} %).`);
-      quotaErr.noPlanB = true;
-      throw quotaErr;
-    }
-
     const { ids, agentMap, metaMap } = await fetchAgentsAndModels(st);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || st.reasoningEffort, 'deep');
     st.reasoningEffort = effectiveEffort;
     const preUseTools = Boolean(st.useClientTools !== false && job.workspaceRoot && !job.planB && job.executionMode !== 'patch');
+    const hasImages = Boolean(job.attachScreenshot || job.imagePaths?.length || job.liveComputerMode);
     const route = pickModel(job.rawTask ?? job.task, ids, st, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
       workspaceRoot: job.workspaceRoot || '',
       useClientTools: preUseTools,
+      hasImages,
       webSearchMode: job.webSearchMode ?? null,
       canvasMode: job.canvasMode ?? null,
       imageGenMode: job.imageGenMode ?? null,
+      quotaRemainingPct: q?.remainingPct ?? null,
+      cutoffPercent: st.cutoffPercent ?? 15,
     });
+    if (route.quotaBypass) {
+      job.thoughts.push(`Budget chat (${q?.remainingPct?.toFixed?.(0) ?? 0} %) : bascule hors-quota sur ${route.model}.`);
+      notify();
+    }
     job.model = route.model;
     job.routeReason = route.reason;
     job.routingProfile = route.profile === 'auto' ? null : route.profile;
@@ -486,6 +535,7 @@ async function runJob(job) {
     job.reasoningEffort = route.reasoningEffort ?? effectiveEffort;
     job.triggeredCapabilities = {
       intent: route.intent || 'general',
+      specialty: route.specialty || null,
       webSearch: Boolean(route.enableWebSearch),
       canvas: Boolean(route.enableCanvas),
       imageGen: Boolean(route.enableImageGen),
@@ -493,9 +543,8 @@ async function runJob(job) {
     job.contextMode = contextModeOf(job, st);
 
     if (route.needsApproval) {
-      job.needsApproval = true;
-      job.alternatives = route.alternatives || [];
-      job.approvalMessage = `Le modèle recommandé « ${route.model} » (${route.reason}) est réglé sur « À demander ». Demande confirmation à l’utilisateur avant de l’utiliser, puis relance fs_delegate avec approveModel="${route.model}"${job.alternatives.length ? ` (ou model="${job.alternatives[0]}" en alternative autorisée)` : ''}.`;
+      Object.assign(job, buildApprovalFields(route, st));
+      job.approvalPrompt = job.rawTask ?? job.task;
       job.summary = job.approvalMessage;
       finishJob(job, 'needs_approval');
       return;
@@ -505,7 +554,7 @@ async function runJob(job) {
     logEvent('info', 'mcp', 'job.start', `Démarrage job ${job.id} (${route.model}, ${route.reason}).`, {
       jobId: job.id,
       model: route.model,
-      profile: job.routingProfile || 'quality',
+      profile: job.routingProfile || 'auto',
       planB: Boolean(job.planB),
       parts: job.parts?.length || 0,
     });
@@ -569,6 +618,8 @@ async function runJob(job) {
               model: route.model,
               approvedModel: job.approveModel || null,
               availableModels: ids,
+              quotaBypass: Boolean(route.quotaBypass),
+              quotaRemainingPct: q?.remainingPct ?? null,
               agentMap,
               instructions: PLAN_B_PART_INSTRUCTIONS,
               prompt: partPrompt,
@@ -607,7 +658,7 @@ async function runJob(job) {
         job.response = partsResponses
           .map((p) => (p.response ? `### Partie ${p.index} — ${p.task}\n${p.response}` : `### Partie ${p.index} (échec : ${p.error})`))
           .join('\n\n')
-          .slice(0, 60_000);
+          .slice(0, 160_000);
         job.summary = `${succeeded.length}/${partsResponses.length} bloc(s) généré(s) en Plan B.`;
         job.usage = hasUsage ? combinedUsage : null;
         job.tokenMeasurement = { localPromptEstimateTokens: job.inputEstimateTokens, providerUsage: hasUsage ? normalizeProviderTokenUsage(combinedUsage) : null };
@@ -621,6 +672,7 @@ async function runJob(job) {
         : (PERMISSION_MODES.includes(st.permissionMode) ? st.permissionMode : 'acceptEdits');
       job.permissionMode = effectivePerm;
       const useTools = Boolean(
+        modelSupportsClientTools(route.model) &&
         st.useClientTools !== false &&
         job.workspaceRoot &&
         !job.planB &&
@@ -639,23 +691,87 @@ async function runJob(job) {
         : null;
 
       const key = directSessionKey(job);
-      const usePersistentChat = !job.planB && job.executionMode !== 'plan' && job.executionMode !== 'dry-run';
-      const chatId = usePersistentChat ? await prepareDirectChat(st, key) : undefined;
+      // Reuse the persistent France Student discussion whenever the same model is used for this scope (including standalone/plan/Ministral chats), while keeping distinct models in separate discussions.
+      const usePersistentChat = !job.planB && job.executionMode !== 'dry-run' && st.reuseChat !== false;
+      const chatId = usePersistentChat ? await prepareDirectChat(st, key, route.model) : undefined;
       if (chatId) job.chatId = chatId;
+
+      // Boucle autonome & économe Computer Use pilotée par France Student (1 seule discussion, JPEG 1280px + viseur rouge clic)
+      if (job.liveComputerMode && effectivePerm !== 'plan' && !job.planB) {
+        const screenIdx = Number.isInteger(job.screenIndex) ? job.screenIndex : (Number(st.selectedScreenIndex ?? 0) || 0);
+        const loopRes = await runAutonomousComputerLoop({
+          state: st,
+          goal: route.prompt,
+          model: route.model,
+          chatId,
+          screenIndex: screenIdx,
+          maxSteps: job.maxComputerSteps || 6,
+          permissionMode: effectivePerm,
+          reasoningEffort: job.reasoningEffort || 'standard',
+          signal: ac.signal,
+          executeComputerAction,
+          streamTurn: (req) => streamGenerationWithRefusalFallback({
+            state: st,
+            model: req.model,
+            approvedModel: job.approveModel || null,
+            availableModels: ids,
+            quotaBypass: Boolean(route.quotaBypass),
+            quotaRemainingPct: q?.remainingPct ?? null,
+            agentMap,
+            instructions: req.instructions,
+            prompt: req.prompt,
+            fileIds: req.fileIds,
+            chatId: req.chatId,
+            enableWebSearch: false,
+            signal: req.signal,
+            ...makeStreamCallbacks('[Computer Use] '),
+          }),
+          onThought: (t) => { job.thoughts.push(t); job.thoughts = job.thoughts.slice(-20); notify(); },
+          onStep: (s) => {
+            job.computerSteps = [...(job.computerSteps || []), s];
+            job.toolTurns = job.computerSteps.length;
+            notify();
+          },
+        });
+        flushThought();
+        job.chatId = loopRes.chatId ?? job.chatId;
+        job.model = loopRes.model ?? job.model;
+        if (usePersistentChat && loopRes.chatId) rememberDirectChat(key, loopRes.chatId, job.model || route.model);
+        job.computerSteps = loopRes.steps;
+        job.toolTurns = loopRes.stepsCount;
+        job.response = String(loopRes.text || '').slice(0, 160_000);
+        job.summary = job.response.slice(0, 400);
+        finishJob(job, 'done');
+        return;
+      }
 
       const local = buildNaturalPrompt(route.prompt, job, st, Boolean(chatId), { useTools: clientTools.length > 0 });
       job.contextMode = local.mode;
       job.inputEstimateTokens = estimateTokens(local.prompt);
-      const baseInstructions = clientTools.length
-        ? CLIENT_TOOLS_INSTRUCTIONS
-        : (route.enableCanvas
-          ? CANVAS_INSTRUCTIONS
-          : (job.executionMode === 'plan'
-            ? PLAN_INSTRUCTIONS
-            : (job.executionMode === 'patch'
-              ? PATCH_INSTRUCTIONS
-              : (job.planB ? PLAN_B_PART_INSTRUCTIONS : NATURAL_INSTRUCTIONS))));
-      const instructions = baseInstructions + buildReasoningDirective(job.reasoningEffort, job.executionMode);
+      const fallbackBaseInstructions = route.enableCanvas
+        ? CANVAS_INSTRUCTIONS
+        : (job.executionMode === 'plan'
+          ? PLAN_INSTRUCTIONS
+          : (job.executionMode === 'patch'
+            ? PATCH_INSTRUCTIONS
+            : (job.planB ? PLAN_B_PART_INSTRUCTIONS : NATURAL_INSTRUCTIONS)));
+      const baseInstructions = clientTools.length ? CLIENT_TOOLS_INSTRUCTIONS : fallbackBaseInstructions;
+      let visionFileIds = [];
+      if (job.attachScreenshot || job.imagePaths?.length) {
+        const vision = await prepareVisionAttachments({
+          job,
+          state: st,
+          permissionMode: effectivePerm,
+          executeComputerAction,
+          onThought: (t) => { job.thoughts.push(t); job.thoughts = job.thoughts.slice(-20); notify(); },
+        });
+        visionFileIds = vision.fileIds;
+        job.attachedFiles = vision.fileIds.length;
+      }
+      const visionLive = Boolean(job.liveComputerMode || visionFileIds.length);
+      const instrSuffix = (visionLive ? VISION_LIVE_INSTRUCTIONS : '') + buildReasoningDirective(job.reasoningEffort, job.executionMode);
+      const instructions = baseInstructions + instrSuffix;
+      const fallbackInstructions = fallbackBaseInstructions + instrSuffix;
 
       let result;
       try {
@@ -664,9 +780,13 @@ async function runJob(job) {
           model: route.model,
           approvedModel: job.approveModel || null,
           availableModels: ids,
+          quotaBypass: Boolean(route.quotaBypass),
+          quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
           instructions,
+          fallbackInstructions,
           prompt: local.prompt,
+   fileIds: visionFileIds,
           chatId,
           clientTools,
           enableWebSearch: Boolean(route.enableWebSearch),
@@ -717,9 +837,12 @@ async function runJob(job) {
           model: route.model,
           approvedModel: job.approveModel || null,
           availableModels: ids,
+          quotaBypass: Boolean(route.quotaBypass),
+          quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
           instructions: route.enableCanvas ? CANVAS_INSTRUCTIONS : PLAN_B_PART_INSTRUCTIONS,
           prompt: freshPrompt,
+   fileIds: visionFileIds,
           chatId: undefined,
           clientTools: [],
           enableWebSearch: Boolean(route.enableWebSearch),
@@ -732,8 +855,8 @@ async function runJob(job) {
 
       flushThought();
       job.chatId = result.chatId ?? job.chatId;
-      if (usePersistentChat && result.chatId) rememberDirectChat(key, result.chatId);
       job.model = result.model ?? job.model;
+      if (usePersistentChat && result.chatId) rememberDirectChat(key, result.chatId, job.model || route.model);
       job.refusals = result.refusals ?? job.refusals ?? [];
       job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
       job.toolTurns = result.toolTurns ?? 0;
@@ -748,7 +871,7 @@ async function runJob(job) {
         localPromptEstimateTokens: job.inputEstimateTokens,
         providerUsage: normalizeProviderTokenUsage(result.usage),
       };
-      job.response = String(result.text ?? '').trim().slice(0, 60_000);
+      job.response = String(result.text ?? '').trim().slice(0, 160_000);
       // Auto-publish Canvas HTML/SVG/Mermaid documents (native createDocument or fenced code) to Live Canvas!
       if ((route.enableCanvas || job.canvasDocuments.length) && job.response) {
         const nativeVisual = job.canvasDocuments.find((d) => ['html', 'svg', 'mermaid'].includes(String(d.kind || '').toLowerCase()));
@@ -790,6 +913,12 @@ async function runJob(job) {
       }
       job.refusals = e.refusals ?? job.refusals ?? [];
       job.attemptedModels = e.attemptedModels ?? job.attemptedModels;
+      if (e?.blockedModel) {
+        job.model = e.model || job.explicitModel || job.model;
+        job.blockedModel = true;
+        job.planBRecommended = false;
+ delete job.planBHint;
+      }
       job.error = e.message;
       finishJob(job, 'error');
     }
@@ -828,9 +957,9 @@ const server = new McpServer({ name: 'fs-atg', version: CONNECTOR_VERSION });
 
 server.registerTool('fs_delegate', {
   title: 'Déléguer à France Student [ATG]',
-  description: 'Délègue à France Student : avec workspaceRoot (mode acceptEdits/full), France Student lit/écrit/teste directement sur le PC avec sauvegarde /undo et renvoie un bilan compact (filesWritten, commandsRun). En mode plan ou patch, reste en lecture seule.',
+  description: 'Délègue à France Student : avec workspaceRoot (mode acceptEdits/full), France Student lit/écrit/teste directement sur le PC avec sauvegarde /undo et renvoie un bilan compact (filesWritten, commandsRun). Adapte toujours le profil et le modèle à la spécialité (même en MAX, jamais Opus H24) : recherche/exploration/Q&A/doc courte → routingProfile="eco" + reasoningEffort="standard" (GPT Luna / Haiku) ; code standard/backend/tests → "auto" + "deep" (GPT Sol) ; UI/Frontend/Canvas → "auto" + "deep" (Claude Sonnet) ; Vision Live → GPT Terra ; algo difficile → GPT Astra ; architecture multi-fichiers/sécurité critique → "quality" + "max" (Opus réservé).',
   inputSchema: {
-    task: z.string().min(3).describe('Consigne claire en phrases normales (commandes possibles : /send, /plan, /patch, /mode, /eco, /fast, /low, /medium, /high).'),
+    task: z.string().min(3).describe('Consigne claire en phrases normales (commandes possibles : /send, /plan, /patch, /mode, /eco, /fast, /low, /medium, /high, /opus, /sonnet, /gpt, /astra).'),
     workspaceRoot: z.string().optional().describe('Chemin absolu du workspace : active les outils locaux selon permissionMode (lecture/écriture/commandes bornées).'),
     files: z.array(z.string()).optional().describe('Chemins relatifs à joindre si besoin (hors mode outils autonomes).'),
     model: z.string().optional(),
@@ -840,35 +969,48 @@ server.registerTool('fs_delegate', {
     parentJobId: z.string().optional().describe('Suite d’un job précédent.'),
     executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate autorisent les outils selon permissionMode ; plan/patch/dry-run restent en lecture seule.'),
     permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge ponctuelle : plan (lecture seule), acceptEdits (lecture + écriture/édition avec /undo), full (+ run_command sécurisé).'),
-    reasoningEffort: z.enum(['standard', 'deep', 'max']).optional().describe('Niveau de raisonnement : standard, deep (approfondi, défaut), ou max (raisonnement maximal + priorité modèles forts).'),
-    routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional(),
+    reasoningEffort: z.enum(['standard', 'deep', 'max']).optional().describe('standard pour recherche/texte simple/question/résumé/doc courte (jamais Opus), deep pour code courant/UI/backend, max uniquement pour algo complexe ou architecture/sécurité critique.'),
+    routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('eco/fast pour recherche/texte simple/tâche légère, auto par défaut (routage par spécialité Claude vs GPT + économie Opus), quality/security/refactor pour chantiers lourds.'),
     webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur Recherche Web natif France Student : auto (défaut intelligent), on (forcé), off (désactivé).'),
     canvas: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur Canvas / Artefacts natif France Student (documentToolsEnabled + aperçu live) : auto (défaut intelligent), on, off.'),
     imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur génération d’images IA native France Student : auto, on, off.'),
     planB: z.boolean().optional().describe('Active le Plan B (chat neuf isolé ou découpage via parts) en cas d’échec du Plan A.'),
     parts: z.array(z.string().min(3)).max(6).optional().describe('Plan B : 2 à 6 petites sous-demandes simples générées séparément.'),
-    waitSeconds: z.number().min(0).max(180).optional().describe('Attente intégrée (défaut 120s, max 180s) pour répondre en 1 appel.'),
+    waitSeconds: z.number().min(0).max(130).optional().describe('Attente intégrée (défaut 110s, max 130s pour rester sous le timeout transport MCP de 180s) ; si running, enchaîne avec fs_job_status.'),
     verbose: z.boolean().optional(),
+    attachScreenshot: z.boolean().optional().describe('Boucle Vision Live : capture l’écran Windows et la joint au modèle (upload /filesv2).'),
+    screenIndex: z.number().int().min(0).optional().describe('Écran à capturer (0 = premier écran, voir fs_computer screen_info). Défaut : écran choisi dans le panneau.'),
+    imagePaths: z.array(z.string()).max(6).optional().describe('Images locales (png/jpg/webp/gif) à joindre au modèle, chemins absolus ou relatifs au workspace.'),
+    liveComputerMode: z.boolean().optional().describe('Active la boucle Computer Use autonome pilotée par France Student (JPEG 1280px + viseur rouge de clic, 1 seule discussion).'),
+    maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Nombre maximal d’étapes pour la boucle Computer Use autonome (défaut 6, max 12).'),
   },
 }, async (a) => {
   const delegation = normalizedDelegation(a.task, a.executionMode, a.routingProfile, a.permissionMode, a.reasoningEffort);
   if (!delegation.task && !a.parts?.length) throw new Error('Consigne vide après les commandes locales.');
-  if (a.workspaceRoot) {
-    const st = loadState();
-    const resolvedWs = resolve(a.workspaceRoot);
-    if (st.lastWorkspaceRoot !== resolvedWs) {
-      st.lastWorkspaceRoot = resolvedWs;
-      saveState(st);
+  const stNow = loadState();
+  const effPerm = delegation.permissionMode || (PERMISSION_MODES.includes(stNow.permissionMode) ? stNow.permissionMode : 'acceptEdits');
+  const writeRequested = stNow.useClientTools !== false
+    && !['plan', 'patch', 'dry-run'].includes(delegation.executionMode)
+    && (effPerm === 'acceptEdits' || effPerm === 'full');
+  const target = resolveMcpWorkspace(a.workspaceRoot, stNow, { requireForWrite: writeRequested });
+  if (target.explicit) {
+    // Stockage explicite : le chemin devient le workspace confirmé (partagé avec le panneau via /api/state).
+    if (stNow.lastWorkspaceRoot !== target.root || stNow.workspaceRootConfirmed !== true) {
+      stNow.lastWorkspaceRoot = target.root;
+      stNow.workspaceRootConfirmed = true;
+      stNow.workspaceRootSource = 'mcp';
+      stNow.workspaceRootConfirmedAt = Date.now();
+      saveState(stNow);
     }
   }
-  const waitSec = typeof a.waitSeconds === 'number' ? Math.max(0, Math.min(180, a.waitSeconds)) : 120;
+  const waitSec = typeof a.waitSeconds === 'number' ? Math.max(0, Math.min(130, a.waitSeconds)) : 110;
   const firstLine = (delegation.task || a.parts?.[0] || '').split('\n')[0];
   const job = {
     id: randomUUID().slice(0, 8),
     title: `${ATG} ${firstLine.slice(0, 70)}${firstLine.length > 70 ? '…' : ''}`,
     task: delegation.task || a.parts?.join(' ; '),
     rawTask: delegation.rawTask,
-    workspaceRoot: a.workspaceRoot || loadState().lastWorkspaceRoot || undefined,
+    workspaceRoot: target.root || undefined,
     files: a.files ?? [],
     explicitModel: a.model,
     approveModel: a.approveModel || undefined,
@@ -884,6 +1026,11 @@ server.registerTool('fs_delegate', {
     imageGenMode: a.imageGen ?? undefined,
     planB: Boolean(a.planB || a.parts?.length),
     parts: Array.isArray(a.parts) && a.parts.length ? a.parts.slice(0, 6) : undefined,
+    attachScreenshot: Boolean(a.attachScreenshot),
+    screenIndex: Number.isInteger(a.screenIndex) ? a.screenIndex : undefined,
+    imagePaths: Array.isArray(a.imagePaths) ? a.imagePaths.filter(Boolean).slice(0, 6) : [],
+    liveComputerMode: typeof a.liveComputerMode === 'boolean' ? a.liveComputerMode : Boolean(loadState().liveComputerMode && a.attachScreenshot),
+    maxComputerSteps: Number.isInteger(a.maxComputerSteps) ? a.maxComputerSteps : undefined,
     waitedInline: waitSec > 0,
     status: 'queued',
     createdAt: Date.now(),
@@ -1049,8 +1196,10 @@ server.registerTool('fs_undo', {
     const entries = listUndoEntries(ws, 15);
     return asCompactText({ ok: true, workspaceRoot: ws, count: entries.length, entries });
   }
-  const res = undoLastChange(ws, undoId || null);
-  if (res.ok) logEvent('info', 'mcp', 'undo.applied', `Restauré ${res.undone.rel} (${res.undone.action}).`, res.undone);
+  const res = await undoLastChange(ws, undoId || null);
+  if (res.ok) {
+    logEvent('info', 'mcp', 'undo.applied', `Restauré ${res.undone.rel} (${res.undone.action}).`, res.undone);
+  }
   return asCompactText(res);
 });
 
@@ -1093,10 +1242,10 @@ server.registerTool('fs_memory', {
 });
 
 server.registerTool('fs_computer', {
-  title: 'Computer Use — Écran, Fenêtres, Souris & Clavier [ATG]',
-  description: 'Contrôle du bureau Windows façon Computer Use : capture écran PNG (screenshot), infos écrans/curseur (screen_info), liste et focus des fenêtres (windows, focus_window), clic/déplacement/glisser/molette souris (mouse_move, click, double_click, right_click, drag, scroll), frappe clavier et raccourcis (type, key, hotkey), presse-papiers (clipboard_get, clipboard_set). Les actions de modification respectent permissionMode.',
+  title: 'Computer Use — Écran, UIA, Fenêtres, Souris & Clavier [ATG]',
+  description: 'Contrôle du bureau Windows (vrai écran de l’utilisateur, multi-écrans) : arbre UI Automation lecture seule (ui_tree, liste les contrôles avec coordonnées exactes) et clic UIA ciblé (ui_click par name/automationId), capture écran PNG renvoyée comme image (screenshot, avec screenIndex/deviceName), infos écrans/curseur (screen_info), liste et focus des fenêtres (windows, focus_window), clic/déplacement/glisser/molette souris (mouse_move, click, double_click, right_click, drag, scroll), frappe clavier et raccourcis (type, key, hotkey), presse-papiers (clipboard_get, clipboard_set). Ne modifie aucun fichier du workspace ; les actions modifiant le bureau sont bloquées en mode plan (ui_tree reste autorisé).',
   inputSchema: {
-    action: z.enum(COMPUTER_ACTIONS).describe('Action Computer Use à exécuter.'),
+    action: z.enum(COMPUTER_ACTIONS).describe('Action Computer Use à exécuter (dont ui_tree et ui_click).'),
     x: z.number().optional().describe('Coordonnée X écran (pixels).'),
     y: z.number().optional().describe('Coordonnée Y écran (pixels).'),
     toX: z.number().optional().describe('Coordonnée X cible pour drag.'),
@@ -1105,182 +1254,61 @@ server.registerTool('fs_computer', {
     text: z.string().optional().describe('Texte à taper (type) ou à copier dans le presse-papiers (clipboard_set).'),
     key: z.string().optional().describe('Touche ou raccourci (ex: Enter, Escape, Tab, Ctrl+C, Alt+Tab).'),
     keys: z.string().optional().describe('Alias de key pour hotkey.'),
-    title: z.string().optional().describe('Filtre titre de fenêtre pour focus_window.'),
-    processName: z.string().optional().describe('Nom de processus pour focus_window.'),
-    pid: z.number().optional().describe('PID de fenêtre pour focus_window.'),
+    title: z.string().optional().describe('Filtre titre de fenêtre pour focus_window, ui_tree ou ui_click.'),
+    processName: z.string().optional().describe('Nom de processus pour focus_window, ui_tree ou ui_click.'),
+    pid: z.number().optional().describe('PID de fenêtre pour focus_window, ui_tree ou ui_click.'),
+    name: z.string().optional().describe('Texte ou sous-chaîne du contrôle ciblé pour ui_click.'),
+    automationId: z.string().optional().describe('AutomationId UIA du contrôle pour ui_click.'),
+    controlType: z.string().optional().describe('Type de contrôle UIA (ex: Button, Edit, TabItem) pour ui_click.'),
+    maxElements: z.number().int().min(5).max(120).optional().describe('Nombre maximal de contrôles UIA retournés pour ui_tree (défaut 50, max 120).'),
+    useInvoke: z.boolean().optional().describe('Utiliser InvokePattern UIA en priorité avant le clic souris pour ui_click (défaut true).'),
     outputPath: z.string().optional().describe('Chemin PNG de sortie pour screenshot (optionnel).'),
     region: z.object({
       x: z.number(),
       y: z.number(),
       width: z.number(),
       height: z.number(),
-    }).optional().describe('Sous-région de capture écran optionnelle.'),
+    }).optional().describe('Sous-région de capture écran optionnelle (coordonnées absolues du bureau virtuel).'),
+    screenIndex: z.number().int().min(0).optional().describe('Écran à capturer pour screenshot (0 = premier écran de screen_info). Défaut : écran choisi dans le panneau.'),
+    deviceName: z.string().optional().describe('Nom Windows de l’écran (ex: \\\\.\\DISPLAY2), prioritaire sur screenIndex.'),
+    windowTitle: z.string().optional().describe('Capture ciblée d’une fenêtre (screenshot, ocr_screen) ou attente de fenêtre (wait_for).'),
+    format: z.enum(['png', 'jpeg', 'jpg']).optional().describe('Format de capture screenshot (jpeg recommandé pour économie de bande passante).'),
+    maxWidth: z.number().int().min(0).max(3840).optional().describe('Largeur maximale de redimensionnement pour screenshot (ex: 1280).'),
+    quality: z.number().int().min(30).max(100).optional().describe('Qualité JPEG pour screenshot (défaut 78).'),
+    marker: z.object({ x: z.number(), y: z.number(), label: z.string().optional() }).optional().describe('Dessine un viseur rouge aux coordonnées absolues (x, y) sur la capture screenshot.'),
+    timeoutMs: z.number().int().min(500).max(30000).optional().describe('Délai maximal en ms pour wait_for (défaut 8000).'),
+    pollMs: z.number().int().min(200).max(2000).optional().describe('Intervalle de polling en ms pour wait_for (défaut 400).'),
   },
 }, async (params) => {
   const st = loadState();
-  const res = await executeComputerAction(params, {
+  const effective = { ...params };
+  if (effective.action === 'screenshot' && effective.screenIndex === undefined && !effective.deviceName && !effective.region && !effective.windowTitle) {
+    effective.screenIndex = Number(st.selectedScreenIndex ?? 0) || 0;
+  }
+  const res = await executeComputerAction(effective, {
     permissionMode: st.permissionMode || 'acceptEdits',
     computerUseEnabled: st.computerUseEnabled !== false,
   });
-  return asCompactText(res);
-});
-
-server.registerTool('fs_browser', {
-  title: 'Navigateur CDP — Automatisation Web (/browse) [ATG]',
-  description: 'Pilote Chrome ou Edge via Chrome DevTools Protocol (CDP) en mode headless ou fenêtre visible : open (ouvrir URL + snapshot), snapshot (arbre interactif compact des boutons/champs/liens + texte), screenshot (capture PNG), click (par sélecteur CSS, texte ou x/y), fill (remplir un champ), press (touche clavier), scroll, eval (JS dans la page), console (logs/erreurs page), status, close.',
-  inputSchema: {
-    action: z.enum(BROWSER_ACTIONS).default('status').describe('Action navigateur à exécuter.'),
-    url: z.string().optional().describe('URL cible pour open, snapshot ou screenshot.'),
-    headless: z.boolean().optional().describe('Mode headless (défaut true ; passer false pour afficher la fenêtre).'),
-    selector: z.string().optional().describe('Sélecteur CSS pour click ou fill.'),
-    text: z.string().optional().describe('Texte du bouton/lien à cliquer (click) ou valeur à saisir (fill).'),
-    value: z.string().optional().describe('Valeur à saisir dans un champ (fill).'),
-    key: z.string().optional().describe('Touche clavier pour press (ex: Enter, Tab, Escape).'),
-    x: z.number().optional().describe('Coordonnée X viewport pour click.'),
-    y: z.number().optional().describe('Coordonnée Y viewport pour click.'),
-    deltaY: z.number().optional().describe('Pixels de défilement vertical pour scroll (défaut 500).'),
-    expression: z.string().optional().describe('Expression JavaScript à évaluer dans la page (eval).'),
-    waitMs: z.number().optional().describe('Attente après navigation en ms (défaut 1200).'),
-    maxElements: z.number().optional().describe('Nombre max d’éléments interactifs dans snapshot (défaut 60).'),
-    maxText: z.number().optional().describe('Longueur max de l’extrait texte dans snapshot (défaut 3500).'),
-    outputPath: z.string().optional().describe('Chemin PNG de sortie pour screenshot.'),
-  },
-}, async (params) => asCompactText(await executeBrowserAction(params)));
-
-server.registerTool('fs_web', {
-  title: 'Lecture Web Markdown & Recherche (/web) [ATG]',
-  description: 'Lit une page web ou documentation en Markdown propre sans bruit HTML (fetch) ou effectue une recherche web rapide (search). Si question est fourni avec fetch, délègue la lecture à France Student pour ne renvoyer qu’une réponse synthétique et économiser le contexte Antigravity.',
-  inputSchema: {
-    action: z.enum(WEB_ACTIONS).default('fetch').describe('fetch (lire une URL en Markdown) ou search (recherche web).'),
-    url: z.string().optional().describe('URL à lire pour fetch.'),
-    query: z.string().optional().describe('Requête de recherche pour search.'),
-    question: z.string().optional().describe('Question optionnelle à poser à France Student sur le contenu de l’URL (économise >90% de tokens Antigravity).'),
-    maxChars: z.number().optional().describe('Limite de caractères retournés (défaut 12000).'),
-    limit: z.number().optional().describe('Nombre max de résultats pour search (défaut 6).'),
-  },
-}, async (params) => {
-  const res = await executeWebAction(params);
-  if (params.action !== 'search' && params.question && res.content) {
-    try {
-      const st = loadState();
-      const { ids, agentMap } = await fetchAgentsAndModels(st);
-      const route = pickModel('/eco ' + params.question, ids, st);
-      const ans = await streamGenerationWithRefusalFallback({
-        state: st,
-        model: route.model,
-        availableModels: ids,
-        agentMap,
-        instructions: 'Réponds de façon ultra-concise (<= 12 lignes) uniquement à partir de la page fournie.',
-        prompt: `URL : ${res.url}\nTitre : ${res.title || ''}\nQuestion : ${params.question}\n\n---\n${res.content.slice(0, 18_000)}`,
-      });
-      return asCompactText({
-        ok: true,
-        url: res.url,
-        title: res.title,
-        model: ans.model,
-        answer: String(ans.text || '').trim(),
-      });
-    } catch (err) {
-      return asCompactText({ ...res, fsSummaryError: String(err?.message || err) });
-    }
+  if (effective.action === 'screenshot' && res?.dataUrl) {
+    const { dataUrl, ...shotMeta } = res;
+    const base64 = String(dataUrl).replace(/^data:[^;]+;base64,/, '');
+    return {
+      content: [
+        { type: 'text', text: JSON.stringify(shotMeta) },
+        { type: 'image', data: base64, mimeType: res.mimeType || 'image/png' },
+      ],
+    };
+  }
+  if (res && typeof res === 'object' && 'dataUrl' in res) {
+    const { dataUrl, ...shotMeta } = res;
+    return asCompactText({ ...shotMeta, note: 'Image trop lourde pour être renvoyée inline : utilise le fichier "path".' });
   }
   return asCompactText(res);
 });
 
-server.registerTool('fs_system', {
-  title: 'Système, Ports TCP, Processus & Notifications [ATG]',
-  description: 'Inspecte la machine locale : overview (OS, CPU, RAM libre/totale, uptime), processes (processus triés par RAM avec filtre), ports (ports TCP en écoute et PID propriétaire), notify (notification bureau Windows).',
-  inputSchema: {
-    action: z.enum(SYSTEM_ACTIONS).default('overview').describe('overview, processes, ports ou notify.'),
-    filter: z.string().optional().describe('Filtre nom/titre pour processes (ex: node, chrome).'),
-    limit: z.number().optional().describe('Nombre max de processus retournés (défaut 15).'),
-    port: z.number().optional().describe('Numéro de port TCP à vérifier pour ports (ex: 3000).'),
-    title: z.string().optional().describe('Titre de la notification pour notify.'),
-    message: z.string().optional().describe('Message de la notification pour notify.'),
-  },
-}, async (params) => asCompactText(await executeSystemAction(params)));
-
-server.registerTool('fs_mcp_hub', {
-  title: 'Hub 64+ MCP — Roblox, Blender, Firecrawl, Stripe, Cloud, IDE Auto-Detect (/mcp) [ATG]',
-  description: 'Passerelle universelle vers 64+ serveurs MCP (stdio, Streamable HTTP et SSE) + auto-détection des serveurs MCP locaux (Claude Desktop, Claude Code, Cursor, Windsurf, Gemini CLI, Antigravity, VS Code) + serveurs MCP Cloud France Student (/mcp/servers) + DeskDock. Actions : list, search, probe, detect_local, import_local, enable, disable, configure, export_config, ping, tools, call, resources, read_resource, prompts, blender, roblox, cloud_list, cloud_add, cloud_delete, deskdock.',
-  inputSchema: {
-    action: z.enum([
-      'list', 'search', 'probe', 'detect_local', 'import_local',
-      'enable', 'disable', 'configure', 'export_config',
-      'ping', 'tools', 'call', 'resources', 'read_resource', 'prompts',
-      'blender', 'roblox', 'cloud_list', 'cloud_add', 'cloud_delete', 'deskdock',
-    ]).default('list').describe('Action du Hub MCP.'),
-    connectorId: z.string().optional().describe('ID du connecteur (ex: blender, roblox, firecrawl, stripe, sequential-thinking, github, playwright, context7…).'),
-    category: z.enum(['3d-games', 'web-search', 'ai-memory', 'databases', 'devops', 'productivity']).optional().describe('Filtre catégorie pour list/search.'),
-    query: z.string().optional().describe('Recherche texte dans les 64+ connecteurs.'),
-    onlyEnabled: z.boolean().optional().describe('Afficher uniquement les connecteurs activés.'),
-    transport: z.enum(['stdio', 'http', 'sse']).optional().describe('Transport MCP (stdio, http Streamable, sse) pour configure.'),
-    url: z.string().optional().describe('URL distante HTTP/SSE du serveur MCP (pour configure ou cloud_add).'),
-    headers: z.record(z.string()).optional().describe('En-têtes HTTP personnalisés pour transport http/sse ou cloud_add.'),
-    uri: z.string().optional().describe('URI de ressource MCP pour action="read_resource".'),
-    serverId: z.string().optional().describe('ID du serveur MCP Cloud France Student (pour cloud_delete).'),
-    deskdockAction: z.enum(['status', 'create', 'start', 'stop', 'delete']).optional().describe('Sous-action pour action="deskdock".'),
-    forceRefresh: z.boolean().optional().describe('Ignorer le cache 24h des schémas MCP pour action="tools".'),
-    code: z.string().optional().describe('Script Python bpy (pour action="blender") ou script Luau (pour action="roblox").'),
-    robloxAction: z.enum(['status', 'scaffold_rojo', 'execute_luau', 'query_studio']).optional().describe('Sous-action pour action="roblox".'),
-    workspaceRoot: z.string().optional().describe('Chemin du projet (utilisé par roblox scaffold_rojo et detect_local).'),
-    toolName: z.string().optional().describe('Nom de l’outil distant à appeler (pour action="call").'),
-    toolArgs: z.record(z.any()).optional().describe('Arguments JSON de l’outil distant (pour action="call").'),
-    command: z.string().optional().describe('Commande personnalisée pour configure (ex: npx, uvx).'),
-    args: z.array(z.string()).optional().describe('Arguments de commande pour configure.'),
-    port: z.number().optional().describe('Port local du pont applicatif (ex: 9876 pour Blender, 44755 pour Roblox).'),
-    env: z.record(z.string()).optional().describe('Clés API / secrets du connecteur (chiffrés dans le trousseau système).'),
-    name: z.string().optional().describe('Nom d’affichage pour un connecteur personnalisé ou cloud_add.'),
-    description: z.string().optional().describe('Description pour un connecteur personnalisé ou cloud_add.'),
-  },
-}, async (params) => {
-  const ws = params.workspaceRoot || loadState().lastWorkspaceRoot || '';
-  return asCompactText(await executeMcpHubAction({ ...params, workspaceRoot: ws }));
-});
-
-server.registerTool('fs_data', {
-  title: 'Code Interpreter, Data Analyst & Graphiques SVG (/data) [ATG]',
-  description: 'Analyse des jeux de données CSV/TSV/JSON/JSONL sans gaspiller le contexte Antigravity : profile (types, min/max/moyenne/médiane/écart-type, valeurs fréquentes), query (filtre, group-by, agrégation sum/avg/min/max, tri), chart (génère un graphique SVG bar/line), run_js / run_python (exécute un script d’analyse isolé).',
-  inputSchema: {
-    action: z.enum(['profile', 'query', 'chart', 'run_js', 'run_python']).default('profile').describe('Action Data Analyst.'),
-    filePath: z.string().optional().describe('Chemin du fichier CSV, TSV, JSON ou JSONL.'),
-    data: z.any().optional().describe('Données brutes inline (chaîne CSV/JSON ou tableau d’objets).'),
-    filterColumn: z.string().optional().describe('Colonne à filtrer pour query.'),
-    filterOp: z.enum(['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte']).optional().describe('Opérateur de filtre.'),
-    filterValue: z.any().optional().describe('Valeur de filtre.'),
-    groupBy: z.string().optional().describe('Colonne de regroupement pour query.'),
-    aggColumn: z.string().optional().describe('Colonne numérique à agréger.'),
-    aggOp: z.enum(['count', 'sum', 'avg', 'min', 'max']).optional().describe('Fonction d’agrégation.'),
-    sortBy: z.string().optional().describe('Colonne de tri.'),
-    sortOrder: z.enum(['asc', 'desc']).optional().describe('Ordre de tri.'),
-    limit: z.number().optional().describe('Nombre max de lignes retournées (défaut 25).'),
-    chartType: z.enum(['bar', 'line']).optional().describe('Type de graphique SVG.'),
-    title: z.string().optional().describe('Titre du graphique SVG.'),
-    labels: z.array(z.string()).optional().describe('Étiquettes X du graphique.'),
-    values: z.array(z.number()).optional().describe('Valeurs Y du graphique.'),
-    labelColumn: z.string().optional().describe('Colonne des étiquettes X si fichier fourni.'),
-    valueColumn: z.string().optional().describe('Colonne des valeurs Y si fichier fourni.'),
-    outputPath: z.string().optional().describe('Chemin de sortie du fichier .svg.'),
-    code: z.string().optional().describe('Code JS ou Python à exécuter pour run_js / run_python.'),
-    workspaceRoot: z.string().optional().describe('Dossier de travail optionnel.'),
-  },
-}, async (params) => asCompactText(await executeDataAction(params)));
-
-server.registerTool('fs_research', {
-  title: 'Deep Research Multi-Sources & Synthèse Sourcée (/research) [ATG]',
-  description: 'Effectue une recherche approfondie multi-sources (façon Perplexity / ChatGPT Deep Research) : lance des recherches web parallèles, extrait le Markdown propre des meilleures pages et génère une synthèse sourcée avec citations numérotées [1], [2] via France Student.',
-  inputSchema: {
-    query: z.string().optional().describe('Sujet principal de recherche.'),
-    queries: z.array(z.string()).optional().describe('Liste de 1 à 4 sous-requêtes parallèles.'),
-    maxSources: z.number().optional().describe('Nombre de sources web à lire et croiser (défaut 3, max 6).'),
-    maxCharsPerSource: z.number().optional().describe('Caractères extraits par source (défaut 3500).'),
-    synthesize: z.boolean().optional().describe('Synthétiser automatiquement via France Student (défaut true).'),
-  },
-}, async (params) => asCompactText(await executeResearchAction(params)));
-
 server.registerTool('fs_canvas', {
-  title: 'Artifacts & Live Canvas Preview (/canvas) [ATG]',
-  description: 'Crée, met à jour et prévisualise en direct des artifacts interactifs (HTML/CSS/JS, SVG, diagrammes Mermaid, scènes 3D Three.js) servis sur une URL HTTP locale dédiée.',
+  title: 'Canvas Live — Artifacts HTML/SVG/Mermaid (/canvas) [ATG]',
+  description: 'Crée, met à jour et prévisualise en direct des artifacts interactifs (HTML/CSS/JS, SVG, Mermaid) servis sur une URL HTTP locale dédiée.',
   inputSchema: {
     action: z.enum(['create', 'update', 'list', 'get', 'clear']).default('create').describe('Action Canvas.'),
     id: z.string().optional().describe('Identifiant ou nom de fichier de l’artifact.'),
@@ -1288,71 +1316,117 @@ server.registerTool('fs_canvas', {
     type: z.enum(['html', 'svg', 'mermaid']).optional().describe('Format de l’artifact (défaut html).'),
     content: z.string().optional().describe('Code source HTML, SVG ou Mermaid de l’artifact.'),
   },
-}, async (params) => asCompactText(await executeCanvasAction(params)));
+}, async (params) => {
+  const res = await executeCanvasAction(params);
+  return asCompactText(res);
+});
 
-server.registerTool('fs_vision', {
-  title: 'Vision & OCR Écran Natif Windows (/vision) [ATG]',
-  description: 'Extrait le texte visible à l’écran (ocr_screen) ou dans un fichier image (ocr_image) grâce au moteur OCR natif Windows WinRT (100% local et hors-ligne), ou inspecte les dimensions et le hash SHA-256 d’une image (inspect_image).',
+server.registerTool('fs_thinking', {
+  title: 'Raisonnement Approfondi — Sequential Thinking (/think) [ATG]',
+  description: 'Moteur de raisonnement structuré pas-à-pas (Sequential Thinking) : décompose un problème complexe en étapes numérotées, hypothèses vérifiées, révisions et branches alternatives avant toute implémentation.',
   inputSchema: {
-    action: z.enum(['ocr_screen', 'ocr_image', 'inspect_image']).default('ocr_screen').describe('Action Vision/OCR.'),
-    path: z.string().optional().describe('Chemin de l’image pour ocr_image ou inspect_image.'),
-    region: z.object({
-      x: z.number(),
-      y: z.number(),
-      width: z.number(),
-      height: z.number(),
-    }).optional().describe('Zone de l’écran à capturer pour ocr_screen.'),
+    action: z.enum(THINKING_ACTIONS).default('think').describe('think (ajouter une étape), history (lire la chaîne), status ou clear.'),
+    thought: z.string().optional().describe('Contenu de l’étape de raisonnement actuelle (requis pour action="think").'),
+    thoughtNumber: z.number().optional().describe('Numéro de l’étape (1..N).'),
+    totalThoughts: z.number().optional().describe('Estimation totale du nombre d’étapes (ajustable dynamiquement).'),
+    nextThoughtNeeded: z.boolean().optional().describe('Indique si une étape suivante est encore nécessaire (défaut true).'),
+    isRevision: z.boolean().optional().describe('True si cette étape révise une étape précédente.'),
+    revisesThought: z.number().optional().describe('Numéro de l’étape révisée.'),
+    branchFromThought: z.number().optional().describe('Numéro d’étape d’origine pour explorer une branche alternative.'),
+    branchId: z.string().optional().describe('Identifiant court de la branche alternative.'),
+    hypothesis: z.string().optional().describe('Hypothèse formulée à vérifier.'),
+    verified: z.boolean().optional().describe('Résultat de vérification de l’hypothèse.'),
   },
-}, async (params) => asCompactText(await executeVisionAction(params)));
+}, async (params) => {
+  const st = loadState();
+  const res = await executeThinkingAction(params, { deepThinkingEnabled: st.deepThinkingEnabled !== false });
+  return asCompactText(res);
+});
 
-server.registerTool('fs_arena', {
-  title: 'Consensus & Comparatif Multi-Modèles (/arena) [ATG]',
-  description: 'Interroge 2 ou 3 modèles France Student en parallèle sur la même question ou revue critique, mesure leur latence et retourne leurs réponses côte-à-côte pour consensus.',
+server.registerTool('fs_fetch', {
+  title: 'Web Fetch SSRF-safe (HTML → Markdown) [ATG]',
+  description: 'Récupère une URL HTTP(S) publique avec protection SSRF et convertit le HTML en Markdown propre (sans lancer de navigateur).',
   inputSchema: {
-    prompt: z.string().describe('Question, problème d’architecture ou code à soumettre au conseil de modèles.'),
-    models: z.array(z.string()).optional().describe('Liste explicite de 2 ou 3 modèles à comparer (sinon sélection automatique des meilleurs modèles autorisés).'),
-    count: z.number().optional().describe('Nombre de modèles à comparer (2 ou 3, défaut 2).'),
-    dryRun: z.boolean().optional().describe('Vérifier uniquement les modèles sélectionnés sans lancer d’appel réseau.'),
+    url: z.string().min(8).describe('URL http:// ou https:// publique à lire.'),
+    maxChars: z.number().int().min(500).max(80_000).optional().describe('Limite de caractères retournés (défaut 12000).'),
+    raw: z.boolean().optional().describe('True pour retourner le contenu brut sans conversion Markdown.'),
+    extractLinks: z.boolean().optional().describe('True pour extraire aussi la liste structurée des liens absolus de la page HTML.'),
+    timeoutMs: z.number().int().min(3000).max(30_000).optional().describe('Délai HTTP max en ms (défaut 15000).'),
   },
-}, async (params) => asCompactText(await executeArenaAction(params)));
+}, async (params) => {
+  const res = await executeWebFetch(params);
+  return asCompactText(res);
+});
 
-server.registerTool('fs_doc', {
-  title: 'Lecteur Universel de Documents PDF, Word, Excel, PowerPoint, ZIP (/doc) [ATG]',
-  description: 'Lit, découpe et indexe localement des documents .pdf, .docx, .xlsx, .pptx, .odt, .zip, .md et .txt : extract (extraction texte propre) ou search (retourne uniquement les passages pertinents sans saturer le contexte Antigravity).',
+server.registerTool('fs_doc_read', {
+  title: 'Lecture Documents (Office, Markdown, CSV, PDF) [ATG]',
+  description: 'Lit des documents locaux en Markdown propre : Markdown/Texte/CSV/HTML, .docx/.pptx/.xlsx nativement sur Windows sans dépendance, et .pdf si markitdown/pypdf/pymupdf est disponible.',
   inputSchema: {
-    action: z.enum(['extract', 'search']).default('extract').describe('extract ou search.'),
-    path: z.string().describe('Chemin absolu ou relatif du document (.pdf, .docx, .xlsx, .pptx, .zip, .md…).'),
-    query: z.string().optional().describe('Mots-clés recherchés dans le document pour action="search".'),
-    topK: z.number().optional().describe('Nombre d’extraits pertinents à retourner pour search (défaut 5).'),
-    maxChars: z.number().optional().describe('Limite de caractères pour extract (défaut 10000).'),
+    path: z.string().min(1).describe('Chemin du fichier (absolu ou relatif à workspaceRoot).'),
+    workspaceRoot: z.string().optional().describe('Dossier racine pour résoudre un chemin relatif.'),
+    maxChars: z.number().int().min(500).max(80_000).optional().describe('Limite de caractères retournés (défaut 16000).'),
   },
-}, async (params) => asCompactText(await executeDocAction(params)));
+}, async (params) => {
+  const ws = params.workspaceRoot || loadState().lastWorkspaceRoot || '';
+  const res = await executeDocRead({ ...params, workspaceRoot: ws });
+  return asCompactText(res);
+});
 
-server.registerTool('fs_voice', {
-  title: 'Mode Vocal & Synthèse TTS Windows (/voice) [ATG]',
-  description: 'Fait parler l’assistant à voix haute via la synthèse vocale native Windows (speak), génère un fichier audio .wav (to_wav) ou liste les voix installées (voices).',
+server.registerTool('fs_git', {
+  title: 'Git Lecture Seule (status, diff, log, branch, show, stash_list) [ATG]',
+  description: 'Inspecte un dépôt Git local en lecture seule sans permission shell : status, diff, log, branch, show, stash_list.',
   inputSchema: {
-    action: z.enum(['speak', 'to_wav', 'voices']).default('speak').describe('speak, to_wav ou voices.'),
-    text: z.string().optional().describe('Texte à prononcer ou synthétiser en WAV.'),
-    rate: z.number().optional().describe('Vitesse d’élocution de -5 (lent) à +5 (rapide), défaut 0.'),
-    outputPath: z.string().optional().describe('Chemin du fichier .wav pour to_wav.'),
-    dryRun: z.boolean().optional().describe('Simulation sans lecture audio réelle.'),
+    action: z.enum(GIT_ACTIONS).default('status').describe('Action Git lecture seule : status, diff, log, branch, show ou stash_list.'),
+    workspaceRoot: z.string().optional().describe('Chemin du dépôt Git (défaut : dernier workspace utilisé).'),
+    staged: z.boolean().optional().describe('Pour diff : comparer la zone de staging (--staged).'),
+    limit: z.number().int().min(1).max(50).optional().describe('Pour log : nombre de commits récents (défaut 15).'),
+    ref: z.string().optional().describe('Pour show : révision ou commit à inspecter (défaut HEAD).'),
+    path: z.string().optional().describe('Filtrer diff ou show sur un chemin précis.'),
+    maxChars: z.number().int().min(500).max(80_000).optional().describe('Limite de caractères retournés (défaut 14000).'),
   },
-}, async (params) => asCompactText(await executeVoiceAction(params)));
+}, async (params) => {
+  const ws = params.workspaceRoot || loadState().lastWorkspaceRoot || '';
+  const res = await executeGitAction({ ...params, workspaceRoot: ws });
+  return asCompactText(res);
+});
 
-server.registerTool('fs_schedule', {
-  title: 'Tâches Planifiées & Watchers Intelligents (/watch) [ATG]',
-  description: 'Programme et gère des veilles autonomes en arrière-plan (surveillance de fichier, d’URL HTTP ou de commande) avec notification Windows lors d’un changement : list, add, run_now, remove, clear.',
+server.registerTool('fs_media', {
+  title: 'Média, Image, SVG, FFmpeg & HyperFrames [ATG]',
+  description: 'Outil média unifié et compact : infos/édition image native Windows (resize/crop/rotate/convert), export SVG→PNG, montage vidéo FFmpeg (clip/convert/frames/9:16/audio), passerelle Canvas→HyperFrames et rendu HTML→MP4 HyperFrames.',
   inputSchema: {
-    action: z.enum(['list', 'add', 'run_now', 'remove', 'clear']).default('list').describe('Action du planificateur.'),
-    id: z.string().optional().describe('Identifiant de la tâche pour run_now ou remove.'),
-    name: z.string().optional().describe('Nom lisible de la veille (ex: "Tests unitaires", "API locale").'),
-    kind: z.enum(['file', 'http', 'command']).optional().describe('Type de cible à surveiller (file, http, command).'),
-    target: z.string().optional().describe('Chemin du fichier, URL HTTP ou commande à surveiller.'),
-    intervalSec: z.number().optional().describe('Intervalle de vérification en secondes (min 5, défaut 60).'),
-    notifyOnChange: z.boolean().optional().describe('Afficher une notification Windows en cas de changement (défaut true).'),
+    action: z.enum(MEDIA_ACTIONS).default('capabilities').describe('capabilities, image_info, image_edit, svg_export, video_info, video_edit, hyperframes ou canvas_to_hyperframes.'),
+    subAction: z.string().optional().describe('video_edit : clip|convert|frames|reframe_9_16|audio_extract|normalize_audio ; hyperframes : init|render|normalize-audio.'),
+    inputPath: z.string().optional().describe('Fichier source (image, vidéo ou HTML Canvas).'),
+    path: z.string().optional().describe('Alias de inputPath ou dossier projet HyperFrames.'),
+    outputPath: z.string().optional().describe('Chemin de sortie souhaité.'),
+    projectDir: z.string().optional().describe('Dossier projet pour hyperframes / canvas_to_hyperframes.'),
+    workspaceRoot: z.string().optional().describe('Dossier racine pour chemins relatifs.'),
+    width: z.number().int().min(1).max(8192).optional().describe('Largeur cible en pixels.'),
+    height: z.number().int().min(1).max(8192).optional().describe('Hauteur cible en pixels.'),
+    keepAspect: z.boolean().optional().describe('Conserver le ratio (défaut true).'),
+    rotate: z.number().optional().describe('Rotation image : 90, 180 ou 270.'),
+    crop: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional().describe('Zone de recadrage image.'),
+    format: z.string().optional().describe('Format de sortie (png, jpg, bmp, gif, webp, mp4, webm, mp3, wav).'),
+    quality: z.number().int().min(10).max(100).optional().describe('Qualité JPEG/WebP (10-100, défaut 90).'),
+    svg: z.string().optional().describe('Code SVG complet pour svg_export.'),
+    html: z.string().optional().describe('Code HTML complet pour canvas_to_hyperframes.'),
+    title: z.string().optional().describe('Titre du projet pour canvas_to_hyperframes.'),
+    renderPng: z.boolean().optional().describe('Pour svg_export : rendre aussi un PNG haute résolution.'),
+    start: z.union([z.string(), z.number()]).optional().describe('Début de découpe vidéo (ex: "00:00:05" ou 5).'),
+    duration: z.union([z.string(), z.number()]).optional().describe('Durée vidéo (en secondes ou HH:MM:SS).'),
+    fps: z.number().optional().describe('Images par seconde (frames, GIF ou HyperFrames).'),
+    maxFrames: z.number().int().min(1).max(30).optional().describe('Nombre max de frames PNG extraites (défaut 6).'),
   },
-}, async (params) => asCompactText(await executeScheduleAction(params)));
+}, async (params) => {
+  const st = loadState();
+  const ws = params.workspaceRoot || st.lastWorkspaceRoot || '';
+  const res = await executeMediaAction(params, {
+    permissionMode: st.permissionMode || 'acceptEdits',
+    mediaToolsEnabled: st.mediaToolsEnabled !== false,
+    workspaceRoot: ws,
+  });
+  return asCompactText(res);
+});
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
