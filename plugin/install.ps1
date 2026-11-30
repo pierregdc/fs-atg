@@ -69,6 +69,8 @@ try {
   if ($LASTEXITCODE -ne 0) {
     throw "npm install a échoué (code $LASTEXITCODE)."
   }
+  Write-Host "Configuration automatique multi-CLI (Antigravity, Claude Code/Desktop, Codex CLI, Cursor, Windsurf, Gemini CLI, VS Code)..." -ForegroundColor Cyan
+  & node cli.mjs install --targets auto
 } finally {
   Pop-Location
 }

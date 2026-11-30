@@ -6,15 +6,15 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity (<code>fs-atg</code> v2.6.1)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.7.0)</h1>
 
 <p align="center">
-  <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> (18 outils natifs zéro-dépendance) pour Antigravity</strong><br>
-  Computer Use autonome avec viseur rouge de clic, Historique 100 % France Student, Auto-Updater GitHub 1 clic, Installateurs multi-PC, Routage par spécialité + Économie Opus, Canvas Live, Média/HyperFrames et panneau latéral <em>Liquid Glass</em>.
+  <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
+  Économiseur de quota intégré (compaction 55 %, effort adaptatif, bascule Light), routage équilibré multi-modèles (fini le tout-Sonnet), Computer Use autonome avec viseur rouge, Auto-Updater GitHub 1 clic et panneau <em>Liquid Glass</em>.
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.6.1-2563eb?style=flat-square" alt="Version 2.6.1"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.7.0-2563eb?style=flat-square" alt="Version 2.7.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-18%20outils%20natifs-475569?style=flat-square" alt="18 outils MCP natifs"></a>
@@ -31,6 +31,20 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
 
 ---
+
+## Nouveautés v2.7.0
+
+1. **Compatibilité universelle CLI &amp; IDE (`plugin/cli.mjs` + `fs_bridge.mjs`)** :
+   - Configuration automatique en 1 commande (`node plugin/cli.mjs install --targets auto` ou bouton **Sync CLI/IDE** dans les Réglages) pour **Antigravity**, **Claude Code** (`~/.claude.json`), **Claude Desktop**, **OpenAI Codex CLI** (`~/.codex/config.toml`), **Cursor**, **Windsurf**, **Gemini CLI** et **VS Code**.
+   - **Bridge HTTP compatible OpenAI `/v1/responses` + `/v1/chat/completions` &amp; Gemini API** (`node plugin/cli.mjs bridge` sur `http://127.0.0.1:52000`) pour utiliser France Student directement dans **Codex CLI**, **OpenCode** ou le terminal (`node plugin/cli.mjs ask "..."`).
+2. **Réduction massive de la consommation de quota (`quotaSaver`)** :
+   - **Effort de raisonnement `standard` par défaut** (escaladé en `deep` uniquement sur vrai code/backend et `max` sur algo/archi complexe), **Canvas en mode `auto`** (au lieu de `on` permanent) et **compaction automatique des chats à `55 %`** (au lieu de `80 %`).
+   - **Compression locale des prompts** (`compactPromptText`) et **plafonnement des sorties d’outils** (`read_file` à 220 lignes / 11 Ko, `search_files` à 9 Ko) pour diviser par ~2 les tokens d’entrée par tour.
+   - **Bascule Light automatique sous `40 %` de budget** sur les tâches courtes non-critiques.
+3. **Rééquilibrage des modèles (fini le « tout-Sonnet »)** :
+   - **Backend / API / SQL / tests / bugs / code standard** → `gpt-6.2-sol` / `gpt-6.1-sol`.
+   - **Petites retouches UI/CSS, doc/README courte, recherche, Q/R** → modèles **Light** (`gpt-6-luna` / `claude-haiku-5-5`).
+   - **HTML/CSS courant** → `gpt-6.1-terra` / `gpt-6.2-sol` ; **Sonnet** est désormais réservé aux vrais chantiers Design/UI avancés ou Canvas complexes.
 
 ## Nouveautés v2.6.1
 

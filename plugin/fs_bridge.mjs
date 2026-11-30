@@ -621,6 +621,107 @@ export function createBridgeServer() {
       }
     }
 
+    // 5. OpenAI Responses API: POST /v1/responses (pour OpenAI Codex CLI, etc.)
+    if ((pathname === '/v1/responses' || pathname === '/responses') && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const state = loadState();
+        const inputItems = Array.isArray(body?.input)
+          ? body.input.map((it) => {
+              if (typeof it === 'string') return { role: 'user', content: it };
+              const c = Array.isArray(it?.content)
+                ? it.content.map((p) => p?.text || p?.input_text || '').filter(Boolean).join('\n')
+                : String(it?.content || it?.output || '');
+              return { role: it?.role || 'user', content: c };
+            })
+          : [{ role: 'user', content: String(body?.input || '') }];
+
+        const messages = [];
+        if (body?.instructions) messages.push({ role: 'system', content: String(body.instructions) });
+        messages.push(...inputItems);
+
+        const { instructions, prompt, hasImages } = openAiMessagesToPrompt(messages);
+        const clientTools = openAiToolsToClientTools(body?.tools);
+        const { route, effectiveState, quota, bundle } = await resolveBridgeRoute(state, body?.model, prompt, {
+          hasImages,
+          useClientTools: clientTools.length > 0,
+        });
+        const stream = Boolean(body?.stream);
+        const respId = `resp_${randomUUID().slice(0, 12)}`;
+        const msgId = `msg_${randomUUID().slice(0, 12)}`;
+        const ac = new AbortController();
+        req.on('close', () => ac.abort());
+
+        if (stream) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: respId, object: 'response', status: 'in_progress', model: route.model } })}\n\n`);
+          const result = await streamGenerationWithRefusalFallback({
+            state: effectiveState,
+            model: route.model,
+            availableModels: bundle.ids || [],
+            quotaBypass: Boolean(route.quotaBypass),
+            quotaRemainingPct: quota?.remainingPct ?? null,
+            agentMap: bundle.agentMap,
+            instructions,
+            prompt,
+            clientTools,
+            returnToolCalls: clientTools.length > 0,
+            enableWebSearch: false,
+            enableCanvas: false,
+            signal: ac.signal,
+            onText: (chunk) => {
+              if (!chunk || res.writableEnded) return;
+              res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', item_id: msgId, output_index: 0, content_index: 0, delta: chunk })}\n\n`);
+            },
+          });
+          res.write(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: respId, object: 'response', status: 'completed', model: result?.model || route.model, output_text: result?.text || '' } })}\n\n`);
+          res.end();
+          return;
+        }
+
+        const result = await streamGenerationWithRefusalFallback({
+          state: effectiveState,
+          model: route.model,
+          availableModels: bundle.ids || [],
+          quotaBypass: Boolean(route.quotaBypass),
+          quotaRemainingPct: quota?.remainingPct ?? null,
+          agentMap: bundle.agentMap,
+          instructions,
+          prompt,
+          clientTools,
+          returnToolCalls: clientTools.length > 0,
+          enableWebSearch: false,
+          enableCanvas: false,
+          signal: ac.signal,
+        });
+
+        return sendJson(res, 200, {
+          id: respId,
+          object: 'response',
+          status: 'completed',
+          model: result?.model || route.model,
+          output_text: result?.text || '',
+          output: [{
+            id: msgId,
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: result?.text || '' }],
+          }],
+        });
+      } catch (err) {
+        if (!res.headersSent) {
+          return sendJson(res, Number(err?.status) || 500, { error: { message: err.message } });
+        }
+        res.end();
+        return;
+      }
+    }
+
     return sendJson(res, 404, { error: { message: 'Not found' } });
   });
 }

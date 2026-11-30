@@ -7,11 +7,15 @@ import {
   parseComputerActionJson,
   mapImageCoordToDesktop,
   runAutonomousComputerLoop,
+  compactPromptText,
+  pickModel,
+  DEFAULT_STATE,
 } from '../fs_core.mjs';
 import { COMPUTER_ACTIONS, executeComputerAction } from '../computer_use.mjs';
 import { compareSemver, checkForGithubUpdate } from '../updater.mjs';
 import { executeMediaAction } from '../media_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from '../git_tools.mjs';
+import { mergeJsonMcpConfig, mergeCodexTomlConfig, installForTargets } from '../cli.mjs';
 
 test('COMPUTER_ACTIONS inclut wait_for et ocr_screen et bloque les écritures en mode plan', async () => {
   assert.ok(COMPUTER_ACTIONS.includes('wait_for'));
@@ -206,4 +210,84 @@ test('fs_git supporte stash_list en lecture seule', async () => {
   assert.equal(res.ok, true);
   assert.equal(res.action, 'stash_list');
   assert.ok(Array.isArray(res.entries));
+});
+
+test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le quota par défaut', () => {
+  const models = [
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'claude-haiku-5-5',
+    'gpt-6.2-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+    'gpt-6.2-astra',
+    'ministral-14b-latest',
+  ];
+  assert.equal(DEFAULT_STATE.reasoningEffort, 'standard');
+  assert.equal(DEFAULT_STATE.canvasMode, 'auto');
+  assert.equal(DEFAULT_STATE.contextCompactPercent, 55);
+  assert.equal(DEFAULT_STATE.quotaSaver, true);
+
+  // Backend / bug fix -> GPT Sol, pas Sonnet
+  const rBackend = pickModel('Corrige le bug SQL dans l’endpoint /api/users', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.equal(rBackend.model, 'gpt-6.2-sol');
+
+  // Petite retouche CSS/UI -> Light (Haiku / Luna), pas Sonnet
+  const rShortUi = pickModel('Change la couleur du bouton CSS en bleu', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.ok(['claude-haiku-5-5', 'gpt-6-luna'].includes(rShortUi.model));
+
+  // Documentation courte -> Light
+  const rDoc = pickModel('Mets à jour le README pour expliquer install.ps1', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.ok(['gpt-6-luna', 'claude-haiku-5-5'].includes(rDoc.model));
+
+  // Design UI complexe -> Sonnet autorisé
+  const rDesign = pickModel('Crée une maquette design glassmorphism complète en Svelte avec animations', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.equal(rDesign.model, 'claude-sonnet-5-5');
+
+  // Budget < 40 % + tâche courte -> bascule Light automatique via quotaSaver
+  const rLowBudget = pickModel('Ajoute un endpoint pour lister les utilisateurs', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 30 });
+  assert.ok(['gpt-6-luna', 'claude-haiku-5-5'].includes(rLowBudget.model));
+  assert.equal(rLowBudget.reasoningEffort, 'standard');
+});
+
+test('compactPromptText compresse les espaces redondants sans toucher aux blocs de code', () => {
+  const input = 'Bonjour   voici   un    texte\n\n\n\navec   espaces   inutiles   ' + 'x'.repeat(200) + '\n```js\nconst  a  =  1;\n\n\nconst b = 2;\n```';
+  const out = compactPromptText(input);
+  assert.ok(out.includes('Bonjour voici un texte\n\navec espaces inutiles'));
+  assert.ok(out.includes('const  a  =  1;\n\n\nconst b = 2;'));
+});
+
+test('cli.mjs génère et fusionne les configs MCP JSON (Claude/Cursor/VSCode) et TOML (Codex) sans écraser', () => {
+  const jsonOut = mergeJsonMcpConfig('{"mcpServers":{"other":{"command":"echo"}}}', {
+    rootKey: 'mcpServers',
+    serverPath: 'C:/test/mcp_server.mjs',
+    clientId: 'claude',
+  });
+  const parsed = JSON.parse(jsonOut);
+  assert.equal(parsed.mcpServers.other.command, 'echo');
+  assert.equal(parsed.mcpServers['fs-atg'].command, 'node');
+  assert.deepEqual(parsed.mcpServers['fs-atg'].args, ['C:/test/mcp_server.mjs']);
+
+  const tomlOut = mergeCodexTomlConfig('model = "gpt-5"\n', { serverPath: 'C:/test/mcp_server.mjs' });
+  assert.match(tomlOut, /model = "gpt-5"/);
+  assert.match(tomlOut, /\[mcp_servers\.fs-atg\]/);
+  assert.match(tomlOut, /FS_ATG_IDE = "codex"/);
+
+  const tmpHome = mkdtempSync(join(tmpdir(), 'fs-atg-cli-'));
+  try {
+    const res = installForTargets({
+      targets: ['claude', 'codex', 'cursor', 'antigravity'],
+      serverPath: 'C:/test/mcp_server.mjs',
+      home: tmpHome,
+      appData: tmpHome,
+      platform: 'win32',
+    });
+    assert.equal(res.length, 4);
+    assert.ok(res.every((r) => r.ok));
+    assert.ok(existsSync(join(tmpHome, '.claude.json')));
+    assert.ok(existsSync(join(tmpHome, '.codex', 'config.toml')));
+    assert.ok(existsSync(join(tmpHome, '.cursor', 'mcp.json')));
+  } finally {
+    rmSync(tmpHome, { recursive: true, force: true });
+  }
 });

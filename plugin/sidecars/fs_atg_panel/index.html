@@ -1974,6 +1974,10 @@
             <label class="switch"><input type="checkbox" id="smartRoutingInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
+            <span>Économiseur de quota (effort standard, compaction 55 %, bascule Light &lt; 40 %)</span>
+            <label class="switch"><input type="checkbox" id="quotaSaverInput" disabled /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row adv-essential-opt">
             <span>Économie Opus (éviter Opus H24 ; réservé aux gros chantiers si budget ≥ 30 %)</span>
             <label class="switch"><input type="checkbox" id="opusEconomyGuardInput" disabled /><span class="slider"></span></label>
           </div>
@@ -2127,6 +2131,7 @@
           <button type="button" class="btn sm" id="applyUpdateBtn">Mettre à jour</button>
           <button type="button" class="btn ghost sm" id="checkUpdateBtn">Vérifier</button>
           <button type="button" class="btn ghost sm" id="loadHealthBtn">Santé PC</button>
+          <button type="button" class="btn ghost sm" id="installMultiCliBtn" title="Enregistrer fs-atg sur Claude Code, Claude Desktop, Codex CLI, Cursor, Windsurf, Gemini CLI et VS Code">Sync CLI/IDE</button>
           <span class="toast" id="updateToast"></span>
         </div>
         <div class="probe-grid" id="pcHealthGrid" hidden></div>
@@ -3372,7 +3377,7 @@
 
     function syncSettingsForm() {
       const configIds = [
-        'cutoffInput', 'maxParallelInput', 'compactUiInput', 'liquidGlassInput', 'showReasoningInput', 'reuseChatInput', 'useClientToolsInput', 'computerUseInput', 'deepThinkingInput', 'canvasEnabledInput', 'mediaToolsInput', 'smartRoutingInput', 'opusEconomyGuardInput',
+        'cutoffInput', 'maxParallelInput', 'compactUiInput', 'liquidGlassInput', 'showReasoningInput', 'reuseChatInput', 'useClientToolsInput', 'computerUseInput', 'deepThinkingInput', 'canvasEnabledInput', 'mediaToolsInput', 'smartRoutingInput', 'quotaSaverInput', 'opusEconomyGuardInput',
         'prepromptInput', 'savePrepromptBtn', 'memNoteInput', 'addMemNoteBtn', 'clearMemBtn',
         'contextCompactInput', 'tierLightInput', 'tierMediumInput',
         'tierHeavyInput', 'allowedInput', 'blockedInput', 'useAllBtn', 'saveEssentialBtn', 'saveSettingsBtn'
@@ -3399,6 +3404,7 @@
       if ($('canvasEnabledInput')) $('canvasEnabledInput').checked = (S.canvasMode || 'on') !== 'off';
       if ($('mediaToolsInput')) $('mediaToolsInput').checked = S.mediaToolsEnabled !== false;
       if ($('smartRoutingInput')) $('smartRoutingInput').checked = S.smartRouting !== false;
+      if ($('quotaSaverInput')) $('quotaSaverInput').checked = S.quotaSaver !== false;
       if ($('opusEconomyGuardInput')) $('opusEconomyGuardInput').checked = S.opusEconomyGuard !== false;
       updateExtMcpCount();
       $('prepromptInput').value = S.projectMemory?.preprompt || '';
@@ -4498,6 +4504,7 @@
           canvasEnabled: $('canvasEnabledInput') ? $('canvasEnabledInput').checked : true,
           mediaToolsEnabled: $('mediaToolsInput') ? $('mediaToolsInput').checked : true,
           smartRouting: $('smartRoutingInput') ? $('smartRoutingInput').checked : true,
+          quotaSaver: $('quotaSaverInput') ? $('quotaSaverInput').checked : true,
           opusEconomyGuard: $('opusEconomyGuardInput') ? $('opusEconomyGuardInput').checked : true,
         });
         applyCompactUi($('compactUiInput')?.checked);
@@ -4531,6 +4538,7 @@
     bindInstantToggle('reuseChatInput', 'reuseChat', 'Session persistante');
     bindInstantToggle('useClientToolsInput', 'useClientTools', 'Outils client natifs');
     bindInstantToggle('smartRoutingInput', 'smartRouting', 'Routage intelligent');
+    bindInstantToggle('quotaSaverInput', 'quotaSaver', 'Économiseur de quota');
     bindInstantToggle('opusEconomyGuardInput', 'opusEconomyGuard', 'Économie Opus');
     bindInstantToggle('showReasoningInput', 'showReasoning', 'Résumé de raisonnement');
     if ($('computerUseInput')) {
@@ -5449,6 +5457,19 @@
         S.updateStatus = res;
         renderUpdateAndChats();
         flash(res?.updateAvailable ? `Mise à jour trouvée (${res.remoteSha || 'main'})` : 'Déjà à jour !', 'updateToast');
+      } catch (err) {
+        flash(err.message, 'updateToast', true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('installMultiCliBtn')?.addEventListener('click', async () => {
+      const btn = $('installMultiCliBtn');
+      btn.disabled = true;
+      try {
+        const res = await api('/api/cli-install', { targets: 'auto' });
+        const okCount = (res?.results || []).filter((r) => r.ok).length;
+        flash(`Synchronisé sur ${okCount} outil(s) (Claude, Codex, Cursor, Windsurf, Gemini, Antigravity)`, 'updateToast');
       } catch (err) {
         flash(err.message, 'updateToast', true);
       } finally {

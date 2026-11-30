@@ -50,5 +50,8 @@ const mcpConfig = {
 fs.writeFileSync(path.join(dest, 'mcp_config.json'), JSON.stringify(mcpConfig, null, 2) + '\n');
 
 execSync('npm install --omit=dev', { cwd: dest, stdio: 'inherit' });
+try {
+  execSync('node cli.mjs install --targets auto', { cwd: dest, stdio: 'inherit' });
+} catch { /* non-blocking multi-CLI registration */ }
 console.log(`\nPlugin fs-atg installé dans : ${dest}`);
-console.log('Rechargez Antigravity puis collez votre clé API ou sessionToken dans Paramètres.');
+console.log('Rechargez Antigravity / Claude / Codex / Cursor / Windsurf / Gemini CLI puis connectez votre compte France Student.');

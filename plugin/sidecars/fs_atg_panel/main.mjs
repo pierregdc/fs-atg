@@ -66,6 +66,7 @@ import {
   readUpdateMeta,
 } from '../../updater.mjs';
 import { executeMediaAction } from '../../media_tools.mjs';
+import { installForTargets } from '../../cli.mjs';
 import { clearLogs, countRecentErrors, logEvent, readLogs } from '../../logger.mjs';
 import {
   cancelBrowserLogin,
@@ -947,9 +948,10 @@ app.api('/api/state', async () => {
     mediaToolsEnabled: state.mediaToolsEnabled !== false,
     thinkingSummary: getThinkingSnapshot(),
     webSearchMode: normalizeTriggerMode(state.webSearchMode ?? (state.enableWebSearch === false ? 'off' : 'auto'), 'auto'),
-    canvasMode: normalizeTriggerMode(state.canvasMode ?? 'on', 'on'),
+    canvasMode: normalizeTriggerMode(state.canvasMode ?? 'auto', 'auto'),
     imageGenMode: normalizeTriggerMode(state.imageGenMode ?? 'auto', 'auto'),
     smartRouting: state.smartRouting !== false,
+    quotaSaver: state.quotaSaver !== false,
     opusEconomyGuard: state.opusEconomyGuard !== false,
     specialtyRouting: state.specialtyRouting !== false,
     compactUi: Boolean(state.compactUi),
@@ -971,9 +973,9 @@ app.api('/api/state', async () => {
     autoDelegate: state.autoDelegate !== false,
     maxParallel: state.maxParallel,
     showReasoning: state.showReasoning !== false,
-    reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'deep'),
+    reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'standard'),
     reuseChat: state.reuseChat !== false,
-    contextCompactPercent: state.contextCompactPercent ?? 80,
+    contextCompactPercent: state.contextCompactPercent ?? 55,
     contextMode: state.contextMode ?? 'minimal',
     session,
     slots: globalSlotStatus(state),
@@ -1153,6 +1155,9 @@ app.api('/api/settings', (data) => {
   }
   if (typeof data.smartRouting === 'boolean') {
     state.smartRouting = data.smartRouting;
+  }
+  if (typeof data.quotaSaver === 'boolean') {
+    state.quotaSaver = data.quotaSaver;
   }
   if (typeof data.mediaToolsEnabled === 'boolean') {
     state.mediaToolsEnabled = data.mediaToolsEnabled;
@@ -1423,6 +1428,12 @@ app.api('/api/session/reset-model', (data) => {
     return { ok: true, removed: key, directChats: state.directChats };
   }
   return { ok: true, removed: null, directChats: state.directChats || {} };
+});
+
+app.api('/api/cli-install', (data) => {
+  const targets = data?.targets || 'auto';
+  const results = installForTargets({ targets });
+  return { ok: true, results };
 });
 
 app.api('/api/memory', (data) => {

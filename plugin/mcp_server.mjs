@@ -16,6 +16,7 @@ import {
   clearCancelRequest,
   compactChatContext,
   compactCatalog,
+  compactPromptText,
   enrichModelsCatalog,
   estimateAntigravityJobSavings,
   estimateTokens,
@@ -277,7 +278,7 @@ function buildNaturalPrompt(basePrompt, job, st, hasPersistentChat, { useTools =
       if (sketch.length) next += `\n\nArborescence :\n${sketch.join('\n')}`;
     }
   }
-  return { prompt: next, mode };
+  return { prompt: st?.quotaSaver !== false ? compactPromptText(next) : next, mode };
 }
 
 async function sessionAction(action, workspaceRoot) {

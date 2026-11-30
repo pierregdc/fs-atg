@@ -43,6 +43,8 @@ EOF
 echo "mcp_config.json généré automatiquement : ${TARGET_DIR}/mcp_server.mjs"
 echo "Installation des dépendances npm..."
 (cd "${TARGET_DIR}" && npm install --omit=dev --no-audit --no-fund)
+echo "Configuration automatique multi-CLI (Antigravity, Claude Code/Desktop, Codex CLI, Cursor, Windsurf, Gemini CLI, VS Code)..."
+(cd "${TARGET_DIR}" && node cli.mjs install --targets auto || true)
 
 echo ""
 echo "Installation terminée avec succès !"

@@ -287,12 +287,12 @@ export function scoreModelPower(id, { meta = null, state = null, telemetry = nul
     else if (s.includes('pro') || s.includes('large')) familyBonus = 285;
     else if (s.includes('kimi')) familyBonus = 260;
   } else if (tier === 'medium') {
-    if (s.includes('sonnet')) familyBonus = 360;
-    else if (/\bsol\b/.test(s) || s.includes('sol')) familyBonus = 340;
-    else if (s.includes('terra')) familyBonus = 300;
+    if (/\bsol\b/.test(s) || s.includes('sol')) familyBonus = 350;
+    else if (s.includes('sonnet')) familyBonus = 325;
+    else if (s.includes('terra')) familyBonus = 315;
     else if (s.includes('plus')) familyBonus = 260;
-    else if (s.includes('medium') || s.includes('maverick')) familyBonus = 240;
-    else if (s.includes('4o') || s.includes('codestral')) familyBonus = 225;
+    else if (s.includes('medium') || s.includes('maverick')) familyBonus = 245;
+    else if (s.includes('4o') || s.includes('codestral')) familyBonus = 230;
   } else {
     if (s.includes('haiku')) familyBonus = 330;
     else if (s.includes('flash')) familyBonus = 300;
@@ -586,7 +586,7 @@ export const DEFAULT_STATE = {
   autoDelegate: true,
   maxParallel: 3,
   showReasoning: true,
-  reasoningEffort: 'deep',
+  reasoningEffort: 'standard',
   useClientTools: true,
   computerUseEnabled: true,
   selectedScreenIndex: 0,
@@ -595,15 +595,16 @@ export const DEFAULT_STATE = {
   mediaToolsEnabled: true,
   enableWebSearch: true,
   webSearchMode: 'auto',
-  canvasMode: 'on',
+  canvasMode: 'auto',
   imageGenMode: 'auto',
   smartRouting: true,
+  quotaSaver: true,
   opusEconomyGuard: true,
   specialtyRouting: true,
   compactUi: false,
   liquidGlass: true,
   reuseChat: true,
-  contextCompactPercent: 80,
+  contextCompactPercent: 55,
   // Minimal does not inject a project map or the content of files.
   contextMode: 'minimal',
   directChats: {},
@@ -1206,6 +1207,22 @@ export function estimateTokens(text) {
   // Deliberately local and approximate: it is an indication before sending,
   // not a billable-usage claim from the provider.
   return Math.max(1, Math.ceil(String(text || '').length / 4));
+}
+
+/**
+ * Compresse localement les espaces/sauts de ligne redondants hors blocs de code
+ * pour économiser des tokens en entrée sur France Student sans altérer le sens.
+ */
+export function compactPromptText(text) {
+  const src = String(text || '');
+  if (src.length < 180) return src.trim();
+  const parts = src.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((part, idx) => (idx % 2 === 1
+      ? part
+      : part.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ')))
+    .join('')
+    .trim();
 }
 
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
@@ -1953,7 +1970,7 @@ export function analyzeTaskIntent(prompt, {
   );
 
   const wsMode = normalizeTriggerMode(webSearchMode, 'auto');
-  const cvMode = normalizeTriggerMode(canvasMode, 'on');
+  const cvMode = normalizeTriggerMode(canvasMode, 'auto');
   const igMode = normalizeTriggerMode(imageGenMode, 'auto');
 
   const enableWebSearch = wsMode === 'on' ? true : (wsMode === 'off' ? false : isWebResearch);
@@ -1966,11 +1983,13 @@ export function analyzeTaskIntent(prompt, {
 
   let intent = 'general';
   let recommendedTier = 'medium';
-  let recommendedEffort = 'deep';
+  let recommendedEffort = 'standard';
   let specialty = 'gpt_code';
   let preferredProvider = 'openai';
-  let preferredPatterns = ['gpt-6.2-sol', 'sol', 'sonnet'];
+  let preferredPatterns = ['gpt-6.2-sol', 'sol', 'terra', 'luna'];
   let rationale = 'tâche générale → GPT équilibré';
+
+  const isShortUiTweak = isFrontendUi && !isHeavyCode && !isCanvasArtifact && text.length < 450 && !/\b(?:refonte|complet|architecture|dashboard|three\.?js|webgl)\b/i.test(text);
 
   if (isImageGen && !isHeavyCode) {
     intent = 'image_generation';
@@ -1986,17 +2005,17 @@ export function analyzeTaskIntent(prompt, {
     recommendedEffort = 'standard';
     specialty = 'vision_computer';
     preferredProvider = 'openai';
-    preferredPatterns = ['terra', 'sonnet', 'sol'];
-    rationale = 'Vision Live / Computer Use → modèle visuel équilibré';
+    preferredPatterns = ['terra', 'sol', 'sonnet'];
+    rationale = 'Vision Live / Computer Use → GPT Terra';
   } else if (isDocTarget && !isHeavyAlgo && !(isBackendData && /\b(?:sql|endpoint|route\s+api|serveur|rust|tauri|postgres|test(?:s)?\s+unitaires?)\b/i.test(text))) {
     intent = isLightTask && text.length < 400 ? 'light_edit' : 'doc_edit';
-    const isShortTargetedDoc = text.length < 1500 && !DOC_REWRITE_RE.test(text);
+    const isShortTargetedDoc = text.length < 2200 && !DOC_REWRITE_RE.test(text);
     recommendedTier = isShortTargetedDoc ? 'light' : 'medium';
     recommendedEffort = 'standard';
     specialty = isShortTargetedDoc ? 'docs_light' : 'docs_writing';
-    preferredProvider = 'anthropic';
-    preferredPatterns = isShortTargetedDoc ? ['haiku', 'luna'] : ['sonnet', 'sol', 'terra'];
-    rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → Claude léger' : 'refonte documentation → Claude équilibré';
+    preferredProvider = isShortTargetedDoc ? 'openai' : 'anthropic';
+    preferredPatterns = isShortTargetedDoc ? ['luna', 'haiku'] : ['sol', 'sonnet', 'terra'];
+    rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → modèle léger' : 'refonte documentation → équilibré';
   } else if (isCodeSearch && !isHeavyCode && (!hasWorkspaceWrite || executionMode === 'plan' || !hasWriteAction)) {
     intent = 'code_search';
     recommendedTier = 'light';
@@ -2007,20 +2026,20 @@ export function analyzeTaskIntent(prompt, {
     rationale = 'recherche / inspection code → modèle léger rapide';
   } else if (isWebResearch && !isHeavyCode && !hasWorkspaceWrite) {
     intent = isCanvasArtifact ? 'research_canvas' : 'web_research';
-    recommendedTier = isCanvasArtifact || text.length > 1400 ? 'medium' : 'light';
+    recommendedTier = isCanvasArtifact || text.length > 1600 ? 'medium' : 'light';
     recommendedEffort = 'standard';
-    specialty = isCanvasArtifact ? 'claude_ui' : 'search_triage';
-    preferredProvider = isCanvasArtifact ? 'anthropic' : 'openai';
-    preferredPatterns = isCanvasArtifact ? ['sonnet', 'sol'] : ['luna', 'haiku'];
-    rationale = isCanvasArtifact ? 'recherche web + Canvas → Claude équilibré' : 'recherche web → modèle léger';
-  } else if (isSimpleText || (isTrivialDocOrText && !isCoding && !isBackendData && !isFrontendUi)) {
-    intent = isTrivialDocOrText || isLightTask ? 'light_edit' : 'simple_text';
+    specialty = isCanvasArtifact ? 'gpt_code' : 'search_triage';
+    preferredProvider = 'openai';
+    preferredPatterns = isCanvasArtifact ? ['sol', 'terra', 'sonnet'] : ['luna', 'haiku'];
+    rationale = isCanvasArtifact ? 'recherche web + Canvas → GPT équilibré' : 'recherche web → modèle léger';
+  } else if (isSimpleText || isShortUiTweak || (isTrivialDocOrText && !isCoding && !isBackendData && !isFrontendUi)) {
+    intent = isShortUiTweak ? 'light_edit' : (isTrivialDocOrText || isLightTask ? 'light_edit' : 'simple_text');
     recommendedTier = 'light';
     recommendedEffort = 'standard';
     specialty = intent === 'light_edit' ? 'docs_light' : 'fast_text';
-    preferredProvider = intent === 'light_edit' ? 'anthropic' : 'openai';
-    preferredPatterns = intent === 'light_edit' ? ['haiku', 'luna'] : ['luna', 'haiku'];
-    rationale = intent === 'light_edit' ? 'texte / typo légère → modèle léger' : 'texte simple / question → modèle léger';
+    preferredProvider = isShortUiTweak ? 'anthropic' : 'openai';
+    preferredPatterns = isShortUiTweak ? ['haiku', 'luna'] : ['luna', 'haiku'];
+    rationale = isShortUiTweak ? 'retouche UI/CSS courte → modèle léger' : (intent === 'light_edit' ? 'texte / typo légère → modèle léger' : 'texte simple / question → modèle léger');
   } else if (isCanvasArtifact && !hasWorkspaceWrite && executionMode !== 'patch') {
     intent = 'canvas_artifact';
     recommendedTier = isHeavyCode ? 'heavy' : 'medium';
@@ -2045,18 +2064,26 @@ export function analyzeTaskIntent(prompt, {
     preferredProvider = 'anthropic';
     preferredPatterns = ['opus', 'astra', 'sonnet'];
     rationale = 'architecture multi-fichiers / sécurité critique → Claude fort';
-  } else if (isFrontendUi && (!isBackendData || /\b(?:svelte|css|html|svg|design|maquette|th[èe]me|animation|glass)\b/i.test(text))) {
+  } else if (isFrontendUi && !isBackendData && /\b(?:design|maquette|animation|glass|three\.?js|webgl|svelte|react|tailwind)\b/i.test(text)) {
     intent = 'frontend_ui';
     recommendedTier = 'medium';
-    recommendedEffort = 'deep';
+    recommendedEffort = 'standard';
     specialty = 'claude_ui';
     preferredProvider = 'anthropic';
     preferredPatterns = ['sonnet', 'terra', 'sol'];
-    rationale = 'UI / Frontend / CSS → Claude équilibré';
+    rationale = 'UI / Design avancé → Claude Sonnet';
+  } else if (isFrontendUi && !isBackendData) {
+    intent = 'frontend_ui';
+    recommendedTier = 'medium';
+    recommendedEffort = 'standard';
+    specialty = 'gpt_ui';
+    preferredProvider = 'openai';
+    preferredPatterns = ['terra', 'sol', 'sonnet'];
+    rationale = 'HTML / CSS standard → GPT équilibré';
   } else if (isBackendData || isCoding) {
     intent = isBackendData ? 'backend_algo_data' : 'standard_coding';
     recommendedTier = 'medium';
-    recommendedEffort = 'deep';
+    recommendedEffort = text.length > 900 || isBackendData ? 'deep' : 'standard';
     specialty = 'gpt_code';
     preferredProvider = 'openai';
     preferredPatterns = ['gpt-6.2-sol', 'sol', 'terra', 'sonnet'];
@@ -2331,8 +2358,8 @@ export function pickModel(raw, available, state, explicit, {
     'auto'
   );
   const resolvedCanvasMode = normalizeTriggerMode(
-    canvasMode ?? directives.canvasMode ?? state?.canvasMode ?? 'on',
-    'on'
+    canvasMode ?? directives.canvasMode ?? state?.canvasMode ?? 'auto',
+    'auto'
   );
   const resolvedImgMode = normalizeTriggerMode(
     imageGenMode ?? directives.imageGenMode ?? state?.imageGenMode ?? 'auto',
@@ -2443,6 +2470,7 @@ export function pickModel(raw, available, state, explicit, {
   // Smart specialty routing: even when MAX/Fort is active, downshift search, simple text,
   // docs, UI, and standard coding to the optimal cost/capability model (reserving Opus).
   const smartEnabled = state?.smartRouting !== false;
+  const quotaSaver = state?.quotaSaver !== false;
   const opusEconomyGuard = state?.opusEconomyGuard !== false;
   const explicitSpecializedProfile = Boolean(directives.profile && ['security', 'refactor'].includes(directives.profile));
   const explicitLightProfile = Boolean(directives.profile && ['eco', 'fast'].includes(directives.profile));
@@ -2452,7 +2480,7 @@ export function pickModel(raw, available, state, explicit, {
     'image_generation', 'vision_computer', 'canvas_artifact', 'research_canvas',
     'frontend_ui', 'backend_algo_data', 'standard_coding', 'general',
   ];
-  const smartOverrideTier = (
+  let smartOverrideTier = (
     smartEnabled &&
     !forcedTier &&
     !explicitSpecializedProfile &&
@@ -2460,11 +2488,26 @@ export function pickModel(raw, available, state, explicit, {
     intentInfo.recommendedTier
   ) ? intentInfo.recommendedTier : null;
 
+  // Économiseur de quota : si le budget descend sous 40 %, décaler les tâches courtes/non-critiques vers Light.
+  if (
+    quotaSaver &&
+    !forcedTier &&
+    !explicitMaxDirective &&
+    !explicitSpecializedProfile &&
+    quotaPct !== null &&
+    quotaPct < 40 &&
+    smartOverrideTier === 'medium' &&
+    prompt.length < 750 &&
+    !['vision_computer', 'canvas_artifact'].includes(intentInfo.intent)
+  ) {
+    smartOverrideTier = 'light';
+  }
+
   const resolvedEffort = (
     smartOverrideTier === 'light' && !forcedTier
-      ? (intentInfo.recommendedEffort || 'standard')
-      : (smartOverrideTier === 'medium' && effectiveEffort === 'max' && !explicitMaxDirective && !forcedTier
-        ? (intentInfo.recommendedEffort || 'deep')
+      ? 'standard'
+      : (smartOverrideTier === 'medium' && !explicitMaxDirective && !forcedTier
+        ? (quotaSaver ? (intentInfo.recommendedEffort || 'standard') : effectiveEffort)
         : effectiveEffort)
   );
 
