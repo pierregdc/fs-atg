@@ -16,6 +16,7 @@ import { compareSemver, checkForGithubUpdate } from '../updater.mjs';
 import { executeMediaAction } from '../media_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from '../git_tools.mjs';
 import { mergeJsonMcpConfig, mergeCodexTomlConfig, installForTargets } from '../cli.mjs';
+import { BLENDER_ACTIONS, executeBlenderAction, buildCreateObjectPython, buildMaterialPython } from '../blender_tools.mjs';
 
 test('COMPUTER_ACTIONS inclut wait_for et ocr_screen et bloque les écritures en mode plan', async () => {
   assert.ok(COMPUTER_ACTIONS.includes('wait_for'));
@@ -286,6 +287,37 @@ test('compactPromptText compresse les espaces redondants sans toucher aux blocs 
   const out = compactPromptText(input);
   assert.ok(out.includes('Bonjour voici un texte\n\navec espaces inutiles'));
   assert.ok(out.includes('const  a  =  1;\n\n\nconst b = 2;'));
+});
+
+test('fs_blender expose les actions 3D, génère l’addon bridge et bloque les écritures en mode plan', async () => {
+  assert.ok(BLENDER_ACTIONS.includes('install_addon'));
+  assert.ok(BLENDER_ACTIONS.includes('execute_python'));
+  assert.ok(BLENDER_ACTIONS.includes('render'));
+  assert.ok(BLENDER_ACTIONS.includes('export'));
+
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'create_object', objectType: 'cube' }, { permissionMode: 'plan' }),
+    /Lecture seule \(plan\)/i,
+  );
+
+  const pyObj = buildCreateObjectPython({ objectType: 'sphere', name: 'Planete', location: [1, 2, 3], color: [0.1, 0.4, 0.9, 1] });
+  assert.match(pyObj, /primitive_uv_sphere_add/);
+  assert.match(pyObj, /"Planete"/);
+
+  const pyMat = buildMaterialPython({ name: 'Planete', materialName: 'Ocean', metallic: 0.8, roughness: 0.2 });
+  assert.match(pyMat, /"Ocean"/);
+  assert.match(pyMat, /0\.8/);
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fs-atg-blender-'));
+  try {
+    const outAddon = join(tmpDir, 'fs_atg_blender_bridge.py');
+    const res = await executeBlenderAction({ action: 'install_addon', outputPath: outAddon });
+    assert.equal(res.ok, true);
+    assert.ok(existsSync(outAddon));
+    assert.match(readFileSync(outAddon, 'utf-8'), /France Student \[ATG\] MCP Bridge/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('cli.mjs génère et fusionne les configs MCP JSON (Claude/Cursor/VSCode) et TOML (Codex) sans écraser', () => {

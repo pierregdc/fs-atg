@@ -103,6 +103,7 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | **`fs_doc_read`** | Lecture `.docx`, `.pptx`, `.xlsx` (natif), CSV, HTML, Markdown et PDF |
 | **`fs_git`** | Inspection Git lecture seule (`status`, `diff`, `log`, `branch`, `show`, `stash_list`) |
 | **`fs_media`** | Images natives Windows, export SVG→PNG, FFmpeg, passerelle `canvas_to_hyperframes` et rendu MP4 HyperFrames |
+| **`fs_blender`** | **Blender 3D** (Live TCP `9876` + Headless CLI) : `install_addon`, `scene_info`, `create_object`, `set_material`, `execute_python` (`bpy`), `viewport_screenshot`, `render` PNG et `export` GLB/FBX/OBJ/STL |
 | **`fs_undo`** | Annulation atomique des écritures disque |
 | **`fs_memory`** | Mémoire projet persistante (`FRST.md` + notes + pré-prompt) |
 | **`fs_session`** | Statut, compaction et réinitialisation des sessions |

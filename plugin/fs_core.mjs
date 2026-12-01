@@ -396,6 +396,7 @@ export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_doc_read', label: 'Lecture Docs Office/PDF/CSV', writesWorkspace: false },
   { name: 'fs_git', label: 'Git lecture seule (status/diff/log)', writesWorkspace: false },
   { name: 'fs_media', label: 'Média, Image, SVG, FFmpeg & HyperFrames', writesWorkspace: true },
+  { name: 'fs_blender', label: 'Blender 3D (Live TCP & Headless)', writesWorkspace: true },
   { name: 'fs_logs', label: 'Journal de bord', writesWorkspace: false },
   { name: 'fs_session', label: 'Session', writesWorkspace: false },
   { name: 'fs_quota', label: 'Quota France Student', writesWorkspace: false },

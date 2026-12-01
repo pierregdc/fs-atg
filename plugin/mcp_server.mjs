@@ -78,6 +78,7 @@ import { executeWebFetch } from './web_fetch.mjs';
 import { executeDocRead } from './doc_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
 import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
+import { BLENDER_ACTIONS, executeBlenderAction } from './blender_tools.mjs';
 
 const CLIENT_TOOLS_INSTRUCTIONS = `Sois concis. Utilise les outils locaux pour lire/modifier les fichiers demandés, puis termine par un bilan court (2-4 lignes).`;
 
@@ -1426,6 +1427,52 @@ server.registerTool('fs_media', {
     mediaToolsEnabled: st.mediaToolsEnabled !== false,
     workspaceRoot: ws,
   });
+  return asCompactText(res);
+});
+
+server.registerTool('fs_blender', {
+  title: 'Blender 3D — Scène, Objets, Matériaux, Python bpy, Rendu & Export [ATG]',
+  description: 'Pilote Blender 3D en temps réel via pont TCP (127.0.0.1:9876, compatible blender-mcp + addon installable en 1 clic) OU en mode headless (blender --background) : statut/détection, install_addon, scene_info, object_info, create_object, set_material, execute_python (bpy), viewport_screenshot, render (PNG) et export (GLB/GLTF/FBX/OBJ/STL).',
+  inputSchema: {
+    action: z.enum(BLENDER_ACTIONS).default('status').describe('status, install_addon, scene_info, object_info, execute_python, create_object, set_material, viewport_screenshot, render ou export.'),
+    name: z.string().optional().describe('Nom de l’objet (object_info, create_object, set_material).'),
+    objectType: z.enum(['cube', 'sphere', 'icosphere', 'cylinder', 'plane', 'cone', 'torus', 'monkey', 'camera', 'light', 'text']).optional().describe('Type de primitive pour create_object.'),
+    location: z.array(z.number()).length(3).optional().describe('Position [x, y, z] pour create_object.'),
+    rotation: z.array(z.number()).length(3).optional().describe('Rotation Euler [rx, ry, rz] en radians pour create_object.'),
+    scale: z.array(z.number()).length(3).optional().describe('Échelle [sx, sy, sz] pour create_object.'),
+    color: z.array(z.number()).min(3).max(4).optional().describe('Couleur RGBA [r, g, b, a?] (0..1) pour create_object / set_material.'),
+    materialName: z.string().optional().describe('Nom du matériau pour set_material.'),
+    metallic: z.number().min(0).max(1).optional().describe('Métallicité (0..1) pour set_material.'),
+    roughness: z.number().min(0).max(1).optional().describe('Rugosité (0..1) pour set_material.'),
+    code: z.string().optional().describe('Code Python bpy à exécuter pour execute_python.'),
+    blendFile: z.string().optional().describe('Fichier .blend optionnel pour exécution headless.'),
+    saveBlendPath: z.string().optional().describe('Chemin .blend de sauvegarde en mode headless.'),
+    outputPath: z.string().optional().describe('Chemin de sortie (PNG, GLB/FBX/OBJ/STL ou addon .py).'),
+    format: z.enum(['glb', 'gltf', 'fbx', 'obj', 'stl']).optional().describe('Format 3D pour export (défaut glb).'),
+    width: z.number().int().min(256).max(3840).optional().describe('Largeur rendu PNG.'),
+    height: z.number().int().min(256).max(2160).optional().describe('Hauteur rendu PNG.'),
+    samples: z.number().int().min(4).max(256).optional().describe('Nombre de samples Cycles.'),
+    engine: z.enum(['EEVEE', 'CYCLES']).optional().describe('Moteur de rendu.'),
+    host: z.string().optional().describe('Hôte TCP Blender (défaut 127.0.0.1).'),
+    port: z.number().int().min(1024).max(65535).optional().describe('Port TCP Blender (défaut 9876).'),
+    workspaceRoot: z.string().optional().describe('Dossier racine pour chemins relatifs.'),
+  },
+}, async (params) => {
+  const st = loadState();
+  const ws = params.workspaceRoot || st.lastWorkspaceRoot || '';
+  const res = await executeBlenderAction(params, {
+    permissionMode: st.permissionMode || 'acceptEdits',
+    workspaceRoot: ws,
+  });
+  if ((params.action === 'viewport_screenshot' || params.action === 'render') && res?.base64) {
+    const { base64, ...meta } = res;
+    return {
+      content: [
+        { type: 'text', text: JSON.stringify(meta) },
+        { type: 'image', data: base64, mimeType: 'image/png' },
+      ],
+    };
+  }
   return asCompactText(res);
 });
 
