@@ -802,11 +802,11 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     }
     const allLines = text.split(/\r?\n/);
     const s = Math.max(1, start_line ?? 1);
-    const e = Math.min(allLines.length, end_line ?? (s + 219));
+    const e = Math.min(allLines.length, end_line ?? (s + 159));
     freshness.record(rel, text, partial && (s > 1 || e < allLines.length));
     const slice = allLines.slice(s - 1, e).map((l, idx) => `${s + idx}\t${l}`).join('\n');
     const note = e < allLines.length ? `\n[Lignes ${s}-${e} sur ${allLines.length}]` : '';
-    return clipText(slice + note, 11_000);
+    return clipText(slice + note, 8_000);
   }
 
   function runSearchFiles({ query, path: relPath, glob, max_results }) {
@@ -878,7 +878,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     for (const [f, hits] of grouped.entries()) {
       out.push(filesOnly ? f : `${f}\n${hits.map((h) => `  ${h}`).join('\n')}`);
     }
-    return clipText(out.join('\n'), 9_000);
+    return clipText(out.join('\n'), 6_500);
   }
 
   function runEditFile({ path: relPath, old_string, new_string, replace_all }) {

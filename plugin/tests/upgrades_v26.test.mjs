@@ -225,20 +225,32 @@ test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le q
   ];
   assert.equal(DEFAULT_STATE.reasoningEffort, 'standard');
   assert.equal(DEFAULT_STATE.canvasMode, 'auto');
-  assert.equal(DEFAULT_STATE.contextCompactPercent, 55);
+  assert.equal(DEFAULT_STATE.contextCompactPercent, 45);
   assert.equal(DEFAULT_STATE.quotaSaver, true);
+  assert.equal(DEFAULT_STATE.mistralFirstForSimple, true);
+  assert.equal(DEFAULT_STATE.autoUpdate, true);
+
+  // Tâche simple / Q&R / recherche web -> Mistral hors-quota (0 % budget) séparé
+  const rSimple = pickModel('Explique-moi brièvement ce qu’est une promesse JavaScript', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.equal(rSimple.model, 'ministral-14b-latest');
+  assert.equal(rSimple.quotaBypass, true);
+  assert.equal(rSimple.tier, 'exempt');
+
+  const rWeb = pickModel('Cherche sur internet la dernière version de Node.js en 2026', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
+  assert.equal(rWeb.model, 'ministral-14b-latest');
+  assert.equal(rWeb.quotaBypass, true);
 
   // Backend / bug fix -> GPT Sol, pas Sonnet
   const rBackend = pickModel('Corrige le bug SQL dans l’endpoint /api/users', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
   assert.equal(rBackend.model, 'gpt-6.2-sol');
 
-  // Petite retouche CSS/UI -> Light (Haiku / Luna), pas Sonnet
+  // Petite retouche CSS/UI -> Light (Haiku / Luna) ou Mistral 0%, pas Sonnet
   const rShortUi = pickModel('Change la couleur du bouton CSS en bleu', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
-  assert.ok(['claude-haiku-5-5', 'gpt-6-luna'].includes(rShortUi.model));
+  assert.ok(['claude-haiku-5-5', 'gpt-6-luna', 'ministral-14b-latest'].includes(rShortUi.model));
 
-  // Documentation courte -> Light
+  // Documentation courte -> Light ou Mistral 0%
   const rDoc = pickModel('Mets à jour le README pour expliquer install.ps1', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
-  assert.ok(['gpt-6-luna', 'claude-haiku-5-5'].includes(rDoc.model));
+  assert.ok(['gpt-6-luna', 'claude-haiku-5-5', 'ministral-14b-latest'].includes(rDoc.model));
 
   // Design UI complexe -> Sonnet autorisé
   const rDesign = pickModel('Crée une maquette design glassmorphism complète en Svelte avec animations', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 80 });
@@ -248,6 +260,25 @@ test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le q
   const rLowBudget = pickModel('Ajoute un endpoint pour lister les utilisateurs', models, DEFAULT_STATE, undefined, { quotaRemainingPct: 30 });
   assert.ok(['gpt-6-luna', 'claude-haiku-5-5'].includes(rLowBudget.model));
   assert.equal(rLowBudget.reasoningEffort, 'standard');
+});
+
+test('updater détecte une mise à jour même si api.github.com est rate-limité (403)', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fs-atg-upd-'));
+  const metaFile = join(tmpDir, 'meta.json');
+  try {
+    const mockFetch = async (url) => {
+      if (String(url).includes('api.github.com')) {
+        return { ok: false, status: 403, json: async () => ({ message: 'API rate limit exceeded' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ version: '9.9.9' }) };
+    };
+    const res = await checkForGithubUpdate({ fetchImpl: mockFetch, force: true, metaFile });
+    assert.equal(res.ok, true);
+    assert.equal(res.updateAvailable, true);
+    assert.equal(res.remoteVersion, '9.9.9');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('compactPromptText compresse les espaces redondants sans toucher aux blocs de code', () => {

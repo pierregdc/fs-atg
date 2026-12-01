@@ -79,9 +79,9 @@ import { executeDocRead } from './doc_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
 import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
 
-const CLIENT_TOOLS_INSTRUCTIONS = `Utilise directement les outils locaux fournis pour lire et modifier les fichiers demandés, puis termine par un court bilan.`;
+const CLIENT_TOOLS_INSTRUCTIONS = `Sois concis. Utilise les outils locaux pour lire/modifier les fichiers demandés, puis termine par un bilan court (2-4 lignes).`;
 
-const NATURAL_INSTRUCTIONS = `Réponds clairement et directement en français, avec le code complet en bloc Markdown si du code est demandé.`;
+const NATURAL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
 const CANVAS_INSTRUCTIONS = `Réponds clairement en français. Mets le code ou document complet dans un document Canvas (createDocument) ou en bloc Markdown prêt à copier.`;
 
@@ -457,7 +457,7 @@ function finishJob(job, status) {
       waitedInline: Boolean(job.waitedInline),
       partsCount: Array.isArray(job.partsResponses) && job.partsResponses.length ? job.partsResponses.length : 1,
     });
-    recordAntigravitySavings(st, job.antigravitySavings);
+    recordAntigravitySavings(st, job.antigravitySavings, { isZeroQuota: isQuotaExemptModel(job.model) });
     logEvent('info', 'mcp', 'job.done', `Job ${job.id} terminé (${job.model}, ${job.response?.length ?? 0} car.).`, {
       jobId: job.id,
       model: job.model,
@@ -794,7 +794,7 @@ async function runJob(job) {
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
-          maxToolTurns: 18,
+          maxToolTurns: job.reasoningEffort === 'max' ? 16 : 10,
           onToolCall: ({ turn, name }) => {
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);

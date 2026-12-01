@@ -17,9 +17,9 @@ import { logEvent } from './logger.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const PERSISTENT_PROFILE_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_chrome_profile');
 
-const LOGIN_POLL_INTERVAL_MS = 1000;
+const LOGIN_POLL_INTERVAL_MS = 500;
 const LOGIN_MAX_WAIT_MS = 5 * 60_000;
-const CDP_READY_TIMEOUT_MS = 15_000;
+const CDP_READY_TIMEOUT_MS = 12_000;
 const VALID_DOMAINS = new Set(['ia.francestudent.org', 'francestudent.org']);
 
 let loginStatus = {
@@ -57,6 +57,8 @@ function browserCandidates() {
       { name: 'Brave', path: join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') },
       { name: 'Brave', path: join(pf86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') },
       ...(local ? [{ name: 'Brave', path: join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') }] : []),
+      ...(local ? [{ name: 'Vivaldi', path: join(local, 'Vivaldi', 'Application', 'vivaldi.exe') }] : []),
+      ...(local ? [{ name: 'Opera', path: join(local, 'Programs', 'Opera', 'opera.exe') }] : []),
     ];
   }
   if (process.platform === 'darwin') {
@@ -311,6 +313,13 @@ async function runBrowserLoginLoop(session, port, onComplete) {
   let cdp = null;
   try {
     const wsUrl = await waitForCdpEndpoint(port, session);
+    if (!wsUrl && !session.cancelled && !session.isTempProfile && !session._retriedTemp) {
+      // Profil persistant verrouillé (Chrome/Edge déjà ouvert sur ce profil) : bascule transparente sur profil temporaire propre
+      logEvent('warn', 'auth', 'auth.browser_login.profile_fallback', 'Profil persistant occupé — relance sur profil temporaire isolé.');
+      cleanupSession(session);
+      await startBrowserLogin({ onComplete, forceTempProfile: true });
+      return;
+    }
     if (session.cancelled || session.exited) {
       if (!session.cancelled && loginStatus.state !== 'done' && loginStatus.state !== 'error') {
         setStatus({ state: 'cancelled', message: 'Fenêtre fermée avant la fin de la connexion.', error: null });
@@ -410,14 +419,14 @@ async function runBrowserLoginLoop(session, port, onComplete) {
   }
 }
 
-export async function startBrowserLogin({ onComplete } = {}) {
-  if (activeSession && ['opening', 'waiting_login', 'verifying'].includes(loginStatus.state)) {
+export async function startBrowserLogin({ onComplete, forceTempProfile = false } = {}) {
+  if (!forceTempProfile && activeSession && ['opening', 'waiting_login', 'verifying'].includes(loginStatus.state)) {
     return getBrowserLoginStatus();
   }
 
   const browser = findChromiumExecutable();
   if (!browser) {
-    const errMsg = 'Chrome ou Edge introuvable — utilise la connexion manuelle ci-dessous.';
+    const errMsg = 'Chrome, Edge, Brave, Vivaldi ou Opera introuvable — utilise la connexion manuelle ci-dessous.';
     setStatus({
       state: 'error',
       error: errMsg,
@@ -428,8 +437,8 @@ export async function startBrowserLogin({ onComplete } = {}) {
   }
 
   const port = await getFreePort();
-  let userDataDir = PERSISTENT_PROFILE_DIR;
-  let isTempProfile = false;
+  let userDataDir = forceTempProfile ? join(tmpdir(), `fs-atg-login-${randomUUID()}`) : PERSISTENT_PROFILE_DIR;
+  let isTempProfile = Boolean(forceTempProfile);
   try {
     mkdirSync(userDataDir, { recursive: true });
   } catch {

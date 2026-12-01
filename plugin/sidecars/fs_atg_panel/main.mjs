@@ -61,6 +61,7 @@ import {
 } from '../../fs_core.mjs';
 import {
   applyGithubUpdate,
+  checkAndAutoApplyGithubUpdate,
   checkForGithubUpdate,
   readLocalPluginVersion,
   readUpdateMeta,
@@ -109,9 +110,9 @@ const jobs = new Map();
 const running = new Map();
 const queue = [];
 
-const PANEL_TOOLS_INSTRUCTIONS = `Utilise directement les outils locaux fournis pour lire et modifier les fichiers demandés, puis termine par un court bilan.`;
+const PANEL_TOOLS_INSTRUCTIONS = `Sois concis. Utilise les outils locaux pour lire/modifier les fichiers demandés, puis termine par un bilan court (2-4 lignes).`;
 
-const PANEL_INSTRUCTIONS = `Réponds clairement et directement en français, avec le code complet en bloc Markdown si du code est demandé.`;
+const PANEL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
 const PANEL_CANVAS_INSTRUCTIONS = `Réponds clairement en français. Mets le code ou document complet dans un document Canvas (createDocument) ou en bloc Markdown prêt à copier.`;
 
@@ -527,7 +528,7 @@ function finishJob(job, status) {
   state = loadState();
   if (status === 'done') {
     job.antigravitySavings = estimateAntigravityJobSavings(job, { waitedInline: false, partsCount: 1 });
-    recordAntigravitySavings(state, job.antigravitySavings);
+    recordAntigravitySavings(state, job.antigravitySavings, { isZeroQuota: isQuotaExemptModel(job.model) });
     logEvent('info', 'panel', 'panel.job.done', `Job panneau ${job.id} terminé (${job.model}, ${job.response?.length ?? 0} car.).`, {
       jobId: job.id,
       model: job.model,
@@ -743,7 +744,7 @@ async function runJob(job) {
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
-          maxToolTurns: 18,
+          maxToolTurns: job.reasoningEffort === 'max' ? 16 : 10,
           onToolCall: ({ turn, name }) => {
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);
@@ -952,6 +953,8 @@ app.api('/api/state', async () => {
     imageGenMode: normalizeTriggerMode(state.imageGenMode ?? 'auto', 'auto'),
     smartRouting: state.smartRouting !== false,
     quotaSaver: state.quotaSaver !== false,
+    autoUpdate: state.autoUpdate !== false,
+    mistralFirstForSimple: state.mistralFirstForSimple !== false,
     opusEconomyGuard: state.opusEconomyGuard !== false,
     specialtyRouting: state.specialtyRouting !== false,
     compactUi: Boolean(state.compactUi),
@@ -975,7 +978,7 @@ app.api('/api/state', async () => {
     showReasoning: state.showReasoning !== false,
     reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'standard'),
     reuseChat: state.reuseChat !== false,
-    contextCompactPercent: state.contextCompactPercent ?? 55,
+    contextCompactPercent: state.contextCompactPercent ?? 45,
     contextMode: state.contextMode ?? 'minimal',
     session,
     slots: globalSlotStatus(state),
@@ -1158,6 +1161,12 @@ app.api('/api/settings', (data) => {
   }
   if (typeof data.quotaSaver === 'boolean') {
     state.quotaSaver = data.quotaSaver;
+  }
+  if (typeof data.autoUpdate === 'boolean') {
+    state.autoUpdate = data.autoUpdate;
+  }
+  if (typeof data.mistralFirstForSimple === 'boolean') {
+    state.mistralFirstForSimple = data.mistralFirstForSimple;
   }
   if (typeof data.mediaToolsEnabled === 'boolean') {
     state.mediaToolsEnabled = data.mediaToolsEnabled;
@@ -1613,15 +1622,16 @@ setInterval(async () => {
   } catch { /* surfaced on next real request */ }
 }, 45_000).unref?.();
 
-// Vérification automatique des mises à jour GitHub : au démarrage (+3s) puis toutes les heures.
+// Vérification & installation automatique des mises à jour GitHub (au démarrage + toutes les 30 min).
 const runSilentUpdateCheck = async () => {
   try {
-    const res = await checkForGithubUpdate({ force: true });
+    const st = loadState();
+    const res = await checkAndAutoApplyGithubUpdate({ autoApply: st.autoUpdate !== false });
     if (res?.ok) updateStatusCache = res;
   } catch { /* non-blocking */ }
 };
-setTimeout(runSilentUpdateCheck, 3_000).unref?.();
-setInterval(runSilentUpdateCheck, 60 * 60_000).unref?.();
+setTimeout(runSilentUpdateCheck, 2_000).unref?.();
+setInterval(runSilentUpdateCheck, 30 * 60_000).unref?.();
 
 logEvent('info', 'panel', 'panel.started', `Panneau latéral France Student [ATG] v${CONNECTOR_VERSION} démarré.`);
 app.run();

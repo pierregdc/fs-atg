@@ -599,12 +599,14 @@ export const DEFAULT_STATE = {
   imageGenMode: 'auto',
   smartRouting: true,
   quotaSaver: true,
+  autoUpdate: true,
+  mistralFirstForSimple: true,
   opusEconomyGuard: true,
   specialtyRouting: true,
   compactUi: false,
   liquidGlass: true,
   reuseChat: true,
-  contextCompactPercent: 55,
+  contextCompactPercent: 45,
   // Minimal does not inject a project map or the content of files.
   contextMode: 'minimal',
   directChats: {},
@@ -2467,6 +2469,40 @@ export function pickModel(raw, available, state, explicit, {
     }
   }
 
+  // Mistral hors-quota (0 % budget) séparé : pour les tâches très simples, Q/R, résumés,
+  // traductions, typos et recherches web/code peu coûteuses (sans écriture de code complexe).
+  const mistralFirst = state?.mistralFirstForSimple !== false;
+  const allowExemptPool = exemptPool.filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
+  const cheapMistralIntents = ['simple_text', 'web_research', 'code_search'];
+  const isSimpleLightNoCode = intentInfo.intent === 'light_edit' && !useClientTools && prompt.length < 450;
+  if (
+    !quotaBypass &&
+    !forcedTier &&
+    !(directives.profile && ['security', 'refactor'].includes(directives.profile)) &&
+    directives.reasoningEffort !== 'max' &&
+    mistralFirst &&
+    allowExemptPool.length > 0 &&
+    (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode)
+  ) {
+    const mistralHit = rankModelsBestToWorst(allowExemptPool, state, { includeAsk: false, metaMap })[0] || allowExemptPool[0];
+    const triggerNotes = [
+      intentInfo.enableWebSearch ? 'Web' : null,
+      intentInfo.enableImageGen ? 'Image' : null,
+    ].filter(Boolean);
+    return finalize({
+      model: mistralHit,
+      tier: 'exempt',
+      prompt,
+      reason: `Mistral hors quota (0 % budget) — ${intentInfo.rationale || 'tâche simple / recherche'}${triggerNotes.length ? ` [${triggerNotes.join('+')}]` : ''}`,
+      quotaBypass: true,
+      quotaExemptRoute: true,
+      profile,
+      executionMode: directives.executionMode,
+      permissionMode: directives.permissionMode,
+      reasoningEffort: 'standard',
+    });
+  }
+
   // Smart specialty routing: even when MAX/Fort is active, downshift search, simple text,
   // docs, UI, and standard coding to the optimal cost/capability model (reserving Opus).
   const smartEnabled = state?.smartRouting !== false;
@@ -3029,7 +3065,7 @@ export async function streamGeneration({
   }
   const effectiveSignal = timeoutCtrl.signal;
 
-  const eff = normalizeReasoningEffort(state?.reasoningEffort, 'deep');
+  const eff = normalizeReasoningEffort(state?.reasoningEffort, 'standard');
   const apiEffort = eff === 'max' ? 'high' : (eff === 'deep' ? 'medium' : 'low');
 
   const runOpenAiResponses = async () => {
@@ -3039,7 +3075,9 @@ export async function streamGeneration({
       stream: true,
       input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }] }],
     };
-    if (state.showReasoning !== false) body.reasoning = { effort: apiEffort, summary: 'auto' };
+    if (state.showReasoning !== false && (eff !== 'standard' || state?.quotaSaver === false)) {
+      body.reasoning = { effort: apiEffort, summary: 'auto' };
+    }
     if (effectiveWebSearch === true) body.tools = [{ type: 'web_search' }];
     const doResponses = (token) => fetch(base + '/v1/responses', {
       method: 'POST',
@@ -3866,11 +3904,12 @@ export function estimateAntigravityJobSavings(job, { waitedInline = false, parts
   };
 }
 
-export function recordAntigravitySavings(state, jobSavings) {
+export function recordAntigravitySavings(state, jobSavings, { isZeroQuota = false } = {}) {
   if (!state || !jobSavings) return state;
   const prev = state.antigravitySavings || {};
   state.antigravitySavings = {
     jobsOffloaded: Number(prev.jobsOffloaded ?? 0) + 1,
+    mistralZeroQuotaCalls: Number(prev.mistralZeroQuotaCalls ?? 0) + (isZeroQuota ? 1 : 0),
     turnsSavedEst: Number(prev.turnsSavedEst ?? 0) + Number(jobSavings.turnsSavedEst ?? 0),
     inputTokensSavedEst: Number(prev.inputTokensSavedEst ?? 0) + Number(jobSavings.inputTokensSavedEst ?? 0),
     outputTokensSavedEst: Number(prev.outputTokensSavedEst ?? 0) + Number(jobSavings.outputTokensSavedEst ?? 0),

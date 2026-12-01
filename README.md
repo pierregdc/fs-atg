@@ -6,15 +6,15 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.7.0)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.8.0)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
-  Économiseur de quota intégré (compaction 55 %, effort adaptatif, bascule Light), routage équilibré multi-modèles (fini le tout-Sonnet), Computer Use autonome avec viseur rouge, Auto-Updater GitHub 1 clic et panneau <em>Liquid Glass</em>.
+  Mises à jour GitHub automatiques, Mistral hors-quota (0 % budget) séparé pour les tâches simples &amp; recherches, économie de quota poussée (compaction 45 %, outils compacts), Computer Use autonome et panneau <em>Liquid Glass</em>.
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.7.0-2563eb?style=flat-square" alt="Version 2.7.0"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.8.0-2563eb?style=flat-square" alt="Version 2.8.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-18%20outils%20natifs-475569?style=flat-square" alt="18 outils MCP natifs"></a>
@@ -31,6 +31,16 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
 
 ---
+
+## Nouveautés v2.8.0
+
+1. **Mises à jour GitHub automatiques fiabilisées (`updater.mjs`)** :
+   - Détection via `raw.githubusercontent.com` (zéro rate-limit GitHub API + cache-buster) et **installation automatique en arrière-plan** (`autoUpdate: true`, vérification au démarrage et toutes les 30 min) avec rechargement automatique de l’interface — sans jamais écraser tes clés, `mcp_config.json` ou réglages.
+2. **Mistral hors-quota (0 % budget) séparé &amp; Économie de quota radicale** :
+   - Les tâches simples, questions, résumés, traductions, recherches web peu coûteuses et inspections de code sont routées automatiquement vers **Mistral hors-quota (0 % de quota consommé)**, affiché dans sa **propre section dédiée** dans l’onglet **Modèles** + compteur `req 0%` dans l’accueil.
+   - Compaction précoce à **45 %**, `maxToolTurns` plafonné à **10**, sorties d’outils allégées (`read_file` 160 lignes / 8 Ko, `search_files` 6,5 Ko) et instructions concises pour diviser drastiquement le quota consommé par session.
+3. **Connexion navigateur renforcée (`browser_auth.mjs`)** :
+   - Fallback automatique sur profil temporaire isolé si le profil persistant est verrouillé, support Chrome/Edge/Brave/Vivaldi/Opera, et détection cookie 2× plus rapide (`500 ms`).
 
 ## Nouveautés v2.7.0
 
