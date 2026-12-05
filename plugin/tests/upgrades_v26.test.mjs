@@ -8,9 +8,22 @@ import {
   mapImageCoordToDesktop,
   runAutonomousComputerLoop,
   compactPromptText,
+  computeAdaptiveToolTurns,
+  estimateFsQuotaAfter,
+  refusalReasonFromText,
+  syncAgentsRule,
+  RULES_PATH,
   pickModel,
   DEFAULT_STATE,
 } from '../fs_core.mjs';
+import {
+  fitToolOutputs,
+  createWorkspaceToolRunner,
+  clearReadCache,
+  readCacheSize,
+  READ_CACHE_TTL_MS,
+} from '../tools_engine.mjs';
+import { writeFileSync } from 'node:fs';
 import { COMPUTER_ACTIONS, executeComputerAction } from '../computer_use.mjs';
 import { compareSemver, checkForGithubUpdate } from '../updater.mjs';
 import { executeMediaAction } from '../media_tools.mjs';
@@ -352,5 +365,64 @@ test('cli.mjs génère et fusionne les configs MCP JSON (Claude/Cursor/VSCode) e
     assert.ok(existsSync(join(tmpHome, '.cursor', 'mcp.json')));
   } finally {
     rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('optimisations quota Antigravity et boost France Student (règle compacte, tours adaptatifs, refus chat, fitToolOutputs, cache ciblé)', async () => {
+  // 1. Règle AGENTS.md compacte (< 2200 car.)
+  syncAgentsRule(true, 'full');
+  const ruleText = readFileSync(RULES_PATH, 'utf-8');
+  assert.ok(ruleText.length < 2200, `AGENTS.md trop long (${ruleText.length} car.)`);
+  assert.match(ruleText, /fs_delegate/);
+
+  // 2. Budget de tours d'outils adaptatif
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'eco', reasoningEffort: 'standard' }), 5);
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'deep', executionMode: 'plan' }), 6);
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'deep', executionMode: 'apply' }), 8);
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'max' }), 14);
+
+  // 3. Détection du refus "Le chat [de] France Student ne peut pas servir d'agent..." pour repli auto
+  assert.ok(refusalReasonFromText('Le chat France Student ne peut pas servir d’agent de codage pour modifier ton dépôt.'));
+  assert.ok(refusalReasonFromText('Le chat de France Student ne peut pas servir de moteur à un outil externe.'));
+
+  // 3b. Estimation du quota FS dès le début (0.2 % / tour, 0 % sur Ministral)
+  const estSol = estimateFsQuotaAfter({ model: 'gpt-6.2-sol', remainingPct: 81.8, promptText: 'Refactor complet auth', hasTools: true, reasoningEffort: 'deep' });
+  assert.equal(estSol.exempt, false);
+  assert.equal(estSol.deltaPct, 1.2);
+  assert.equal(estSol.afterPct, 80.6);
+  const estMistral = estimateFsQuotaAfter({ model: 'ministral-14b-latest', remainingPct: 81.8, promptText: 'Test', hasTools: true });
+  assert.equal(estMistral.exempt, true);
+  assert.equal(estMistral.deltaPct, 0);
+  assert.equal(estMistral.afterPct, 81.8);
+
+  // 4. Plafonds fitToolOutputs réduits par défaut (8k/outil, 24k total)
+  const big = [
+    { callId: '1', output: 'a'.repeat(20_000) },
+    { callId: '2', output: 'b'.repeat(20_000) },
+    { callId: '3', output: 'c'.repeat(20_000) },
+    { callId: '4', output: 'd'.repeat(20_000) },
+  ];
+  const fitted = fitToolOutputs(big);
+  const totalLen = fitted.reduce((s, r) => s + r.output.length, 0);
+  assert.ok(totalLen <= 24_500, `totalLen=${totalLen}`);
+  assert.ok(fitted.every((r) => r.output.length <= 8_200));
+
+  // 5. Cache lecture 120s avec invalidation ciblée sur edit_file
+  assert.equal(READ_CACHE_TTL_MS, 120_000);
+  const tmpWs = mkdtempSync(join(tmpdir(), 'fs-atg-cache-'));
+  try {
+    writeFileSync(join(tmpWs, 'a.txt'), 'alpha\n', 'utf-8');
+    writeFileSync(join(tmpWs, 'b.txt'), 'beta\n', 'utf-8');
+    clearReadCache();
+    const runner = createWorkspaceToolRunner({ workspaceRoot: tmpWs, permissionMode: 'acceptEdits' });
+    await runner.execute({ callId: 'r1', name: 'read_file', arguments: { path: 'a.txt' } });
+    await runner.execute({ callId: 'r2', name: 'read_file', arguments: { path: 'b.txt' } });
+    assert.equal(readCacheSize(), 2);
+    await runner.execute({ callId: 'w1', name: 'edit_file', arguments: { path: 'a.txt', old_string: 'alpha', new_string: 'alpha2' } });
+    // b.txt reste en cache, seul a.txt a été invalidé
+    assert.equal(readCacheSize(), 1);
+  } finally {
+    clearReadCache();
+    rmSync(tmpWs, { recursive: true, force: true });
   }
 });

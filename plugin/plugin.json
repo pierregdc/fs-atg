@@ -1,8 +1,8 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.6.1 pour Antigravity : agent principal natif « france-student » (App & CLI), Computer Use autonome (vison JPEG + viseur rouge + OCR WinRT + UWP), Auto-Updater GitHub, installateurs multi-PC, délégation directe sur disque avec /undo, Web Search, Canvas Live, Média/HyperFrames, tri des modèles fort → faible et hors-quota Mistral strict à 0 %.",
-  "version": "2.8.1",
+  "description": "Orchestrateur France Student v2.9.0 pour Antigravity : connexion Auth.js v5 fiable, estimation du quota FS dès le lancement, règle AGENTS.md compacte (−75 % tokens AG), interface épurée, auto-repli sur refus, délégation directe sur disque (/undo), cache ciblé 120s et hors-quota Mistral strict à 0 %.",
+  "version": "2.9.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour créer ou modifier directement ce module avec France Student",

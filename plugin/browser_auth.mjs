@@ -91,6 +91,15 @@ export function findChromiumExecutable() {
   return null;
 }
 
+function isTransientAuthCookie(name) {
+  const low = String(name || '').toLowerCase();
+  return low.includes('csrf-token')
+    || low.includes('callback-url')
+    || low.includes('pkce.code_verifier')
+    || low.endsWith('.state')
+    || low.endsWith('.nonce');
+}
+
 export function extractSessionCookieFromCdpCookies(cookies) {
   if (!Array.isArray(cookies)) return null;
   const scoped = cookies.filter((c) => {
@@ -102,10 +111,29 @@ export function extractSessionCookieFromCdpCookies(cookies) {
   const deviceCookie = scoped.find((c) => c.name === 'francestudent-device-id');
   const deviceId = deviceCookie?.value ? String(deviceCookie.value).trim() : null;
 
+  const collectExtras = (excludeNames) => {
+    const seen = new Set(excludeNames);
+    const extras = [];
+    for (const c of scoped) {
+      if (!c?.name || seen.has(c.name) || c.name === 'francestudent-device-id' || isTransientAuthCookie(c.name)) {
+        continue;
+      }
+      seen.add(c.name);
+      extras.push({ name: c.name, value: c.value });
+    }
+    return extras;
+  };
+
   for (const baseName of SESSION_COOKIE_NAMES) {
     const exact = scoped.find((c) => c.name === baseName);
     if (exact) {
-      return { sessionToken: exact.value, cookieName: baseName, deviceId };
+      return {
+        sessionToken: exact.value,
+        cookieName: baseName,
+        chunks: [],
+        extraCookies: collectExtras([baseName]),
+        deviceId,
+      };
     }
   }
 
@@ -113,12 +141,14 @@ export function extractSessionCookieFromCdpCookies(cookies) {
     const prefix = `${baseName}.`;
     const chunks = scoped
       .filter((c) => c.name.startsWith(prefix) && /^\d+$/.test(c.name.slice(prefix.length)))
-      .map((c) => ({ idx: Number(c.name.slice(prefix.length)), value: c.value }))
+      .map((c) => ({ idx: Number(c.name.slice(prefix.length)), name: c.name, value: c.value }))
       .sort((a, b) => a.idx - b.idx);
     if (chunks.length) {
       return {
         sessionToken: chunks.map((p) => p.value).join(''),
         cookieName: baseName,
+        chunks: chunks.map((p) => ({ name: p.name, value: p.value })),
+        extraCookies: collectExtras(chunks.map((p) => p.name)),
         deviceId,
       };
     }
@@ -347,42 +377,28 @@ async function runBrowserLoginLoop(session, port, onComplete) {
 
     const deadline = Date.now() + LOGIN_MAX_WAIT_MS;
     const loopStartedAt = Date.now();
-    const failedTokens = new Set();
+    const failedSigs = new Map();
     while (Date.now() < deadline && !session.cancelled && !session.exited) {
       const cookies = await readAllBrowserCookies(cdp, port);
       const found = extractSessionCookieFromCdpCookies(cookies);
-      if (found?.sessionToken && !failedTokens.has(found.sessionToken)) {
+      const sig = found
+        ? `${found.cookieName}=${found.sessionToken}|${(found.extraCookies || []).map((c) => `${c.name}=${c.value}`).sort().join(';')}`
+        : '';
+      const lastFail = sig ? (failedSigs.get(sig) || 0) : 0;
+      if (found?.sessionToken && (!lastFail || Date.now() - lastFail >= 3000)) {
         setStatus({ state: 'verifying', message: 'Vérification de la session France Student…', error: null });
         const deviceId = found.deviceId || randomUUID();
+        let tok;
         try {
-          const tok = await fetchAccessTokenFromWebSession({
+          tok = await fetchAccessTokenFromWebSession({
             sessionToken: found.sessionToken,
             cookieName: found.cookieName,
+            chunks: found.chunks,
+            extraCookies: found.extraCookies,
             deviceId,
           });
-          const st = loadState();
-          await saveWebSessionAndPrime(
-            st,
-            {
-              sessionToken: tok.renewedCookie || found.sessionToken,
-              cookieName: tok.renewedCookieName || found.cookieName,
-              deviceId,
-              updatedAt: Date.now(),
-            },
-            tok.accessToken,
-            tok.expiresAtMs
-          );
-          try { await cdp.call('Browser.close'); } catch { /* ignore */ }
-          setStatus({
-            state: 'done',
-            message: 'Connecté à France Student — session longue durée active.',
-            error: null,
-          });
-          logEvent('info', 'auth', 'auth.browser_login.done', `Connexion navigateur réussie via ${session.browserName}.`);
-          if (typeof onComplete === 'function') await onComplete();
-          return;
         } catch (err) {
-          failedTokens.add(found.sessionToken);
+          failedSigs.set(sig, Date.now());
           logEvent('warn', 'auth', 'auth.browser_login.stale_cookie', `Cookie expiré ou incomplet ignoré (${err?.message || 'attente login'}).`);
           if (Date.now() - loopStartedAt < 5000) {
             await deleteExpiredSessionCookie(port, found.cookieName);
@@ -392,7 +408,32 @@ async function runBrowserLoginLoop(session, port, onComplete) {
             message: waitingMsg,
             error: null,
           });
+          await sleep(LOGIN_POLL_INTERVAL_MS);
+          continue;
         }
+        const st = loadState();
+        await saveWebSessionAndPrime(
+          st,
+          {
+            sessionToken: tok.renewedCookie || found.sessionToken,
+            cookieName: tok.renewedCookieName || found.cookieName,
+            chunks: tok.renewedCookie ? [] : (found.chunks || []),
+            extraCookies: found.extraCookies || [],
+            deviceId,
+            updatedAt: Date.now(),
+          },
+          tok.accessToken,
+          tok.expiresAtMs
+        );
+        try { await cdp.call('Browser.close'); } catch { /* ignore */ }
+        setStatus({
+          state: 'done',
+          message: 'Connecté à France Student — session longue durée active.',
+          error: null,
+        });
+        logEvent('info', 'auth', 'auth.browser_login.done', `Connexion navigateur réussie via ${session.browserName}.`);
+        if (typeof onComplete === 'function') await onComplete();
+        return;
       }
       await sleep(LOGIN_POLL_INTERVAL_MS);
     }

@@ -19,10 +19,10 @@ const MAX_NOTES = 40;
 const MAX_NOTE_CHARS = 240;
 const MAX_PREPROMPT_CHARS = 1500;
 const MAX_FACTS_STORED = 40;
-const MAX_FACTS_SHOWN = 8;
+const MAX_FACTS_SHOWN = 6;
 const MIN_SIGNAL_COUNT = 3;
-const MAX_INSTRUCTIONS_CHARS = 2000;
-const MAX_ANNEX_CHARS = 3000;
+const MAX_INSTRUCTIONS_CHARS = 1200;
+const MAX_ANNEX_CHARS = 1500;
 
 const SENSITIVE_ENTRY_RE = /^(?:\.git|node_modules|\.env.*|\.npmrc|\.netrc|\.pgpass|(?:id_rsa|id_ed25519|credentials|secrets?)(?:\..*)?|.*\.(?:pem|key|p12|pfx|kdbx|keystore|jks))$/i;
 
@@ -358,15 +358,38 @@ export function buildShortContext(workspaceRoot) {
   return clipMiddle([header, treeLine].filter(Boolean).join('\n'), 800);
 }
 
-/** Assembles turn-1 project memory, preprompt, learned facts, instructions, and short context (<= 3000 chars). */
-export function buildTurn1Annex(workspaceRoot, { includeShortContext = false } = {}) {
+function rankByTaskRelevance(items, task) {
+  if (!task || !Array.isArray(items) || items.length <= 1) return items;
+  const words = new Set(
+    String(task)
+      .toLowerCase()
+      .split(/[^a-z0-9à-ÿ_.-]+/i)
+      .filter((w) => w.length >= 3)
+  );
+  if (!words.size) return items;
+  return [...items]
+    .map((item, idx) => {
+      const txt = String(item?.text || '').toLowerCase();
+      let score = 0;
+      for (const w of words) {
+        if (txt.includes(w)) score += 1;
+      }
+      return { item, score, idx };
+    })
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .map((x) => x.item);
+}
+
+/** Assembles turn-1 project memory, preprompt, learned facts, instructions, and short context (<= 1500 chars). */
+export function buildTurn1Annex(workspaceRoot, { includeShortContext = false, task = '' } = {}) {
   const mem = getProjectMemory(workspaceRoot);
   const blocks = [];
   if (mem.effectivePreprompt) blocks.push(`Pré-prompt :\n${mem.effectivePreprompt}`);
-  const topFacts = mem.facts.slice(0, MAX_FACTS_SHOWN);
+  const topFacts = rankByTaskRelevance(mem.facts, task).slice(0, MAX_FACTS_SHOWN);
   if (topFacts.length) blocks.push(`Faits retenus :\n${topFacts.map((f) => `- ${f.text}`).join('\n')}`);
   if (mem.notes.length) {
-    blocks.push(`Notes projet (/remember) :\n${mem.notes.slice(0, 10).map((n) => `- ${n.text}`).join('\n')}`);
+    const topNotes = rankByTaskRelevance(mem.notes, task).slice(0, 6);
+    blocks.push(`Notes projet (/remember) :\n${topNotes.map((n) => `- ${n.text}`).join('\n')}`);
   }
   const inst = readProjectInstructions(workspaceRoot);
   if (inst) blocks.push(`Instructions projet :\n${inst}`);

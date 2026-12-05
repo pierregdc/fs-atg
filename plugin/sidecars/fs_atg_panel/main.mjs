@@ -16,6 +16,8 @@ import {
   buildReasoningDirective,
   clearGlobalCooldown,
   compactChatContext,
+  computeAdaptiveToolTurns,
+  estimateFsQuotaAfter,
   enrichModelsCatalog,
   estimateAntigravityJobSavings,
   estimateTokens,
@@ -725,6 +727,19 @@ async function runJob(job) {
         finishJob(job, 'done');
         return;
       }
+      job.quotaEstimate = estimateFsQuotaAfter({
+        model: route.model,
+        remainingPct: q?.remainingPct ?? null,
+        promptText: route.prompt,
+        hasTools: clientTools.length > 0,
+        routingProfile: job.routingProfile,
+        reasoningEffort: job.reasoningEffort,
+        enableWebSearch: Boolean(route.enableWebSearch),
+      });
+      if (job.quotaEstimate?.label) {
+        job.thoughts.push(job.quotaEstimate.label);
+        job.thoughts = job.thoughts.slice(-20);
+      }
       try {
         result = await streamGenerationWithRefusalFallback({
           state,
@@ -744,7 +759,11 @@ async function runJob(job) {
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
-          maxToolTurns: job.reasoningEffort === 'max' ? 16 : 10,
+          maxToolTurns: computeAdaptiveToolTurns({
+            routingProfile: job.routingProfile,
+            reasoningEffort: job.reasoningEffort,
+            executionMode: job.executionMode,
+          }),
           onToolCall: ({ turn, name }) => {
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);

@@ -25,10 +25,15 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.6.0';
+export const CONNECTOR_VERSION = '2.9.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
-export const SESSION_COOKIE_NAMES = Object.freeze(['__Secure-next-auth.session-token', 'next-auth.session-token']);
+export const SESSION_COOKIE_NAMES = Object.freeze([
+  '__Secure-authjs.session-token',
+  'authjs.session-token',
+  '__Secure-next-auth.session-token',
+  'next-auth.session-token',
+]);
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
 export const RULES_PATH = join(__dirname, 'rules', 'AGENTS.md');
 export const RECENT_MODEL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -805,7 +810,68 @@ export function saveState(st, { replaceHistory = false } = {}) {
   return false;
 }
 
-/** Keeps rules/AGENTS.md synchronized with Auto/Manual & permission mode in the UI. */
+/** Computes an adaptive tool-turn cap so light tasks finish fast and heavy ones keep enough headroom. */
+export function computeAdaptiveToolTurns({ routingProfile = 'auto', reasoningEffort = 'deep', executionMode = 'apply' } = {}) {
+  if (reasoningEffort === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) return 14;
+  if (['eco', 'fast'].includes(routingProfile) || reasoningEffort === 'standard') return 5;
+  if (['plan', 'patch', 'dry-run'].includes(executionMode)) return 6;
+  return 8;
+}
+
+/**
+ * Estimates remaining France Student quota % after a request, right before launch.
+ * Calibrated from live /user/usage measurements: 0.2% per server turn on quota models, 0% on Mistral.
+ */
+export function estimateFsQuotaAfter({
+  model = '',
+  remainingPct = null,
+  promptText = '',
+  hasTools = false,
+  routingProfile = 'auto',
+  reasoningEffort = 'standard',
+  enableWebSearch = false,
+} = {}) {
+  if (typeof remainingPct !== 'number' || !Number.isFinite(remainingPct)) return null;
+  const rem = Math.max(0, Math.min(100, remainingPct));
+  const exempt = isQuotaExemptModel(model);
+  if (exempt) {
+    return {
+      exempt: true,
+      model,
+      remainingBeforePct: Number(rem.toFixed(1)),
+      deltaPct: 0,
+      afterPct: Number(rem.toFixed(1)),
+      estTurns: hasTools ? 4 : 1,
+      label: `Estimation quota FS après : ${rem.toFixed(1)} % (hors-quota · 0 %)`,
+    };
+  }
+  const txt = String(promptText || '').trim();
+  const len = txt.length;
+  const complex = len > 420 || /\b(refactor|refonte|architecture|audit|complet|tout|tous|toutes|migrat|multi|benchmark|optimis)\b/i.test(txt);
+  let estTurns = 1;
+  if (hasTools) {
+    if (reasoningEffort === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) estTurns = complex ? 8 : 6;
+    else if (['eco', 'fast'].includes(routingProfile) || reasoningEffort === 'standard') estTurns = complex ? 4 : 3;
+    else estTurns = complex ? 6 : (len > 140 ? 5 : 3);
+  } else if (enableWebSearch) {
+    estTurns = 2;
+  }
+  if (hasTools && enableWebSearch) estTurns += 1;
+  const weight = reasoningEffort === 'max' ? 1.15 : (reasoningEffort === 'standard' ? 0.95 : 1.0);
+  const deltaPct = Math.min(rem, Math.max(0.2, Math.round(estTurns * 0.2 * weight * 10) / 10));
+  const afterPct = Math.max(0, Math.round((rem - deltaPct) * 10) / 10);
+  return {
+    exempt: false,
+    model,
+    remainingBeforePct: Number(rem.toFixed(1)),
+    deltaPct,
+    afterPct,
+    estTurns,
+    label: `Estimation quota FS après : ~${afterPct.toFixed(1)} % (−${deltaPct.toFixed(1)} % · ~${estTurns} tours)`,
+  };
+}
+
+/** Keeps rules/AGENTS.md synchronized with Auto/Manual & permission mode in the UI (compact to save Antigravity input tokens). */
 export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
   const auto = Boolean(autoDelegate);
   const st = loadState();
@@ -815,38 +881,18 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
   const writesDirectly = effectivePerm === 'acceptEdits' || effectivePerm === 'full';
   const header = auto
     ? (writesDirectly
-      ? `PRIORITÉ ABSOLUE — Mode Automatique actif (permission : \`${effectivePerm}\`) : pour **toute création de fichier, modification, refactorisation, débogage, exploration de code, planification${effectivePerm === 'full' ? ', exécution de tests/commandes' : ''} ou analyse technique**, appelle **IMMÉDIATEMENT EN PREMIER** \`fs_delegate\` avec \`workspaceRoot\` (chemin absolu du projet), \`contextMode="minimal"\` et \`waitSeconds=120\`. **INTERDICTION** de lire les fichiers (\`read_file\`, \`grep_search\`, \`find_by_name\`) ou de les éditer (\`edit_file\`, \`write_file\`) en natif avant d’appeler \`fs_delegate\` : France Student dispose de ses propres outils locaux (\`list_directory\`, \`search_files\`, \`read_file\`, \`edit_file\`, \`write_file\`${effectivePerm === 'full' ? ', \`run_command\`' : ''}) avec sauvegarde atomique \`/undo\`, agit directement sur le disque et te renvoie un bilan court (\`filesWritten\`, \`commandsRun\`).`
-      : 'PRIORITÉ ABSOLUE — Mode Automatique actif (permission : `plan` — lecture seule) : délègue immédiatement en premier à `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) **sans lire les fichiers en natif avant** pour : **modifications (`executionMode="patch"`), plans (`executionMode="plan"`), exploration, revues/audits, debug et génération de code**.')
-    : 'Mode Manuel actif : n’appelle `fs_delegate`, `fs_undo`, `fs_memory`, `fs_session`, `fs_logs`, `fs_quota` ou `fs_diagnostics` **que** si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou une commande slash officielle (`/fs`, `/max`, `/patch`, `/plan`, `/eco`, `/undo`, `/remember`, `/quota`, `/canvas`, `/computer`, `/think`), ou si l’agent principal `france-student` est actif.';
+      ? `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** \`fs_delegate\` (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=120\`). **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`
+      : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
+    : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think`, ou si l’agent `france-student` est actif.';
   const content = [
     '# France Student [ATG]',
     '',
     header,
     '',
-    '- **Agent principal natif** : l’agent `france-student` (`agents/france-student.md`) applique ce workflow ; sélectionne-le dans Antigravity App (agent principal) ou via `/agents` dans Antigravity CLI.',
-    '- **Routage intelligent par spécialité (y compris en MAX) & Économie Opus** : adapte toujours le modèle à la complexité et à la spécialité, **jamais Opus H24** :\n' +
-    '  - **Recherche / exploration simple, Q/R, résumé, traduction, typo, petite doc** → léger (`gpt-6-luna` / `claude-haiku-5-5`, `routingProfile="eco"`, `reasoningEffort="standard"` ; ou `invoke_subagent` avec `Model="flash_lite"`/`"flash"`).\n' +
-    '  - **Backend, scripts, SQL, data, tests, debug standard** → équilibré OpenAI (`gpt-6.2-sol`, `routingProfile="auto"`, `reasoningEffort="deep"`).\n' +
-    '  - **UI, CSS, Svelte/React, Canvas, rédaction soignée** → équilibré Anthropic (`claude-sonnet-5-5`, `routingProfile="auto"`, `reasoningEffort="deep"`).\n' +
-    '  - **Vision Live / Computer Use** → `gpt-6.1-terra`.\n' +
-    '  - **Algorithmes complexes, concurrence, maths** → fort OpenAI (`gpt-6.2-astra`, `reasoningEffort="max"`).\n' +
-    '  - **Architecture multi-fichiers lourde / sécurité critique** → fort Anthropic (`claude-opus-5-5`, réservé aux vrais gros chantiers et évité sous 30 % de budget sauf `/opus`).',
-    '- **Commandes slash officielles** (Mode Automatique et Mode Manuel) : `/fs` (déléguer, écriture directe `workspaceRoot` + `/undo`), `/max` (`reasoningEffort="max"` + priorité Fort sur tâches complexes), `/patch` (patch ciblé), `/plan` (plan en lecture seule), `/eco` (profil Éco), `/undo` → `fs_undo`, `/remember` → `fs_memory`, `/quota` → `fs_quota` + `fs_diagnostics`, `/canvas` → `fs_canvas`, `/computer` → `fs_computer`, `/think` → `fs_thinking`.',
-    '- **Budget 0 % strict** : à 0 % (ou sous la réserve), France Student route uniquement vers les modèles hors-quota Mistral, sans recherche ni repli vers un modèle à quota ; ne force pas d’autre modèle via `model`. Si aucun modèle hors-quota n’est autorisé, informe l’utilisateur au lieu de réessayer.',
-    '- **Cooldown `IA non dispo`** : ne rappelle pas `fs_delegate` en boucle ; exécute en natif Antigravity pendant le cooldown (≈ 10 min) en le signalant (et utilise `Model="flash"`/`"flash_lite"` sur `invoke_subagent` pour les tâches simples), puis reviens à `fs_delegate`.',
-    writesDirectly
-      ? '- **Zéro gaspillage de quota Antigravity** : ne fais jamais d’exploration ou de réécriture native quand `fs_delegate` peut tout exécuter de bout en bout sur disque avec `workspaceRoot`. Une fois `fs_delegate` terminé (`status: "done"` avec `filesWritten`), présente directement le résultat à l’utilisateur sans relire ni rééditer les fichiers modifiés. Si besoin d’annuler : `/undo` → `fs_undo`.'
-      : '- **Lecture seule (`plan`)** : passe `workspaceRoot` à `fs_delegate`, utilise `executionMode="patch"` ou `executionMode="plan"`, et applique uniquement les courts extraits retournés avec `edit_file`.',
-    '- **Exceptions natives strictes** : garde en natif Antigravity **uniquement** : (1) réponse ultra-courte de confirmation/clarification (`<= 2` lignes), (2) micro-retouche triviale `< 5 lignes` déjà entièrement visible dans le message, (3) recherche web externe (`search_web`) ou navigateur (`browser`).',
-    '- **Raisonnement boosté & Mémoire** : utilise `reasoningEffort="max"` (ou `/max`) sur les tâches complexes ; `/remember` appelle `fs_memory` (`FRST.md` + notes + faits appris sont injectés automatiquement au 1er tour).',
-    '- **Contrôle par modèle (Oui / À demander / Non)** : si `fs_delegate` renvoie `status: "needs_approval"`, demande explicitement l’accord de l’utilisateur avant d’utiliser le modèle recommandé (ou propose une alternative autorisée), puis relance `fs_delegate` avec `approveModel="<modelId>"` (ou `model="<alternative>"`). N’utilise jamais un modèle réglé sur « Non ».',
-    '- **Cascade 502/429 & Cooldown 10 min (`IA non dispo`)** : en cas d’erreur 502/503/429, France Student bascule automatiquement du meilleur modèle au moins fort (`heavy` → `medium` → `light`). Si aucun modèle ne répond, un cooldown de 10 min est activé avec le motif `IA non dispo` : pendant ce cooldown, exécute directement la tâche en natif sans rappeler `fs_delegate`.',
-    '- **Mistral hors quota** : les modèles Mistral (`ministral*`) passent outre les quotas France Student (utilisables sans limite même à 0 % de budget restant ou sous la réserve, sauf s’ils sont réglés sur « Non »).',
-    '- **Plan B** : si Plan A échoue hors `IA non dispo`, relance en `planB: true` avec `parts` (2–4 petits blocs) ; n’exécute nativement qu’en tout dernier recours.',
-    '- **Quota & état** : `/quota` → `fs_quota` (quota, cooldown `IA non dispo`) puis `fs_diagnostics` (connexion, modèles) ; `fs_logs` et `fs_session` restent disponibles comme outils. `/usage` mesure Antigravity.',
-    `- **Computer Use (bureau Windows, \`/computer\`)** : \`fs_computer\` pilote le vrai bureau (souris, clavier, fenêtres, presse-papiers) et expose Windows UI Automation (\`action="ui_tree"\` en lecture seule pour lister boutons/champs avec coordonnées exactes, \`action="ui_click"\` par \`name\`/\`automationId\`). Commence par \`action="screen_info"\` ou \`action="ui_tree"\`, puis \`action="screenshot"\` avec \`screenIndex\` (0 = 1er écran, défaut ${Number(st.selectedScreenIndex ?? 0)}) ou \`deviceName\`. Les actions qui modifient le bureau sont bloquées en mode \`plan\`.`,
-    `- **Outils locaux zéro-dépendance** : \`fs_fetch\` (lecture web Markdown protégée SSRF), \`fs_doc_read\` (Markdown/Texte/CSV/HTML, \`.docx\`/\`.pptx\`/\`.xlsx\` natifs Windows et PDF si extracteur présent), \`fs_git\` (inspection Git lecture seule : \`status\`, \`diff\`, \`log\`, \`branch\`, \`show\`) et \`fs_media\` (images natives Windows, export SVG→PNG, vidéo FFmpeg et rendu HTML→MP4 HyperFrames).`,
-    `- **Boucle Vision Live** : pour une tâche visuelle, appelle \`fs_delegate\` avec \`attachScreenshot: true\` (+ \`screenIndex\`) ou \`imagePaths\`, et \`liveComputerMode: true\`${st.liveComputerMode ? ' (actif par défaut dans le panneau)' : ''}. France Student voit la capture et répond par UNE action \`fs_computer\` à exécuter ; exécute-la, puis relance \`fs_delegate\` avec une nouvelle capture. Répète jusqu’à ce que la tâche soit finie (max ~10 tours), et arrête-toi au moindre doute (paiement, suppression, envoi de message).`,
+    '- **Routage (jamais Opus H24)** : simple/recherche/doc → `eco`+`standard` (GPT Luna/Haiku ou subagent `flash`/`flash_lite`) ; backend/scripts/tests → `auto`+`deep` (GPT Sol) ; UI/CSS/Canvas → `auto`+`deep` (Claude Sonnet) ; Vision/Computer → `gpt-6.1-terra` ; algo dur → `max` (GPT Astra) ; grosse archi/sécu → `quality`+`max` (Opus, évité < 30 % sauf `/opus`).',
+    '- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.',
+    '- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.',
+    `- **Commandes & outils** : \`/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
@@ -992,9 +1038,25 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
     err.sessionExpired = true;
     throw err;
   }
-  const cookieName = String(session?.cookieName || 'next-auth.session-token').trim() || 'next-auth.session-token';
+  const cookieName = String(session?.cookieName || '__Secure-authjs.session-token').trim() || '__Secure-authjs.session-token';
   const deviceId = String(session?.deviceId || '').trim() || randomUUID();
-  const cookieStr = `${cookieName}=${sessionToken}; francestudent-device-id=${deviceId}`;
+  const cookieParts = [];
+  if (Array.isArray(session?.chunks) && session.chunks.length > 0) {
+    for (const ch of session.chunks) {
+      if (ch?.name && ch?.value) cookieParts.push(`${ch.name}=${ch.value}`);
+    }
+  } else {
+    cookieParts.push(`${cookieName}=${sessionToken}`);
+  }
+  if (Array.isArray(session?.extraCookies)) {
+    for (const c of session.extraCookies) {
+      if (c?.name && c?.value && c.name !== 'francestudent-device-id') {
+        cookieParts.push(`${c.name}=${c.value}`);
+      }
+    }
+  }
+  cookieParts.push(`francestudent-device-id=${deviceId}`);
+  const cookieStr = cookieParts.join('; ');
   const res = await fetchImpl(`${OFFICIAL_WEB_ORIGIN}/api/auth/api-token`, {
     method: 'GET',
     redirect: 'manual',
@@ -1005,7 +1067,7 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
       Origin: OFFICIAL_WEB_ORIGIN,
       Referer: `${OFFICIAL_WEB_ORIGIN}/`,
       'francestudent-client-platform': 'web_fs_ai',
-      'francestudent-client-version': '4005601',
+      'francestudent-client-version': '74ea860',
       'francestudent-device-id': deviceId,
     },
   });
@@ -1152,12 +1214,12 @@ export async function apiCredentialStatus(state) {
 export async function saveApiKey(state, value) {
   let cleaned = String(value || '').trim().replace(/^["']+|["']+$/g, '').trim();
   cleaned = cleaned.replace(/^Bearer\s+/i, '').trim();
-  const cookieMatch = /(?:^|;\s*)(?:__Secure-)?next-auth\.session-token=([^;\s]+)/i.exec(cleaned);
+  const cookieMatch = /(?:^|;\s*)(?:__Secure-)?(?:authjs|next-auth)\.session-token=([^;\s]+)/i.exec(cleaned);
   if (cookieMatch) cleaned = cookieMatch[1].trim();
   if (!cleaned) throw new Error('La clé ou le jeton est vide.');
 
   if (!cleaned.startsWith('sk-') && cleaned.length >= 20) {
-    for (const cookieName of ['next-auth.session-token', '__Secure-next-auth.session-token']) {
+    for (const cookieName of SESSION_COOKIE_NAMES) {
       try {
         const tok = await fetchAccessTokenFromWebSession({
           sessionToken: cleaned,
@@ -2140,7 +2202,7 @@ export class ModelRefusalError extends Error {
 
 const REFUSAL_EVENT = /(?:refusal|content[_ -]?filter|safety|policy(?:[_ -]?(?:violation|refusal))?)/i;
 const STRUCTURED_REFUSAL_REASON = /(?:content[_ -]?filter|safety\s+policy|policy\s+(?:violation|refusal))/i;
-const REFUSAL_TEXT_AT_START = /^(?:(?:(?:i(?:'m|\s+am)|we(?:'re|\s+are))\s+(?:sorry[,\s]+)?(?:but[,\s]+)?\s*(?:cannot|can't|won't))|(?:sorry[,\s]+)?(?:but[,\s]+)?\s*i\s+(?:cannot|can't|won't)|(?:je\s+(?:suis\s+désolé(?:e)?[,\s]+)?(?:mais[,\s]+)?\s*(?:je\s+)?ne\s+(?:peux|suis\s+pas\s+en\s+mesure))|(?:désolé(?:e)?[,\s]+mais\s+je\s+ne\s+peux))/i;
+const REFUSAL_TEXT_AT_START = /^(?:(?:(?:i(?:'m|\s+am)|we(?:'re|\s+are))\s+(?:sorry[,\s]+)?(?:but[,\s]+)?\s*(?:cannot|can't|won't))|(?:sorry[,\s]+)?(?:but[,\s]+)?\s*i\s+(?:cannot|can't|won't)|(?:je\s+(?:suis\s+désolé(?:e)?[,\s]+)?(?:mais[,\s]+)?\s*(?:je\s+)?ne\s+(?:peux|suis\s+pas\s+en\s+mesure))|(?:désolé(?:e)?[,\s]+mais\s+je\s+ne\s+peux)|(?:(?:le|ce)\s+chat(?:\s+(?:de\s+)?france\s+student)?\s+ne\s+peut\s+pas\s+(?:servir|agir|modifier|exécuter))|(?:en\s+tant\s+qu['’]assistant(?:\s+de\s+chat)?[,\s]+je\s+ne\s+peux\s+pas))/i;
 
 function providerReason(value) {
   if (typeof value === 'string' && value.trim()) return value.trim();

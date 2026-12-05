@@ -17,6 +17,8 @@ import {
   compactChatContext,
   compactCatalog,
   compactPromptText,
+  computeAdaptiveToolTurns,
+  estimateFsQuotaAfter,
   enrichModelsCatalog,
   estimateAntigravityJobSavings,
   estimateTokens,
@@ -269,7 +271,7 @@ function buildNaturalPrompt(basePrompt, job, st, hasPersistentChat, { useTools =
   }
   if (job.workspaceRoot && !hasPersistentChat) {
     try { observePromptSignals(job.workspaceRoot, basePrompt); } catch { /* ignore */ }
-    const annex = buildTurn1Annex(job.workspaceRoot, { includeShortContext: Boolean(useTools || mode === 'smart') });
+    const annex = buildTurn1Annex(job.workspaceRoot, { includeShortContext: Boolean(useTools || mode === 'smart'), task: job.task });
     if (annex) next += `\n\n${annex}`;
   } else if (job.workspaceRoot && mode === 'smart') {
     const index = formatWorkspaceSymbolIndex(workspaceSymbolIndex(job.workspaceRoot, 30), 2_000);
@@ -419,11 +421,16 @@ function mcpCompactView(j, verbose = false) {
     };
   }
   if (verbose) return publicView(j);
-  const responseText = String(j.response ?? '').trim() || String(j.summary ?? '').trim();
+  const rawResponse = String(j.response ?? '').trim() || String(j.summary ?? '').trim();
   const filesWritten = Array.isArray(j.filesWritten) && j.filesWritten.length
     ? j.filesWritten.map(({ path, action, added, removed, undoId }) => ({ path, action, added, removed, ...(undoId ? { undoId } : {}) }))
     : undefined;
   const commandsRun = Array.isArray(j.commandsRun) && j.commandsRun.length ? j.commandsRun : undefined;
+  const maxResponseChars = filesWritten ? 2200 : 6000;
+  const responseCompacted = rawResponse.length > maxResponseChars;
+  const responseText = responseCompacted
+    ? `${rawResponse.slice(0, maxResponseChars)}\n… [tronqué pour économiser le quota Antigravity : ${rawResponse.length} car. au total, passe verbose=true pour le détail]`
+    : rawResponse;
   return {
     jobId: j.id ?? j.jobId,
     ...(j.chatId ? { chatId: j.chatId } : {}),
@@ -440,10 +447,12 @@ function mcpCompactView(j, verbose = false) {
     ...(commandsRun ? { commandsRun } : {}),
     ...(j.planB ? { planB: true } : {}),
     ...(j.partsResponses?.length ? { partsResponses: j.partsResponses } : (responseText ? { response: responseText } : {})),
+    ...(responseCompacted ? { responseCompacted: true, fullChars: rawResponse.length } : {}),
     ...(j.error ? { error: j.error } : {}),
     ...(j.planBRecommended ? { planBRecommended: true, planBHint: j.planBHint } : {}),
     ...(j.refusals?.length ? { refusals: j.refusals } : {}),
     ...(j.antigravitySavings?.totalTokensSavedEst ? { savedAgTokensEst: j.antigravitySavings.totalTokensSavedEst } : {}),
+    ...(j.quotaEstimate ? { quotaEstimate: j.quotaEstimate } : {}),
   };
 }
 
@@ -750,6 +759,19 @@ async function runJob(job) {
       const local = buildNaturalPrompt(route.prompt, job, st, Boolean(chatId), { useTools: clientTools.length > 0 });
       job.contextMode = local.mode;
       job.inputEstimateTokens = estimateTokens(local.prompt);
+      job.quotaEstimate = estimateFsQuotaAfter({
+        model: route.model,
+        remainingPct: q?.remainingPct ?? null,
+        promptText: route.prompt,
+        hasTools: clientTools.length > 0,
+        routingProfile: job.routingProfile,
+        reasoningEffort: job.reasoningEffort,
+        enableWebSearch: Boolean(route.enableWebSearch),
+      });
+      if (job.quotaEstimate?.label) {
+        job.thoughts.push(job.quotaEstimate.label);
+        notify();
+      }
       const fallbackBaseInstructions = route.enableCanvas
         ? CANVAS_INSTRUCTIONS
         : (job.executionMode === 'plan'
@@ -795,7 +817,11 @@ async function runJob(job) {
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
-          maxToolTurns: job.reasoningEffort === 'max' ? 16 : 10,
+          maxToolTurns: computeAdaptiveToolTurns({
+            routingProfile: job.routingProfile,
+            reasoningEffort: job.reasoningEffort,
+            executionMode: job.executionMode,
+          }),
           onToolCall: ({ turn, name }) => {
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);
@@ -909,9 +935,14 @@ async function runJob(job) {
       finishJob(job, 'cancelled');
     } else {
       const status = Number(e?.status ?? 0);
-      if (!e?.noPlanB && status !== 401 && status !== 403) {
+      const errMsg = String(e?.message || '');
+      const deterministicFailure = Boolean(e?.noPlanB || e?.blockedModel)
+        || status === 401
+        || status === 403
+        || /aucune cl[ée] api|session france student|aucun mod[èe]le hors-quota|r[ée]gl[ée] sur « non »/i.test(errMsg);
+      if (!deterministicFailure) {
         job.planBRecommended = true;
-        job.planBHint = 'Relance en Plan B par petits blocs avec fs_delegate({ task, planB: true, parts: [...] }) ou complète directement les morceaux.';
+        job.planBHint = 'Relance en Plan B par petits blocs avec fs_delegate({ task, planB: true, parts: [...] }).';
       }
       job.refusals = e.refusals ?? job.refusals ?? [];
       job.attemptedModels = e.attemptedModels ?? job.attemptedModels;
@@ -959,32 +990,32 @@ const server = new McpServer({ name: 'fs-atg', version: CONNECTOR_VERSION });
 
 server.registerTool('fs_delegate', {
   title: 'Déléguer à France Student [ATG]',
-  description: 'Délègue à France Student : avec workspaceRoot (mode acceptEdits/full), France Student lit/écrit/teste directement sur le PC avec sauvegarde /undo et renvoie un bilan compact (filesWritten, commandsRun). Adapte toujours le profil et le modèle à la spécialité (même en MAX, jamais Opus H24) : recherche/exploration/Q&A/doc courte → routingProfile="eco" + reasoningEffort="standard" (GPT Luna / Haiku) ; code standard/backend/tests → "auto" + "deep" (GPT Sol) ; UI/Frontend/Canvas → "auto" + "deep" (Claude Sonnet) ; Vision Live → GPT Terra ; algo difficile → GPT Astra ; architecture multi-fichiers/sécurité critique → "quality" + "max" (Opus réservé).',
+  description: 'Délègue à France Student : avec workspaceRoot (acceptEdits/full), lit/écrit/teste sur disque (/undo) et renvoie un bilan compact. Routage : eco+standard (léger), auto+deep (GPT Sol backend / Claude Sonnet UI), quality+max (lourd).',
   inputSchema: {
-    task: z.string().min(3).describe('Consigne claire en phrases normales (commandes possibles : /send, /plan, /patch, /mode, /eco, /fast, /low, /medium, /high, /opus, /sonnet, /gpt, /astra).'),
-    workspaceRoot: z.string().optional().describe('Chemin absolu du workspace : active les outils locaux selon permissionMode (lecture/écriture/commandes bornées).'),
-    files: z.array(z.string()).optional().describe('Chemins relatifs à joindre si besoin (hors mode outils autonomes).'),
+    task: z.string().min(3).describe('Consigne claire (commandes /plan /patch /eco /max /opus /sonnet /gpt /astra acceptées).'),
+    workspaceRoot: z.string().optional().describe('Chemin absolu du workspace (active outils locaux selon permissionMode).'),
+    files: z.array(z.string()).optional().describe('Fichiers relatifs à joindre hors mode outils.'),
     model: z.string().optional(),
-    approveModel: z.string().optional().describe('ID exact d’un modèle réglé sur « À demander », après confirmation explicite de l’utilisateur.'),
+    approveModel: z.string().optional().describe('Modèle « À demander » approuvé par l’utilisateur.'),
     priority: z.number().int().min(0).max(9).optional(),
-    contextMode: z.enum(['minimal', 'targeted', 'smart']).optional().describe('minimal recommandé = phrase seule sans surcharger.'),
+    contextMode: z.enum(['minimal', 'targeted', 'smart']).optional().describe('minimal recommandé.'),
     parentJobId: z.string().optional().describe('Suite d’un job précédent.'),
-    executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate autorisent les outils selon permissionMode ; plan/patch/dry-run restent en lecture seule.'),
-    permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge ponctuelle : plan (lecture seule), acceptEdits (lecture + écriture/édition avec /undo), full (+ run_command sécurisé).'),
-    reasoningEffort: z.enum(['standard', 'deep', 'max']).optional().describe('standard pour recherche/texte simple/question/résumé/doc courte (jamais Opus), deep pour code courant/UI/backend, max uniquement pour algo complexe ou architecture/sécurité critique.'),
-    routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('eco/fast pour recherche/texte simple/tâche légère, auto par défaut (routage par spécialité Claude vs GPT + économie Opus), quality/security/refactor pour chantiers lourds.'),
-    webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur Recherche Web natif France Student : auto (défaut intelligent), on (forcé), off (désactivé).'),
-    canvas: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur Canvas / Artefacts natif France Student (documentToolsEnabled + aperçu live) : auto (défaut intelligent), on, off.'),
-    imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Déclencheur génération d’images IA native France Student : auto, on, off.'),
-    planB: z.boolean().optional().describe('Active le Plan B (chat neuf isolé ou découpage via parts) en cas d’échec du Plan A.'),
-    parts: z.array(z.string().min(3)).max(6).optional().describe('Plan B : 2 à 6 petites sous-demandes simples générées séparément.'),
-    waitSeconds: z.number().min(0).max(130).optional().describe('Attente intégrée (défaut 110s, max 130s pour rester sous le timeout transport MCP de 180s) ; si running, enchaîne avec fs_job_status.'),
+    executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate (outils) ou plan/patch/dry-run (lecture seule).'),
+    permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge : plan, acceptEdits (/undo) ou full (+ run_command).'),
+    reasoningEffort: z.enum(['standard', 'deep', 'max']).optional().describe('standard (simple), deep (code), max (complexe).'),
+    routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('auto (défaut), eco/fast (léger), quality/security/refactor (lourd).'),
+    webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Recherche Web France Student.'),
+    canvas: z.enum(['auto', 'on', 'off']).optional().describe('Canvas/Artefacts live.'),
+    imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Génération d’images IA.'),
+    planB: z.boolean().optional().describe('Plan B (session isolée / parts).'),
+    parts: z.array(z.string().min(3)).max(6).optional().describe('Sous-tâches Plan B (2–6).'),
+    waitSeconds: z.number().min(0).max(130).optional().describe('Attente intégrée (défaut 110s, max 130s).'),
     verbose: z.boolean().optional(),
-    attachScreenshot: z.boolean().optional().describe('Boucle Vision Live : capture l’écran Windows et la joint au modèle (upload /filesv2).'),
-    screenIndex: z.number().int().min(0).optional().describe('Écran à capturer (0 = premier écran, voir fs_computer screen_info). Défaut : écran choisi dans le panneau.'),
-    imagePaths: z.array(z.string()).max(6).optional().describe('Images locales (png/jpg/webp/gif) à joindre au modèle, chemins absolus ou relatifs au workspace.'),
-    liveComputerMode: z.boolean().optional().describe('Active la boucle Computer Use autonome pilotée par France Student (JPEG 1280px + viseur rouge de clic, 1 seule discussion).'),
-    maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Nombre maximal d’étapes pour la boucle Computer Use autonome (défaut 6, max 12).'),
+    attachScreenshot: z.boolean().optional().describe('Joint une capture d’écran Windows.'),
+    screenIndex: z.number().int().min(0).optional().describe('Index écran (0 = principal).'),
+    imagePaths: z.array(z.string()).max(6).optional().describe('Images locales à joindre.'),
+    liveComputerMode: z.boolean().optional().describe('Boucle Computer Use autonome.'),
+    maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Max étapes Computer Use (défaut 6).'),
   },
 }, async (a) => {
   const delegation = normalizedDelegation(a.task, a.executionMode, a.routingProfile, a.permissionMode, a.reasoningEffort);

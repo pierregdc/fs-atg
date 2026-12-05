@@ -311,9 +311,17 @@ function normalizeWebSession(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const sessionToken = String(raw.sessionToken || '').trim();
   if (!sessionToken) return null;
+  const chunks = Array.isArray(raw.chunks)
+    ? raw.chunks.filter((c) => c && typeof c.name === 'string' && typeof c.value === 'string')
+    : [];
+  const extraCookies = Array.isArray(raw.extraCookies)
+    ? raw.extraCookies.filter((c) => c && typeof c.name === 'string' && typeof c.value === 'string')
+    : [];
   return {
     sessionToken,
-    cookieName: String(raw.cookieName || 'next-auth.session-token').trim() || 'next-auth.session-token',
+    cookieName: String(raw.cookieName || '__Secure-authjs.session-token').trim() || '__Secure-authjs.session-token',
+    ...(chunks.length ? { chunks } : {}),
+    ...(extraCookies.length ? { extraCookies } : {}),
     deviceId: String(raw.deviceId || '').trim(),
     updatedAt: Number(raw.updatedAt) || Date.now(),
   };

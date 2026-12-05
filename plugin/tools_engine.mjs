@@ -28,11 +28,22 @@ export const UNDO_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_undo
 export const PERMISSION_MODES = Object.freeze(['plan', 'acceptEdits', 'full']);
 export const READ_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files']);
 
-// Short-lived cache for discovery tools; any mutation clears it entirely.
-export const READ_CACHE_TTL_MS = 60_000;
+// Short-lived cache for read/discovery tools; targeted invalidation on file writes, full clear on run_command.
+export const READ_CACHE_TTL_MS = 120_000;
 const READ_CACHE = new Map();
 export function clearReadCache() { READ_CACHE.clear(); }
 export function readCacheSize() { return READ_CACHE.size; }
+export function invalidateReadCacheForPath(workspaceRoot, relPath) {
+  const norm = String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  for (const [key, entry] of READ_CACHE.entries()) {
+    if (entry.workspaceRoot !== workspaceRoot) continue;
+    if (entry.tool === 'list_directory' || entry.tool === 'search_files') {
+      READ_CACHE.delete(key);
+    } else if (entry.tool === 'read_file' && (!norm || entry.relPath === norm)) {
+      READ_CACHE.delete(key);
+    }
+  }
+}
 export const EDIT_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files', 'edit_file', 'write_file']);
 export const FULL_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files', 'edit_file', 'write_file', 'run_command']);
 
@@ -624,8 +635,8 @@ function normalizeToolCallArgs(name, rawArgs) {
   }
 }
 
-/** Bounds multiple tool results in a single API turn (32k per tool, 96k total). */
-export function fitToolOutputs(results, perResult = 32_000, total = 96_000) {
+/** Bounds multiple tool results in a single API turn (8k per tool, 24k total by default). */
+export function fitToolOutputs(results, perResult = 8_000, total = 24_000) {
   const fitted = results.slice();
   const order = results.map((_, i) => i).sort((a, b) => String(results[a].output || '').length - String(results[b].output || '').length);
   let remaining = total;
@@ -1006,7 +1017,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
       try {
         const args = normalizeToolCallArgs(call.name, call.arguments);
         let output;
-        const cacheable = call.name === 'list_directory' || call.name === 'search_files';
+        const cacheable = call.name === 'list_directory' || call.name === 'search_files' || call.name === 'read_file';
         const cacheKey = cacheable ? `${workspaceRoot}\u0000${call.name}\u0000${JSON.stringify(args)}` : '';
         if (cacheable) {
           const hit = READ_CACHE.get(cacheKey);
@@ -1014,27 +1025,36 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
             return { callId: call.callId, output: hit.output };
           }
         }
+        let mutatedRel = '';
         switch (call.name) {
           case 'list_directory': output = runListDirectory(args); break;
           case 'read_file': output = runReadFile(args); break;
           case 'search_files': output = runSearchFiles(args); break;
           case 'edit_file': {
+            mutatedRel = resolveWorkspacePath(workspaceRoot, args.path).rel;
             output = runEditFile(args);
-            const hookOut = await runMatchingPostHooks('edit_file', resolveWorkspacePath(workspaceRoot, args.path).rel);
+            const hookOut = await runMatchingPostHooks('edit_file', mutatedRel);
             if (hookOut) output += hookOut;
             break;
           }
           case 'write_file': {
+            mutatedRel = resolveWorkspacePath(workspaceRoot, args.path).rel;
             output = runWriteFile(args);
-            const hookOut = await runMatchingPostHooks('write_file', resolveWorkspacePath(workspaceRoot, args.path).rel);
+            const hookOut = await runMatchingPostHooks('write_file', mutatedRel);
             if (hookOut) output += hookOut;
             break;
           }
           case 'run_command': output = await runShellSafe(args); break;
           default: throw new Error(`Outil inconnu : ${call.name}`);
         }
-        if (cacheable) READ_CACHE.set(cacheKey, { at: Date.now(), output: String(output ?? '') });
-        else if (call.name === 'edit_file' || call.name === 'write_file' || call.name === 'run_command') clearReadCache();
+        if (cacheable) {
+          const relPath = call.name === 'read_file' ? resolveWorkspacePath(workspaceRoot, args.path).rel : '';
+          READ_CACHE.set(cacheKey, { at: Date.now(), workspaceRoot, tool: call.name, relPath, output: String(output ?? '') });
+        } else if (call.name === 'edit_file' || call.name === 'write_file') {
+          invalidateReadCacheForPath(workspaceRoot, mutatedRel);
+        } else if (call.name === 'run_command') {
+          clearReadCache();
+        }
         return { callId: call.callId, output: String(output ?? '') };
       } catch (err) {
         return { callId: call.callId, output: `Erreur ${call.name} : ${err?.message ?? err}`, isError: true };
