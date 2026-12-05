@@ -742,11 +742,10 @@
       background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--fs-bg) 78%, transparent) 55%, var(--fs-bg) 100%);
     }
 
-    /* Cible Workspace (près du bouton Envoyer) */
+    /* Cible Workspace */
     .ws-target {
       display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
-      padding: 5px 8px 6px; min-width: 0;
-      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      padding: 0 0 6px; min-width: 0;
     }
     .ws-target[hidden] { display: none; }
     .ws-pill {
@@ -1129,7 +1128,7 @@
 
     /* macOS Control Center Studio IA Tiles */
     .studio-grid {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px;
     }
     .studio-btn {
       display: flex; align-items: center; gap: 9px; text-align: left;
@@ -1283,6 +1282,12 @@
       box-shadow: 0 0 8px rgba(10, 132, 255, 0.35);
       transition: width 240ms cubic-bezier(0.25, 1, 0.5, 1), background 200ms;
     }
+    .ctx-gauge.pending { color: var(--fs-faint); }
+    .ctx-gauge.pending .ctx-bar > i { width: 0 !important; box-shadow: none; }
+    .ctx-gauge.free .ctx-bar > i {
+      background: linear-gradient(90deg, #30D158, #63E686);
+      box-shadow: 0 0 8px rgba(48, 209, 88, 0.35);
+    }
     .ctx-gauge.low .ctx-bar > i,
     .ctx-gauge.warn .ctx-bar > i {
       background: linear-gradient(90deg, #FF9F0A, #FF6B0A);
@@ -1291,6 +1296,20 @@
     .ctx-gauge.crit .ctx-bar > i {
       background: linear-gradient(90deg, #FF453A, #FF2D55);
       box-shadow: 0 0 8px rgba(255, 69, 58, 0.4);
+    }
+    .mcp-srv-list { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
+    .mcp-srv-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: 8px; font-size: 11px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line-soft);
+    }
+    .mcp-srv-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .mcp-srv-name { font-weight: 600; color: var(--fs-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mcp-srv-url { font-size: 10px; color: var(--fs-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mcp-form-row { display: grid; grid-template-columns: 0.9fr 1.5fr; gap: 6px; margin-top: 8px; }
+    .mcp-form-row input {
+      width: 100%; min-width: 0; padding: 6px 8px; border-radius: 8px; font-size: 11px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line); color: var(--fs-fg);
     }
     .mem-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; max-height: 150px; overflow-y: auto; }
     .mem-item {
@@ -1599,7 +1618,7 @@
         <div class="brand">
           <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.0</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.1</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -1698,60 +1717,24 @@
     </div>
 
     <div class="card composer-card">
-      <div class="spotlight-box" id="cmdBar">
-        <div class="cmd-popover" id="cmdPopover" hidden role="menu" aria-label="Toutes les commandes slash">
-          <div class="cmd-pop-sec">
-            <div class="cmd-pop-lbl">Core &amp; Code</div>
-            <div class="cmd-pop-grid">
-              <button type="button" class="cmd-pill" data-cmd="/fs" title="Déléguer à France Student (écriture directe + /undo)">/fs</button>
-              <button type="button" class="cmd-pill" data-cmd="/max" title="Raisonnement Maximum + modèle Fort">/max</button>
-              <button type="button" class="cmd-pill" data-cmd="/patch" title="Modification ciblée">/patch</button>
-              <button type="button" class="cmd-pill" data-cmd="/plan" title="Plan sans écriture">/plan</button>
-              <button type="button" class="cmd-pill" data-cmd="/eco" title="Profil Éco">/eco</button>
-              <button type="button" class="cmd-pill" data-cmd="/model" title="Forcer un modèle précis">/model</button>
-              <button type="button" class="cmd-pill" data-cmd="/remember" title="Mémoriser une règle projet">/remember</button>
-              <button type="button" class="cmd-pill" data-cmd="/compact" title="Compacter le contexte de la session active">/compact</button>
-              <button type="button" class="cmd-pill" data-cmd="/undo" title="Annuler la dernière modification fichier">/undo</button>
-              <button type="button" class="cmd-pill" data-cmd="/new" title="Ouvrir une nouvelle conversation propre">/new</button>
-            </div>
+      <!-- Cible Workspace : dossier où France Student pourra écrire (état : unset | unconfirmed | confirmed | invalid) -->
+      <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
+        <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
+          <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
+          <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
+          <span class="ws-pill-state" id="wsPillState">À définir</span>
+        </button>
+        <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
+        <div class="ws-editor" id="wsEditor" hidden>
+          <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
+          <div class="ws-editor-row">
+            <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
+            <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
+            <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
           </div>
-          <div class="cmd-pop-sec">
-            <div class="cmd-pop-lbl">Extensions &amp; Canvas</div>
-            <div class="cmd-pop-grid">
-              <button type="button" class="cmd-pill" data-cmd="/canvas" title="Artifacts interactifs HTML/SVG/Mermaid &amp; Canvas natif">/canvas</button>
-              <button type="button" class="cmd-pill" data-cmd="/computer" title="Computer Use : écran, fenêtres, souris, clavier">/computer</button>
-              <button type="button" class="cmd-pill" data-cmd="/think" title="Raisonnement approfondi pas-à-pas (Sequential Thinking)">/think</button>
-            </div>
-          </div>
-        </div>
-        <textarea id="task" placeholder="Demande à France Student… (clique sur / pour les commandes)"></textarea>
-        <div class="spotlight-bar" aria-label="Actions rapides du prompt">
-          <button type="button" class="slash-trigger" id="cmdMenuBtn" aria-expanded="false" aria-controls="cmdPopover" title="Toutes les commandes slash (/)">/</button>
-          <button type="button" class="cmd-pill" data-cmd="/fs" title="Déléguer à France Student (écriture directe + /undo)">/fs</button>
-          <button type="button" class="cmd-pill" data-cmd="/eco" title="Profil Éco (léger + faible coût)">/eco</button>
-          <button type="button" class="cmd-pill" data-cmd="/max" title="Raisonnement Maximum + modèle Fort">/max</button>
-          <span class="spacer"></span>
-          <button type="button" class="btn-send" id="go">Envoyer <kbd id="sendKbdHint">⌘↵</kbd></button>
-        </div>
-        <!-- Cible Workspace : dossier où France Student pourra écrire (état : unset | unconfirmed | confirmed | invalid) -->
- <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
-   <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
-     <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-     <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
-     <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
-     <span class="ws-pill-state" id="wsPillState">À définir</span>
-          </button>
-          <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
-   <div class="ws-editor" id="wsEditor" hidden>
-            <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
-     <div class="ws-editor-row">
-       <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
-       <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
-       <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
-       <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
-            </div>
-     <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
-   </div>
+          <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
         </div>
       </div>
       <div class="ctx-gauge" id="ctxGauge" hidden><span id="ctxLbl"></span><span class="ctx-bar"><i id="ctxFill"></i></span></div>
@@ -1803,7 +1786,10 @@
           <span>Raisonnement</span>
           <span id="reasoningTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Approfondi</span>
         </div>
-        <div class="seg-3" id="reasoningSeg">
+        <div class="seg-4" id="reasoningSeg">
+          <button type="button" data-effort="auto" title="Adapte automatiquement l’effort de raisonnement à la complexité de la tâche">
+            <span>Auto</span>
+          </button>
           <button type="button" data-effort="standard">
             <span class="depth-bars"><i></i></span><span>Standard</span>
           </button>
@@ -2108,13 +2094,9 @@
             <span class="cc-ico cyan"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
             <span class="cc-txt"><strong>Capturer écran</strong><small>Capture ponctuelle</small></span>
           </button>
-          <button type="button" class="studio-btn" id="quickLiveBtn">
-            <span class="cc-ico green"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg></span>
-            <span class="cc-txt"><strong style="display:inline-flex;align-items:center;gap:5px">Live <span class="live-badge-dot" id="quickLiveDot" hidden></span></strong><small id="quickLiveSub">Activer flux écran</small></span>
-          </button>
           <button type="button" class="studio-btn" id="quickThinkingBtn">
             <span class="cc-ico indigo"><svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
-            <span class="cc-txt"><strong>Raisonnement</strong><small>/think · Live</small></span>
+            <span class="cc-txt"><strong>Raisonnement</strong><small>/think</small></span>
           </button>
           <button type="button" class="studio-btn" id="quickCanvasBtn">
             <span class="cc-ico green"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
@@ -2122,7 +2104,31 @@
           </button>
         </div>
         <div class="visual-stage" id="mcpVisualStage" hidden></div>
-        <div class="diagnostic-body" id="mcpToolsQuickOut">Prêt — active Live, capture un écran ou lance Raisonnement / Canvas en 1 clic.</div>
+        <div class="diagnostic-body" id="mcpToolsQuickOut">Prêt — capture un écran ou lance Raisonnement / Canvas en 1 clic.</div>
+      </div>
+
+      <div class="card">
+        <div class="settings-title" style="justify-content:space-between">
+          <span style="display:inline-flex;align-items:center;gap:7px">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            Serveurs MCP — France Student &amp; Hub
+          </span>
+          <span class="hchip" id="fsMcpCloudCnt">— FS · — Hub</span>
+        </div>
+        <div class="f-help" style="margin-top:2px">
+          Serveurs MCP synchronisés avec votre compte <strong>France Student</strong> (<code>/mcp/servers</code>) et accessibles via <code>fs_mcp_hub</code> — compatibles France Student natif &amp; Antigravity.
+        </div>
+        <div id="fsMcpList" class="mcp-srv-list"><div class="empty-txt" style="padding:4px 0">Clique sur Actualiser pour charger les serveurs MCP France Student.</div></div>
+        <div class="mcp-form-row">
+          <input type="text" id="fsMcpLabelInput" placeholder="Nom (ex. GitHub, Context7)" autocomplete="off" />
+          <input type="url" id="fsMcpUrlInput" placeholder="URL MCP HTTPS (https://…/mcp)" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="actions" style="margin-top:7px">
+          <button type="button" class="btn sm" id="fsMcpAddBtn">Ajouter à FS</button>
+          <button type="button" class="btn ghost sm" id="fsMcpSyncBtn" title="Synchronise les connecteurs HTTP/SSE activés du Hub local vers France Student Cloud MCP">Synchro Hub → FS</button>
+          <button type="button" class="btn ghost sm" id="fsMcpRefreshBtn">Actualiser</button>
+          <span class="toast" id="fsMcpToast"></span>
+        </div>
       </div>
 
       <div class="card">
@@ -2131,7 +2137,7 @@
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.6.0</span>
+          <span class="hchip" id="updateVerTag">v2.9.1</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
@@ -2846,6 +2852,7 @@
             window.scrollTo(0, 0);
             if (tab === 'settings') {
               syncSettingsForm();
+              if (settingsSubTab === 'essential') void loadFsMcpServers();
               if (settingsSubTab === 'advanced') void loadLogs();
             }
             if (tab === 'models') renderModelsTab(true);
@@ -3595,9 +3602,7 @@
       const effort = S.reasoningEffort || 'deep';
       document.querySelectorAll('#reasoningSeg button').forEach((b) => b.classList.toggle('on', b.dataset.effort === effort));
       syncLiquidPill($('reasoningSeg'), { animate: false });
-      $('reasoningTag').textContent = effort === 'max'
-        ? 'Maximum · Adaptatif (Opus réservé)'
-        : (effort === 'standard' ? 'Standard' : 'Approfondi');
+      $('reasoningTag').textContent = reasoningLabel(effort);
       const wsMode = S.webSearchMode || 'auto';
       const cvMode = S.canvasMode || 'on';
       document.querySelectorAll('#webSearchSeg button').forEach((b) => b.classList.toggle('on', b.dataset.val === wsMode));
@@ -3930,7 +3935,7 @@
     }
 
     async function send(extra = {}) {
-      const task = String(extra.task ?? $('task').value).trim();
+      const task = String(extra.task ?? $('task')?.value ?? '').trim();
       if (!task) return;
       hidePopover();
       setCmdPopover(false);
@@ -3984,7 +3989,7 @@
         }
         pendingApproval = null;
         renderApprovalBox();
-        assertOk(res, 'Envoi refusé par le panneau'); $('task').value = '';
+        assertOk(res, 'Envoi refusé par le panneau'); if ($('task')) $('task').value = '';
         syncCmdPills();
         updateCtxGauge();
         flash(res?.localAction ? (res.message || 'OK') : 'Envoyé');
@@ -4096,8 +4101,8 @@
     $('cancelBrowserLoginBtn').onclick = cancelBrowserLoginFlow;
     $('quickCancelLoginBtn').onclick = cancelBrowserLoginFlow;
     $('disconnectBtn').onclick = disconnectAccount;
-    $('go').onclick = () => send();
-    $('task').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
+    if ($('go')) $('go').onclick = () => send();
+    if ($('task')) $('task').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
 
     $('newSessionQuickBtn').onclick = async () => {
       try { await api('/api/session', { action: 'new' }); flash('Nouvelle session prête'); await poll(); }
@@ -4299,6 +4304,7 @@
         sub,
         {
           onReveal: () => {
+            if (sub === 'essential') void loadFsMcpServers();
             if (sub === 'advanced') void loadLogs();
           },
         }
@@ -4322,7 +4328,14 @@
       const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
       $('sendKbdHint').textContent = isMac ? '⌘ ↵' : 'Ctrl ↵';
     }
+    function reasoningLabel(effort) {
+      if (effort === 'auto') return 'Automatique (selon la tâche)';
+      if (effort === 'max') return 'Maximum · Adaptatif (Opus réservé)';
+      if (effort === 'standard') return 'Standard';
+      return 'Approfondi';
+    }
     function syncCmdPills() {
+      if (!$('task')) return;
       const m = $('task').value.trim().match(/^(\/\S+)/);
       const cur = m ? m[1].toLowerCase() : '';
       document.querySelectorAll('#cmdBar .cmd-pill[data-cmd]').forEach((b) => b.classList.toggle('on', b.dataset.cmd === cur));
@@ -4347,19 +4360,21 @@
     document.querySelectorAll('#settingsSubSeg button').forEach((b) => {
       b.onclick = () => switchSettingsSubTab(b.dataset.sub);
     });
-    document.querySelectorAll('#cmdBar .cmd-pill[data-cmd]').forEach((b) => {
-      b.onclick = () => {
-        const cmd = b.dataset.cmd;
-        const raw = $('task').value;
-        const curMatch = raw.match(/^\s*(\/\S+)\s*/);
-        const rest = curMatch ? raw.slice(curMatch[0].length) : raw.replace(/^\s+/, '');
-        $('task').value = (curMatch && curMatch[1].toLowerCase() === cmd) ? rest : `${cmd} ${rest}`;
-        syncCmdPills();
-        setCmdPopover(false);
-        $('task').focus();
-      };
-    });
-    $('task').addEventListener('input', syncCmdPills);
+    if ($('task')) {
+      document.querySelectorAll('#cmdBar .cmd-pill[data-cmd]').forEach((b) => {
+        b.onclick = () => {
+          const cmd = b.dataset.cmd;
+          const raw = $('task').value;
+          const curMatch = raw.match(/^\s*(\/\S+)\s*/);
+          const rest = curMatch ? raw.slice(curMatch[0].length) : raw.replace(/^\s+/, '');
+          $('task').value = (curMatch && curMatch[1].toLowerCase() === cmd) ? rest : `${cmd} ${rest}`;
+          syncCmdPills();
+          setCmdPopover(false);
+          $('task').focus();
+        };
+      });
+      $('task').addEventListener('input', syncCmdPills);
+    }
     $('undoListBtn').onclick = (e) => {
       e.stopPropagation();
       $('undoPopover').hidden = !$('undoPopover').hidden;
@@ -4417,7 +4432,8 @@
     bindOptimisticSeg('#permSeg', 'perm', 'permissionMode', 'permissionMode', 'Permissions');
     bindOptimisticSeg('#reasoningSeg', 'effort', 'reasoningEffort', 'reasoningEffort', 'Raisonnement', (b) => {
       const eff = b.dataset.effort;
-      $('reasoningTag').textContent = eff === 'max' ? 'Maximum · Adaptatif (Opus réservé)' : (eff === 'standard' ? 'Standard' : 'Approfondi');
+      $('reasoningTag').textContent = reasoningLabel(eff);
+      updateCtxGauge();
     });
     bindOptimisticSeg('#webSearchSeg', 'val', 'webSearchMode', 'webSearchMode', 'Web Search');
     bindOptimisticSeg('#canvasSeg', 'val', 'canvasMode', 'canvasMode', 'Canvas');
@@ -5065,50 +5081,162 @@
       } catch (err) { flash(err.message, 'cfgToast', true); }
     });
 
+    function resolveSelectedModelId() {
+      if (!selectedChoice) return '';
+      if (!String(selectedChoice).startsWith('tier:')) return selectedChoice;
+      const tier = String(selectedChoice).slice(5);
+      const list = (S.tierModels && Array.isArray(S.tierModels[tier])) ? S.tierModels[tier] : [];
+      const firstAllowed = list.find((m) => policyOf(m) === 'allow');
+      return (firstAllowed || list[0])?.id || '';
+    }
+
     function updateCtxGauge() {
       const box = $('ctxGauge');
       if (!box) return;
-      const txt = $('task').value;
       const rem = typeof S.quota?.remainingPct === 'number' ? S.quota.remainingPct : null;
-      if (!txt.trim() && rem === null) { box.hidden = true; return; }
-      const tokens = txt.trim() ? Math.ceil(txt.length / 4) : 0;
-      const cat = (S.modelCatalog || []).find((m) => m.id === selectedChoice);
-      const win = cat?.contextWindow || null;
-      const pct = (win && tokens) ? Math.min(100, (tokens / win) * 100) : 0;
+      const activeJob = Array.isArray(S.active) ? S.active.find((j) => j && j.model) : null;
+      const explicitId = resolveSelectedModelId();
 
-      let quotaPart = '';
-      let isLowQuota = false;
-      let isCritQuota = false;
-      if (rem !== null) {
-        const isMistral = /ministral/i.test(selectedChoice || '');
+      // 1) Tâche active : afficher l'estimation liée au modèle réellement choisi
+      if (activeJob && activeJob.model) {
+        const mName = shortModel(activeJob.model);
+        const est = activeJob.quotaEstimate;
+        const isMistral = /ministral/i.test(activeJob.model) || Boolean(est?.quotaExempt);
+        box.hidden = false;
+        box.classList.remove('pending', 'free', 'low', 'crit');
         if (isMistral) {
-          quotaPart = `Est. quota FS après : ${rem.toFixed(1)} % (hors-quota · 0 %)`;
-        } else {
-          const hasWs = Boolean(S.workspaceRootConfirmed && S.lastWorkspaceRoot);
-          const complex = txt.length > 420 || /\b(refactor|refonte|architecture|audit|complet|tout|tous|toutes|migrat|multi|benchmark|optimis)\b/i.test(txt);
-          const eff = S.reasoningEffort || 'standard';
-          let estTurns = hasWs ? (eff === 'max' ? (complex ? 8 : 6) : (complex ? 5 : 3)) : 1;
-          if (selectedChoice === 'tier:light') estTurns = Math.min(estTurns, 3);
-          const weight = eff === 'max' ? 1.15 : (eff === 'standard' ? 0.95 : 1.0);
-          const delta = Math.min(rem, Math.max(0.2, Math.round(estTurns * 0.2 * weight * 10) / 10));
-          const after = Math.max(0, Math.round((rem - delta) * 10) / 10);
-          isLowQuota = after <= 25 && after > 10;
-          isCritQuota = after <= 10;
-          quotaPart = `Est. quota FS après : ~${after.toFixed(1)} % (−${delta.toFixed(1)} % · ~${estTurns}t)`;
+          box.classList.add('free');
+          $('ctxLbl').textContent = `${mName} · Hors quota (0 %)`;
+          $('ctxFill').style.width = (rem !== null ? Math.max(0, Math.min(100, rem)) : 100) + '%';
+          return;
+        }
+        if (est && typeof est.afterPct === 'number') {
+          box.classList.toggle('low', est.afterPct <= 25 && est.afterPct > 10);
+          box.classList.toggle('crit', est.afterPct <= 10);
+          $('ctxLbl').textContent = `${mName} · Est. quota FS après : ~${est.afterPct.toFixed(1)} % (−${est.deltaPct.toFixed(1)} % · ~${est.estTurns}t)`;
+          $('ctxFill').style.width = Math.max(0, Math.min(100, est.afterPct)) + '%';
+          return;
         }
       }
 
-      box.hidden = false;
-      box.classList.toggle('low', isLowQuota || (pct >= 50 && pct < 80));
-      box.classList.toggle('crit', isCritQuota || pct >= 80);
+      // 2) Mode Auto sans modèle encore choisi : attendre le choix du modèle
+      if (!explicitId) {
+        if (rem === null && !S.hasKey) { box.hidden = true; return; }
+        box.hidden = false;
+        box.classList.remove('free', 'low', 'crit');
+        box.classList.add('pending');
+        $('ctxLbl').textContent = 'Modèle Auto — en attente du choix du modèle pour estimer';
+        $('ctxFill').style.width = '0%';
+        return;
+      }
 
-      const tokPart = tokens
-        ? (win ? `~${fmtNum(tokens)} / ${fmtNum(win)} tok` : `~${fmtNum(tokens)} tok`)
-        : '';
-      $('ctxLbl').textContent = [quotaPart, tokPart].filter(Boolean).join(' · ');
-      $('ctxFill').style.width = (rem !== null ? Math.max(0, Math.min(100, rem)) : (win ? Math.max(pct, 1) : 0)) + '%';
+      // 3) Modèle précis (ou palier résolu) choisi : estimation calée sur ce modèle
+      if (rem === null) { box.hidden = true; return; }
+      const mName = shortModel(explicitId);
+      const isMistral = /ministral/i.test(explicitId);
+      box.hidden = false;
+      box.classList.remove('pending', 'free', 'low', 'crit');
+      if (isMistral) {
+        box.classList.add('free');
+        $('ctxLbl').textContent = `${mName} · Est. quota FS après : ${rem.toFixed(1)} % (hors-quota · 0 %)`;
+        $('ctxFill').style.width = Math.max(0, Math.min(100, rem)) + '%';
+        return;
+      }
+      const hasWs = Boolean(S.workspaceRootConfirmed && S.lastWorkspaceRoot);
+      const eff = S.reasoningEffort || 'standard';
+      const effResolved = eff === 'auto' ? (hasWs ? 'deep' : 'standard') : eff;
+      const isHeavy = /opus|astra|6\.2-pro|sonnet-4\.6/i.test(explicitId);
+      const isLight = /haiku|luna|mini/i.test(explicitId) || selectedChoice === 'tier:light';
+      let estTurns = hasWs ? (effResolved === 'max' ? 6 : (effResolved === 'standard' ? 3 : 4)) : 1;
+      if (isLight) estTurns = Math.min(estTurns, 3);
+      else if (isHeavy && hasWs) estTurns = Math.min(8, estTurns + 1);
+      const weight = effResolved === 'max' ? 1.15 : (effResolved === 'standard' ? 0.95 : 1.0);
+      const delta = Math.min(rem, Math.max(0.2, Math.round(estTurns * 0.2 * weight * 10) / 10));
+      const after = Math.max(0, Math.round((rem - delta) * 10) / 10);
+      box.classList.toggle('low', after <= 25 && after > 10);
+      box.classList.toggle('crit', after <= 10);
+      $('ctxLbl').textContent = `${mName} · Est. quota FS après : ~${after.toFixed(1)} % (−${delta.toFixed(1)} % · ~${estTurns}t)`;
+      $('ctxFill').style.width = Math.max(0, Math.min(100, after)) + '%';
     }
-    $('task').addEventListener('input', updateCtxGauge);
+    if ($('task')) $('task').addEventListener('input', updateCtxGauge);
+
+    let fsMcpLoading = false;
+    async function loadFsMcpServers(force = false) {
+      if (fsMcpLoading && !force) return;
+      const listEl = $('fsMcpList');
+      if (!listEl) return;
+      fsMcpLoading = true;
+      try {
+        const [cloudRes, hubRes] = await Promise.all([
+          api('/api/mcp-hub', { action: 'cloud_list' }).catch((e) => ({ ok: false, error: e.message, servers: [] })),
+          api('/api/mcp-hub', { action: 'status' }).catch(() => ({ ok: false, enabledCount: 0, totalCatalog: 0 })),
+        ]);
+        const servers = Array.isArray(cloudRes?.servers) ? cloudRes.servers : [];
+        const hubEnabled = Number(hubRes?.enabledCount ?? 0);
+        if ($('fsMcpCloudCnt')) $('fsMcpCloudCnt').textContent = `${servers.length} FS · ${hubEnabled} Hub`;
+        if (!cloudRes?.ok) {
+          listEl.innerHTML = `<div class="empty-txt" style="padding:4px 0">${esc(cloudRes?.error || 'Session France Student requise pour les serveurs MCP Cloud.')}</div>`;
+        } else if (!servers.length) {
+          listEl.innerHTML = '<div class="empty-txt" style="padding:4px 0">Aucun serveur MCP configuré sur votre compte France Student.</div>';
+        } else {
+          listEl.innerHTML = servers.map((s) => {
+            const id = String(s.id || s.server_id || '');
+            const label = String(s.server_label || s.label || s.name || id || 'MCP');
+            const url = String(s.server_url || s.url || '');
+            const on = s.enabled !== false;
+            return `<div class="mcp-srv-row">
+              <div class="mcp-srv-meta">
+                <span class="mcp-srv-name">${esc(label)}${on ? '' : ' <small style="color:var(--fs-faint)">(inactif)</small>'}</span>
+                <span class="mcp-srv-url" title="${esc(url)}">${esc(url)}</span>
+              </div>
+              ${id ? `<button type="button" class="mem-del" data-del-fsmcp="${esc(id)}" title="Retirer de France Student">✕</button>` : ''}
+            </div>`;
+          }).join('');
+        }
+      } finally {
+        fsMcpLoading = false;
+      }
+    }
+    if ($('fsMcpRefreshBtn')) {
+      $('fsMcpRefreshBtn').onclick = async () => {
+        flash('Actualisation…', 'fsMcpToast');
+        await loadFsMcpServers(true);
+        flash('Serveurs MCP synchronisés', 'fsMcpToast');
+      };
+    }
+    if ($('fsMcpAddBtn')) {
+      $('fsMcpAddBtn').onclick = async () => {
+        const serverLabel = ($('fsMcpLabelInput')?.value || '').trim();
+        const serverUrl = ($('fsMcpUrlInput')?.value || '').trim();
+        if (!serverLabel || !serverUrl) {
+          flash('Nom et URL HTTPS requis', 'fsMcpToast', true);
+          return;
+        }
+        try {
+          const res = await api('/api/mcp-hub', { action: 'cloud_add', name: serverLabel, url: serverUrl, serverLabel, serverUrl, enabled: true });
+          if (!res?.ok) throw new Error(res?.error || 'Ajout refusé');
+          if ($('fsMcpLabelInput')) $('fsMcpLabelInput').value = '';
+          if ($('fsMcpUrlInput')) $('fsMcpUrlInput').value = '';
+          flash(`Ajouté à France Student : ${serverLabel}`, 'fsMcpToast');
+          await loadFsMcpServers(true);
+        } catch (err) {
+          flash(err.message, 'fsMcpToast', true);
+        }
+      };
+    }
+    if ($('fsMcpSyncBtn')) {
+      $('fsMcpSyncBtn').onclick = async () => {
+        try {
+          flash('Synchronisation Hub → France Student…', 'fsMcpToast');
+          const res = await api('/api/mcp-hub', { action: 'sync_to_fs' });
+          if (!res?.ok) throw new Error(res?.error || 'Échec de synchronisation');
+          flash(`Synchro OK : ${res.syncedCount || 0} ajouté(s), ${res.skippedCount || 0} déjà présent(s)`, 'fsMcpToast');
+          await loadFsMcpServers(true);
+        } catch (err) {
+          flash(err.message, 'fsMcpToast', true);
+        }
+      };
+    }
 
     const seenActive = new Map();
     function notifyFinishedJobs() {
@@ -5248,12 +5376,25 @@
         return;
       }
       if (e.target.closest('#approveCancelBtn')) {
-        if (pendingApproval && !$('task').value.trim()) {
+        if (pendingApproval && $('task') && !$('task').value.trim()) {
           $('task').value = pendingApproval.task;
           syncCmdPills();
         }
         pendingApproval = null;
         renderApprovalBox();
+        return;
+      }
+      const delFsMcpBtn = e.target.closest('[data-del-fsmcp]');
+      if (delFsMcpBtn) {
+        const serverId = delFsMcpBtn.dataset.delFsmcp;
+        try {
+          const res = await api('/api/mcp-hub', { action: 'cloud_delete', serverId });
+          if (!res?.ok) throw new Error(res?.error || 'Suppression refusée');
+          flash('Serveur MCP retiré de France Student', 'fsMcpToast');
+          await loadFsMcpServers(true);
+        } catch (err) {
+          flash(err.message, 'fsMcpToast', true);
+        }
         return;
       }
       const policyBtn = e.target.closest('[data-policy-id][data-policy-val]');
@@ -5386,10 +5527,14 @@
       if (rerunBtn) {
         const job = (S.history || []).find((h) => (h.jobId || h.id) === rerunBtn.dataset.rerunId);
         if (job?.task) {
-          $('task').value = job.task;
-          $('task').focus();
-          flash('Demande rechargée');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          if ($('task')) {
+            $('task').value = job.task;
+            $('task').focus();
+            flash('Demande rechargée');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            await send({ task: job.task, model: selectedChoice || undefined });
+          }
         }
         return;
       }

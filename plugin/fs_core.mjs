@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.9.0';
+export const CONNECTOR_VERSION = '2.9.1';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const SESSION_COOKIE_NAMES = Object.freeze([
@@ -402,6 +402,7 @@ export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_git', label: 'Git lecture seule (status/diff/log)', writesWorkspace: false },
   { name: 'fs_media', label: 'Média, Image, SVG, FFmpeg & HyperFrames', writesWorkspace: true },
   { name: 'fs_blender', label: 'Blender 3D (Live TCP & Headless)', writesWorkspace: true },
+  { name: 'fs_mcp_hub', label: 'Hub MCP (Local + Cloud France Student)', writesWorkspace: false },
   { name: 'fs_logs', label: 'Journal de bord', writesWorkspace: false },
   { name: 'fs_session', label: 'Session', writesWorkspace: false },
   { name: 'fs_quota', label: 'Quota France Student', writesWorkspace: false },
@@ -559,18 +560,45 @@ export const DEFAULT_AGENTS = [
   { id: -2005, name: 'Claude Fable 5.2', model: 'claude-fable-5-2', modelProvider: 'anthropic' },
 ];
 
-export const REASONING_EFFORTS = Object.freeze(['standard', 'deep', 'max']);
+export const REASONING_EFFORTS = Object.freeze(['auto', 'standard', 'deep', 'max']);
 
-export function normalizeReasoningEffort(val, fallback = 'deep') {
+export function normalizeReasoningEffort(val, fallback = 'auto') {
   const v = String(val ?? '').trim().toLowerCase();
+  if (v === 'auto' || v === 'automatique') return 'auto';
   if (v === 'standard' || v === 'low' || v === 'normal') return 'standard';
   if (v === 'max' || v === 'maximum' || v === 'high' || v === 'xhigh' || v === 'boost') return 'max';
   if (v === 'deep' || v === 'medium' || v === 'approfondi' || v === 'think') return 'deep';
-  return REASONING_EFFORTS.includes(fallback) ? fallback : 'deep';
+  return REASONING_EFFORTS.includes(fallback) ? fallback : 'auto';
+}
+
+/** Resolves `'auto'` into concrete `'standard' | 'deep' | 'max'` based on task complexity, model and budget. */
+export function resolveEffectiveReasoningEffort(requested = 'auto', {
+  promptText = '',
+  routingProfile = 'auto',
+  model = '',
+  quotaRemainingPct = null,
+} = {}) {
+  const norm = normalizeReasoningEffort(requested, 'auto');
+  if (norm !== 'auto') return norm;
+  if (model && isQuotaExemptModel(model)) return 'standard';
+  if (['eco', 'fast'].includes(routingProfile)) return 'standard';
+  if (typeof quotaRemainingPct === 'number' && quotaRemainingPct < 35) return 'standard';
+  const txt = String(promptText || '').trim();
+  if (
+    ['quality', 'security', 'refactor'].includes(routingProfile)
+    || txt.length > 600
+    || /\b(architecture|s[ée]curit[ée]|security|concurrence|algorithme|complexe|audit\s+complet|refonte)\b/i.test(txt)
+  ) {
+    return 'max';
+  }
+  if (txt.length > 0 && txt.length < 110 && !/\b(refactor|bug|fix|corrig|cr[ée]e|modifi|test|api|sql|script)\b/i.test(txt)) {
+    return 'standard';
+  }
+  return 'deep';
 }
 
 export function buildReasoningDirective(effort = 'deep', executionMode = 'generate') {
-  const eff = normalizeReasoningEffort(effort, 'deep');
+  const eff = resolveEffectiveReasoningEffort(effort);
   if (eff === 'max') {
     return executionMode === 'plan'
       ? ' Vérifie les dépendances importantes et les cas limites.'
@@ -811,9 +839,10 @@ export function saveState(st, { replaceHistory = false } = {}) {
 }
 
 /** Computes an adaptive tool-turn cap so light tasks finish fast and heavy ones keep enough headroom. */
-export function computeAdaptiveToolTurns({ routingProfile = 'auto', reasoningEffort = 'deep', executionMode = 'apply' } = {}) {
-  if (reasoningEffort === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) return 14;
-  if (['eco', 'fast'].includes(routingProfile) || reasoningEffort === 'standard') return 5;
+export function computeAdaptiveToolTurns({ routingProfile = 'auto', reasoningEffort = 'auto', executionMode = 'apply', promptText = '', model = '' } = {}) {
+  const eff = resolveEffectiveReasoningEffort(reasoningEffort, { promptText, routingProfile, model });
+  if (eff === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) return 14;
+  if (['eco', 'fast'].includes(routingProfile) || eff === 'standard') return 5;
   if (['plan', 'patch', 'dry-run'].includes(executionMode)) return 6;
   return 8;
 }
@@ -828,10 +857,11 @@ export function estimateFsQuotaAfter({
   promptText = '',
   hasTools = false,
   routingProfile = 'auto',
-  reasoningEffort = 'standard',
+  reasoningEffort = 'auto',
   enableWebSearch = false,
 } = {}) {
   if (typeof remainingPct !== 'number' || !Number.isFinite(remainingPct)) return null;
+  if (!String(model || '').trim()) return null;
   const rem = Math.max(0, Math.min(100, remainingPct));
   const exempt = isQuotaExemptModel(model);
   if (exempt) {
@@ -845,29 +875,31 @@ export function estimateFsQuotaAfter({
       label: `Estimation quota FS après : ${rem.toFixed(1)} % (hors-quota · 0 %)`,
     };
   }
+  const eff = resolveEffectiveReasoningEffort(reasoningEffort, { promptText, routingProfile, model, quotaRemainingPct: rem });
   const txt = String(promptText || '').trim();
   const len = txt.length;
   const complex = len > 420 || /\b(refactor|refonte|architecture|audit|complet|tout|tous|toutes|migrat|multi|benchmark|optimis)\b/i.test(txt);
   let estTurns = 1;
   if (hasTools) {
-    if (reasoningEffort === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) estTurns = complex ? 8 : 6;
-    else if (['eco', 'fast'].includes(routingProfile) || reasoningEffort === 'standard') estTurns = complex ? 4 : 3;
+    if (eff === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) estTurns = complex ? 8 : 6;
+    else if (['eco', 'fast'].includes(routingProfile) || eff === 'standard') estTurns = complex ? 4 : 3;
     else estTurns = complex ? 6 : (len > 140 ? 5 : 3);
   } else if (enableWebSearch) {
     estTurns = 2;
   }
   if (hasTools && enableWebSearch) estTurns += 1;
-  const weight = reasoningEffort === 'max' ? 1.15 : (reasoningEffort === 'standard' ? 0.95 : 1.0);
+  const weight = eff === 'max' ? 1.15 : (eff === 'standard' ? 0.95 : 1.0);
   const deltaPct = Math.min(rem, Math.max(0.2, Math.round(estTurns * 0.2 * weight * 10) / 10));
   const afterPct = Math.max(0, Math.round((rem - deltaPct) * 10) / 10);
   return {
     exempt: false,
     model,
+    effectiveEffort: eff,
     remainingBeforePct: Number(rem.toFixed(1)),
     deltaPct,
     afterPct,
     estTurns,
-    label: `Estimation quota FS après : ~${afterPct.toFixed(1)} % (−${deltaPct.toFixed(1)} % · ~${estTurns} tours)`,
+    label: `Estimation quota FS après : ~${afterPct.toFixed(1)} % (−${deltaPct.toFixed(1)} % · ~${estTurns} tours · ${model})`,
   };
 }
 
@@ -1637,8 +1669,38 @@ export async function fetchCloudMcpServers(state) {
   return asList(res);
 }
 
+export function buildFsCloudMcpPayload({
+  label,
+  serverLabel: labelAlias,
+  server_label: labelSnake,
+  name: nameAlias,
+  url,
+  serverUrl: urlAlias,
+  server_url: urlSnake,
+  description = '',
+  server_description: descSnake = '',
+  headers = null,
+  enabled = true,
+} = {}) {
+  const serverLabel = String(label || labelAlias || labelSnake || nameAlias || '').trim().slice(0, 64);
+  const serverUrl = String(url || urlAlias || urlSnake || '').trim();
+  if (!serverLabel || !serverUrl) throw new Error('Nom et URL du serveur MCP requis.');
+  if (!/^https?:\/\//i.test(serverUrl)) throw new Error('URL MCP invalide (http:// ou https:// attendu).');
+  return {
+    server_label: serverLabel,
+    server_url: serverUrl,
+    server_description: String(description || descSnake || `Serveur MCP ${serverLabel}`).trim().slice(0, 500),
+    enabled: Boolean(enabled),
+    ...(headers && typeof headers === 'object' && Object.keys(headers).length ? { headers } : {}),
+  };
+}
+
 export async function addCloudMcpServer(state, payload) {
   return fsJson(state, 'POST', '/mcp/servers', payload);
+}
+
+export async function updateCloudMcpServer(state, serverId, payload) {
+  return fsJson(state, 'POST', `/mcp/servers/${encodeURIComponent(String(serverId || ''))}`, payload);
 }
 
 export async function deleteCloudMcpServer(state, serverId) {
@@ -2477,7 +2539,11 @@ export function pickModel(raw, available, state, explicit, {
     };
   };
 
-  const effectiveEffort = normalizeReasoningEffort(directives.reasoningEffort || state?.reasoningEffort, 'deep');
+  const effectiveEffort = resolveEffectiveReasoningEffort(directives.reasoningEffort || state?.reasoningEffort, {
+    promptText: prompt,
+    routingProfile: profile,
+    quotaRemainingPct: quotaPct,
+  });
   if (wanted && !forcedTier) {
     const matching = wantedNorm === 'mistral'
       ? exemptPool
@@ -3128,7 +3194,11 @@ export async function streamGeneration({
   }
   const effectiveSignal = timeoutCtrl.signal;
 
-  const eff = normalizeReasoningEffort(state?.reasoningEffort, 'standard');
+  const eff = resolveEffectiveReasoningEffort(state?.reasoningEffort, {
+    promptText: prompt,
+    routingProfile: state?.routingProfile || 'auto',
+    model,
+  });
   const apiEffort = eff === 'max' ? 'high' : (eff === 'deep' ? 'medium' : 'low');
 
   const runOpenAiResponses = async () => {

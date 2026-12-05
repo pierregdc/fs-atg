@@ -1,8 +1,8 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.9.0 pour Antigravity : connexion Auth.js v5 fiable, estimation du quota FS dès le lancement, règle AGENTS.md compacte (−75 % tokens AG), interface épurée, auto-repli sur refus, délégation directe sur disque (/undo), cache ciblé 120s et hors-quota Mistral strict à 0 %.",
-  "version": "2.9.0",
+  "description": "Orchestrateur France Student v2.9.1 pour Antigravity : panneau épuré (sans zone de saisie redondante), bouton Raisonnement Auto, jauge d’estimation liée au modèle choisi, Hub MCP intégré & synchronisé avec France Student Cloud (/mcp/servers), Auth.js v5 fiable et hors-quota Mistral à 0 %.",
+  "version": "2.9.1",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour créer ou modifier directement ce module avec France Student",

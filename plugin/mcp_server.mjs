@@ -81,8 +81,10 @@ import { executeDocRead } from './doc_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
 import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
 import { BLENDER_ACTIONS, executeBlenderAction } from './blender_tools.mjs';
+import { MCP_HUB_ACTIONS, executeMcpHubAction } from './mcp_hub.mjs';
 
-const CLIENT_TOOLS_INSTRUCTIONS = `Sois concis. Utilise les outils locaux pour lire/modifier les fichiers demandés, puis termine par un bilan court (2-4 lignes).`;
+// Vide pour les modèles avec clientTools natifs (évite les faux refus « agent externe » sur GPT-6 Sol/Luna).
+const CLIENT_TOOLS_INSTRUCTIONS = '';
 
 const NATURAL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
@@ -403,6 +405,7 @@ function publicView(j) {
     canvasPreview: j.canvasPreview ?? null,
     computerSteps: j.computerSteps ?? null,
     antigravitySavings: j.antigravitySavings ?? null,
+    quotaEstimate: j.quotaEstimate ?? null,
   };
 }
 
@@ -1002,7 +1005,7 @@ server.registerTool('fs_delegate', {
     parentJobId: z.string().optional().describe('Suite d’un job précédent.'),
     executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate (outils) ou plan/patch/dry-run (lecture seule).'),
     permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge : plan, acceptEdits (/undo) ou full (+ run_command).'),
-    reasoningEffort: z.enum(['standard', 'deep', 'max']).optional().describe('standard (simple), deep (code), max (complexe).'),
+    reasoningEffort: z.enum(['auto', 'standard', 'deep', 'max']).optional().describe('auto (adaptatif), standard (simple), deep (code), max (complexe).'),
     routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('auto (défaut), eco/fast (léger), quality/security/refactor (lourd).'),
     webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Recherche Web France Student.'),
     canvas: z.enum(['auto', 'on', 'off']).optional().describe('Canvas/Artefacts live.'),
@@ -1504,6 +1507,36 @@ server.registerTool('fs_blender', {
       ],
     };
   }
+  return asCompactText(res);
+});
+
+server.registerTool('fs_mcp_hub', {
+  title: 'Hub MCP (Local + Cloud France Student) [ATG]',
+  description: 'Gère et appelle les serveurs MCP locaux (stdio/HTTP/SSE) et les serveurs MCP Cloud natifs de France Student (/mcp/servers) pour que France Student et Antigravity partagent les mêmes MCP.',
+  inputSchema: {
+    action: z.enum(MCP_HUB_ACTIONS).default('list').describe('list, probe, enable, disable, configure, ping, tools, call, resources, read_resource, prompts, export_config, cloud_list, cloud_add, cloud_update, cloud_delete, sync_to_fs, blender, roblox ou deskdock.'),
+    connectorId: z.string().optional().describe('ID du connecteur local ou personnalisé.'),
+    serverId: z.string().optional().describe('ID du serveur MCP Cloud France Student (cloud_update / cloud_delete).'),
+    name: z.string().optional().describe('Nom/label du serveur MCP.'),
+    url: z.string().optional().describe('URL HTTP/SSE distante du serveur MCP.'),
+    description: z.string().optional(),
+    command: z.string().optional(),
+    args: z.array(z.string()).optional(),
+    transport: z.enum(['stdio', 'http', 'sse']).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    enabled: z.boolean().optional(),
+    toolName: z.string().optional().describe('Nom de l’outil MCP à appeler (action="call").'),
+    toolArgs: z.record(z.string(), z.any()).optional().describe('Arguments JSON de l’outil MCP.'),
+    uri: z.string().optional().describe('URI pour read_resource.'),
+    category: z.string().optional(),
+    query: z.string().optional(),
+    onlyEnabled: z.boolean().optional(),
+    workspaceRoot: z.string().optional(),
+  },
+}, async (params) => {
+  const st = loadState();
+  const ws = params.workspaceRoot || st.lastWorkspaceRoot || '';
+  const res = await executeMcpHubAction({ ...params, workspaceRoot: ws });
   return asCompactText(res);
 });
 

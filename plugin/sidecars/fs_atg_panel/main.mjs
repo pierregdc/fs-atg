@@ -96,6 +96,7 @@ import {
 import { executeComputerAction } from '../../computer_use.mjs';
 import { executeCanvasAction } from '../../canvas_tools.mjs';
 import { executeThinkingAction, getThinkingSnapshot } from '../../thinking_tools.mjs';
+import { executeMcpHubAction } from '../../mcp_hub.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -112,7 +113,7 @@ const jobs = new Map();
 const running = new Map();
 const queue = [];
 
-const PANEL_TOOLS_INSTRUCTIONS = `Sois concis. Utilise les outils locaux pour lire/modifier les fichiers demandés, puis termine par un bilan court (2-4 lignes).`;
+const PANEL_TOOLS_INSTRUCTIONS = ``;
 
 const PANEL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
@@ -132,13 +133,12 @@ function profileState(st, profile) {
 }
 
 function panelInstructions(executionMode, { useTools = false, reasoningEffort = 'deep', enableCanvas = false } = {}) {
-  const base = useTools
-    ? PANEL_TOOLS_INSTRUCTIONS
-    : (enableCanvas
-      ? PANEL_CANVAS_INSTRUCTIONS
-      : (executionMode === 'plan'
-        ? PANEL_PLAN_INSTRUCTIONS
-        : (executionMode === 'patch' ? PANEL_PATCH_INSTRUCTIONS : PANEL_INSTRUCTIONS)));
+  if (useTools) return PANEL_TOOLS_INSTRUCTIONS;
+  const base = enableCanvas
+    ? PANEL_CANVAS_INSTRUCTIONS
+    : (executionMode === 'plan'
+      ? PANEL_PLAN_INSTRUCTIONS
+      : (executionMode === 'patch' ? PANEL_PATCH_INSTRUCTIONS : PANEL_INSTRUCTIONS));
   return base + buildReasoningDirective(reasoningEffort, executionMode);
 }
 
@@ -501,6 +501,7 @@ function publicView(j) {
     startedAt: j.startedAt,
     endedAt: j.endedAt,
     usage: j.usage,
+    quotaEstimate: j.quotaEstimate ?? null,
     tokenUsage: {
       inputEstimateTokens: tokenMeasurement.localPromptEstimateTokens ?? j.inputEstimateTokens ?? null,
       provider: tokenMeasurement.providerUsage ?? null,
@@ -626,6 +627,14 @@ async function runJob(job) {
       !route.enableCanvas
     );
     const clientTools = useTools ? toolsForPermissionMode(job.permissionMode, job.executionMode) : [];
+    job.quotaEstimate = estimateFsQuotaAfter({
+      model: route.model,
+      remainingPct: q?.remainingPct ?? null,
+      reasoningEffort: job.reasoningEffort,
+      promptText: job.rawTask ?? job.task,
+      routingProfile: route.profile,
+      useClientTools: useTools,
+    });
     const runner = clientTools.length
       ? createWorkspaceToolRunner({
         workspaceRoot: wsRoot,
@@ -1605,6 +1614,11 @@ app.api('/api/delegate', async (data) => {
   queue.push(job);
   pump();
   return { ok: true, jobId: job.id };
+});
+
+app.api('/api/mcp-hub', async (data) => {
+  const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
+  return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
 });
 
 app.api('/api/cancel', (data) => {

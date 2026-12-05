@@ -7,12 +7,21 @@ import { fileURLToPath } from 'node:url';
 import { CREDENTIAL_TARGET, readCredential, writeCredential } from './credential_store.mjs';
 import {
   addCloudMcpServer,
+  buildFsCloudMcpPayload,
   CONNECTOR_VERSION,
   controlDeskDock,
   deleteCloudMcpServer,
   fetchCloudMcpServers,
   loadState,
+  updateCloudMcpServer,
 } from './fs_core.mjs';
+
+export const MCP_HUB_ACTIONS = Object.freeze([
+  'list', 'probe', 'enable', 'disable', 'configure', 'export_config',
+  'ping', 'tools', 'call', 'resources', 'read_resource', 'prompts',
+  'cloud_list', 'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs',
+  'blender', 'roblox', 'deskdock',
+]);
 import { logEvent } from './logger.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1381,6 +1390,12 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
   const action = String(params?.action || 'list').trim();
   const connectors = allHubConnectors(effectivePath);
 
+  if (action === 'status') {
+    const enabledCount = connectors.filter((c) => c.enabled).length;
+    const remoteEnabledCount = connectors.filter((c) => c.enabled && c.url && /^https?:\/\//i.test(c.url)).length;
+    return { ok: true, action: 'status', totalCatalog: connectors.length, enabledCount, remoteEnabledCount };
+  }
+
   if (action === 'list' || action === 'search') {
     const category = String(params.category || '').trim();
     const q = String(params.query || '').trim().toLowerCase();
@@ -1564,16 +1579,27 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
   if (action === 'export_config') {
     const enabled = connectors.filter((c) => c.enabled);
     const mcpServers = {};
+    const cloudMcpServers = [];
     for (const c of enabled) {
-      mcpServers[c.id] = c.url
-        ? { url: c.url, type: c.transport === 'sse' ? 'sse' : 'http', ...(c.headers ? { headers: c.headers } : {}) }
-        : { command: c.command, args: c.args };
+      if (c.url) {
+        mcpServers[c.id] = { url: c.url, type: c.transport === 'sse' ? 'sse' : 'http', ...(c.headers ? { headers: c.headers } : {}) };
+        cloudMcpServers.push(buildFsCloudMcpPayload({
+          label: c.id,
+          url: c.url,
+          description: c.description || c.name,
+          headers: c.headers || null,
+          enabled: true,
+        }));
+      } else {
+        mcpServers[c.id] = { command: c.command, args: c.args };
+      }
     }
     return {
       ok: true,
       action: 'export_config',
       count: enabled.length,
       mcpServers,
+      cloudMcpServers,
       json: JSON.stringify({ mcpServers }, null, 2),
     };
   }
@@ -1599,17 +1625,31 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
 
   if (action === 'cloud_add') {
     const st = loadState();
-    const label = String(params.name || params.connectorId || '').trim();
-    const url = String(params.url || '').trim();
-    if (!label || !url) throw new Error('Paramètres "name" (server_label) et "url" (server_url) requis pour cloud_add.');
-    const created = await addCloudMcpServer(st, {
-      server_label: label.slice(0, 64),
-      server_url: url,
-      server_description: String(params.description || `Serveur MCP ${label}`).slice(0, 500),
-      enabled: true,
-      ...(params.headers ? { headers: params.headers } : {}),
+    const payload = buildFsCloudMcpPayload({
+      label: params.name || params.serverLabel || params.label || params.connectorId,
+      url: params.url || params.serverUrl,
+      description: params.description,
+      headers: params.headers,
+      enabled: params.enabled !== false,
     });
+    const created = await addCloudMcpServer(st, payload);
     return { ok: true, action: 'cloud_add', server: created };
+  }
+
+  if (action === 'cloud_update') {
+    const st = loadState();
+    const serverId = String(params.serverId || params.id || '').trim();
+    if (!serverId) throw new Error('Paramètre "serverId" requis pour cloud_update.');
+    const patch = {};
+    const nextLabel = params.name || params.serverLabel || params.label;
+    const nextUrl = params.url || params.serverUrl;
+    if (nextLabel) patch.server_label = String(nextLabel).trim().slice(0, 64);
+    if (nextUrl) patch.server_url = String(nextUrl).trim();
+    if (params.description !== undefined) patch.server_description = String(params.description).trim().slice(0, 500);
+    if (typeof params.enabled === 'boolean') patch.enabled = params.enabled;
+    if (params.headers && typeof params.headers === 'object') patch.headers = params.headers;
+    const updated = await updateCloudMcpServer(st, serverId, patch);
+    return { ok: true, action: 'cloud_update', server: updated };
   }
 
   if (action === 'cloud_delete') {
@@ -1618,6 +1658,42 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
     if (!serverId) throw new Error('Paramètre "serverId" requis pour cloud_delete.');
     const deleted = await deleteCloudMcpServer(st, serverId);
     return { ok: true, action: 'cloud_delete', deleted };
+  }
+
+  if (action === 'sync_to_fs') {
+    const st = loadState();
+    const existing = await fetchCloudMcpServers(st);
+    const existingUrls = new Set(existing.map((s) => String(s?.server_url || s?.url || '').trim().toLowerCase()).filter(Boolean));
+    const remoteEnabled = connectors.filter((c) => c.enabled && c.url && /^https?:\/\//i.test(c.url));
+    const synced = [];
+    const skipped = [];
+    for (const c of remoteEnabled) {
+      const urlNorm = c.url.trim().toLowerCase();
+      if (existingUrls.has(urlNorm)) {
+        skipped.push({ id: c.id, url: c.url, reason: 'déjà présent sur France Student' });
+        continue;
+      }
+      const payload = buildFsCloudMcpPayload({
+        label: c.id,
+        url: c.url,
+        description: c.description || c.name,
+        headers: c.headers || null,
+        enabled: true,
+      });
+      const created = await addCloudMcpServer(st, payload);
+      existingUrls.add(urlNorm);
+      synced.push({ id: c.id, url: c.url, server: created });
+    }
+    return {
+      ok: true,
+      action: 'sync_to_fs',
+      syncedCount: synced.length,
+      skippedCount: skipped.length,
+      localStdioOnlyCount: connectors.filter((c) => c.enabled && !c.url).length,
+      synced,
+      skipped,
+      note: 'Les connecteurs HTTP/SSE distants sont enregistrés dans France Student (/mcp/servers) pour être utilisés nativement par les modèles FS.',
+    };
   }
 
   if (action === 'deskdock') {

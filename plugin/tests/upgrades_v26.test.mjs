@@ -15,7 +15,12 @@ import {
   RULES_PATH,
   pickModel,
   DEFAULT_STATE,
+  REASONING_EFFORTS,
+  resolveEffectiveReasoningEffort,
+  MCP_TOOL_CATALOG,
+  buildFsCloudMcpPayload,
 } from '../fs_core.mjs';
+import { MCP_HUB_ACTIONS, executeMcpHubAction } from '../mcp_hub.mjs';
 import {
   fitToolOutputs,
   createWorkspaceToolRunner,
@@ -425,4 +430,51 @@ test('optimisations quota Antigravity et boost France Student (règle compacte, 
     clearReadCache();
     rmSync(tmpWs, { recursive: true, force: true });
   }
+});
+
+test('v2.9.1 raisonnement Auto, jauge liée au modèle choisi, panneau épuré et Hub MCP compatible France Student', async () => {
+  // 1. Raisonnement Auto supporté et résolu selon la tâche
+  assert.ok(REASONING_EFFORTS.includes('auto'));
+  assert.equal(resolveEffectiveReasoningEffort('auto', { promptText: 'Explique let vs const' }), 'standard');
+  assert.equal(resolveEffectiveReasoningEffort('auto', { promptText: 'Architecture sécurité complète multi-services' }), 'max');
+  assert.equal(resolveEffectiveReasoningEffort('auto', { promptText: 'Corrige ce bug API', routingProfile: 'auto', quotaRemainingPct: 80 }), 'deep');
+  assert.equal(resolveEffectiveReasoningEffort('auto', { promptText: 'Corrige ce bug API', routingProfile: 'eco' }), 'standard');
+
+  // 2. Estimation quota liée au modèle : en mode Auto (sans modèle choisi), retourne null
+  assert.equal(estimateFsQuotaAfter({ model: '', remainingPct: 80, promptText: 'Test' }), null);
+  const estPicked = estimateFsQuotaAfter({ model: 'gpt-6.2-sol', remainingPct: 80, promptText: 'Corrige ce bug', reasoningEffort: 'auto', hasTools: true });
+  assert.ok(estPicked && typeof estPicked.afterPct === 'number' && estPicked.afterPct < 80);
+
+  // 3. Hub MCP enregistré dans le catalogue et compatible France Student Cloud (/mcp/servers)
+  assert.ok(MCP_TOOL_CATALOG.some((t) => t.name === 'fs_mcp_hub'));
+  for (const act of ['cloud_list', 'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs']) {
+    assert.ok(MCP_HUB_ACTIONS.includes(act), `action manquante: ${act}`);
+  }
+  const payload = buildFsCloudMcpPayload({
+    serverLabel: 'Context7',
+    serverUrl: 'https://mcp.context7.com/mcp',
+    description: 'Docs à jour',
+    enabled: true,
+  });
+  assert.equal(payload.server_label, 'Context7');
+  assert.equal(payload.server_url, 'https://mcp.context7.com/mcp');
+  assert.equal(payload.enabled, true);
+
+  const exportRes = await executeMcpHubAction({ action: 'export_config' });
+  assert.equal(exportRes.ok, true);
+  assert.ok(Array.isArray(exportRes.cloudMcpServers));
+
+  // 4. mcp_server.mjs enregistre fs_mcp_hub et accepte reasoningEffort 'auto'
+  const mcpSrc = readFileSync(new URL('../mcp_server.mjs', import.meta.url), 'utf-8');
+  assert.match(mcpSrc, /registerTool\(\s*'fs_mcp_hub'/);
+  assert.match(mcpSrc, /z\.enum\(\['auto',\s*'standard',\s*'deep',\s*'max'\]\)/);
+
+  // 5. Panneau épuré : textarea #task retirée, #wsTarget conservé, bouton Auto raisonnement, carte MCP FS présente
+  const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
+  assert.doesNotMatch(html, /<textarea[^>]+id="task"/);
+  assert.doesNotMatch(html, /id="quickLiveBtn"/);
+  assert.match(html, /id="wsTarget"/);
+  assert.match(html, /id="reasoningSeg"[\s\S]{0,200}data-effort="auto"/);
+  assert.match(html, /id="fsMcpList"/);
+  assert.match(html, /id="fsMcpSyncBtn"/);
 });
