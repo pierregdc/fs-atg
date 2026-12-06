@@ -85,6 +85,7 @@ import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
 import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
 import { BLENDER_ACTIONS, executeBlenderAction } from './blender_tools.mjs';
 import { MCP_HUB_ACTIONS, executeMcpHubAction } from './mcp_hub.mjs';
+import { CHROME_ACTIONS, ensureChromeBridgeServer, executeChromeAction } from './chrome_bridge.mjs';
 
 // Vide pour les modèles avec clientTools natifs (évite les faux refus « agent externe » sur GPT-6 Sol/Luna).
 const CLIENT_TOOLS_INSTRUCTIONS = '';
@@ -1588,6 +1589,41 @@ server.registerTool('fs_mcp_hub', {
   const res = await executeMcpHubAction({ ...params, workspaceRoot: ws });
   return asCompactText(res);
 });
+
+server.registerTool('fs_chrome', {
+  title: 'Extension Chrome réelle — DOM, DevTools, Markdown & Onglets [ATG]',
+  description: 'Pilote ton vrai Chrome déjà ouvert via l’extension optionnelle France Student Chrome (téléchargeable depuis le panneau Réglages) : status, tabs, switch, newtab, goto, read, extract_markdown (pages derrière login/SPA), debug_page (diagnostic 1-clic console + réseau 4xx/5xx + DOM), screenshot, click, type, select, press, scroll, wait, console, network, netbody, eval, cookies_info, inbox et clear_inbox.',
+  inputSchema: {
+    action: z.enum(CHROME_ACTIONS).default('status').describe('Action Chrome MCP : status, tabs, switch, newtab, goto, read, extract_markdown, debug_page, screenshot, click, type, select, press, scroll, wait, console, network, netbody, eval, cookies_info, inbox ou clear_inbox.'),
+    tabId: z.number().int().optional().describe('ID de l’onglet cible (optionnel, défaut : onglet actif).'),
+    url: z.string().optional().describe('URL http(s) pour goto / newtab.'),
+    ref: z.number().int().optional().describe('Numéro [ref] de l’élément retourné par read (pour click, type, select).'),
+    text: z.string().optional().describe('Texte à saisir pour type.'),
+    submit: z.boolean().optional().describe('Valider le formulaire après type.'),
+    clear: z.boolean().optional().describe('Remplacer le contenu existant avant type.'),
+    value: z.string().optional().describe('Option à sélectionner pour select.'),
+    key: z.string().optional().describe('Touche clavier pour press (Enter, Tab, Escape…).'),
+    direction: z.enum(['down', 'up', 'top', 'bottom']).optional().describe('Direction pour scroll.'),
+    amount: z.number().optional().describe('Pixels pour scroll.'),
+    ms: z.number().int().min(100).max(10000).optional().describe('Durée en ms pour wait.'),
+    limit: z.number().int().min(1).max(200).optional().describe('Limite d’entrées pour console / network / debug_page.'),
+    level: z.string().optional().describe('Filtre niveau console (error, warning, log).'),
+    filter: z.string().optional().describe('Filtre URL pour network.'),
+    failedOnly: z.boolean().optional().describe('Pour network / debug_page : uniquement les requêtes en échec.'),
+    id: z.number().int().optional().describe('ID de requête réseau pour netbody.'),
+    code: z.string().optional().describe('Expression JS à évaluer dans la page pour eval.'),
+    maxChars: z.number().int().min(1000).max(30000).optional().describe('Taille max pour extract_markdown.'),
+    timeoutMs: z.number().int().min(2000).max(60000).optional().describe('Timeout d’exécution en ms.'),
+  },
+}, async (params) => {
+  const st = loadState();
+  const res = await executeChromeAction(params, {
+    permissionMode: st.permissionMode || 'acceptEdits',
+  });
+  return asCompactText(res);
+});
+
+void ensureChromeBridgeServer();
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

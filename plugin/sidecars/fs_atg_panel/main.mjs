@@ -104,6 +104,12 @@ import { executeComputerAction } from '../../computer_use.mjs';
 import { executeCanvasAction } from '../../canvas_tools.mjs';
 import { executeThinkingAction, getThinkingSnapshot } from '../../thinking_tools.mjs';
 import { executeMcpHubAction } from '../../mcp_hub.mjs';
+import {
+  CHROME_EXTENSION_ZIP_PATH,
+  ensureChromeBridgeServer,
+  executeChromeAction,
+  getChromeBridgeStatus,
+} from '../../chrome_bridge.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -1719,6 +1725,30 @@ app.api('/api/mcp-hub', async (data) => {
   return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
 });
 
+app.api('/api/chrome/status', async () => await getChromeBridgeStatus(), 'GET');
+
+app.api('/api/chrome/exec', async (data) => {
+  state = loadState();
+  return await executeChromeAction(data || {}, {
+    permissionMode: state.permissionMode || 'acceptEdits',
+  });
+});
+
+app.page('/api/chrome/download', () => {
+  try {
+    const zipBuf = readFileSync(CHROME_EXTENSION_ZIP_PATH);
+    return new Response(zipBuf, {
+      contentType: 'application/zip',
+      headers: {
+        'Content-Disposition': 'attachment; filename="fs-atg-chrome-extension.zip"',
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch {
+    return new Response('Archive extension Chrome introuvable.', { status: 404, contentType: 'text/plain; charset=utf-8' });
+  }
+});
+
 app.api('/api/routing-matrix', async () => {
   state = loadState();
   const [modelsBundle, imageBundle] = await Promise.all([
@@ -1937,5 +1967,6 @@ const runSilentUpdateCheck = async () => {
 setTimeout(runSilentUpdateCheck, 2_000).unref?.();
 setInterval(runSilentUpdateCheck, 30 * 60_000).unref?.();
 
+void ensureChromeBridgeServer();
 logEvent('info', 'panel', 'panel.started', `Panneau latéral France Student [ATG] v${CONNECTOR_VERSION} démarré.`);
 app.run();

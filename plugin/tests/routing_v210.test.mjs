@@ -357,12 +357,12 @@ test('v2.10.0 matrice récapitulative, versions synchronisées et refonte UI san
     assert.ok(row.chains.max.every((id) => !isQuotaExemptModel(id)));
   }
 
-  // Versions synchronisées à 2.10.0
+  // Versions synchronisées entre fs_core.mjs, package.json et plugin.json
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
   const pluginJson = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf-8'));
-  assert.equal(CONNECTOR_VERSION, '2.10.0');
-  assert.equal(pkg.version, '2.10.0');
-  assert.equal(pluginJson.version, '2.10.0');
+  assert.equal(CONNECTOR_VERSION, pkg.version);
+  assert.equal(pluginJson.version, pkg.version);
+  assert.match(pkg.version, /^2\.(1[0-9]|[2-9]\d)\.\d+$/);
 
   // Refonte UI : nouveaux contrôles présents, ARIA cohérente et absence de dégradés néon « IA »
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');

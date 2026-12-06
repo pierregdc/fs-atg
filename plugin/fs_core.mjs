@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.10.0';
+export const CONNECTOR_VERSION = '2.11.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
@@ -416,6 +416,7 @@ export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_media', label: 'Média, Image, SVG, FFmpeg & HyperFrames', writesWorkspace: true },
   { name: 'fs_blender', label: 'Blender 3D (Live TCP & Headless)', writesWorkspace: true },
   { name: 'fs_mcp_hub', label: 'Hub MCP (Local + Cloud France Student)', writesWorkspace: false },
+  { name: 'fs_chrome', label: 'Extension Chrome réelle (DOM, DevTools, Markdown)', writesWorkspace: false },
   { name: 'fs_logs', label: 'Journal de bord', writesWorkspace: false },
   { name: 'fs_session', label: 'Session', writesWorkspace: false },
   { name: 'fs_quota', label: 'Quota France Student', writesWorkspace: false },

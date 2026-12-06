@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>France Student</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body class="gated">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7.5V12l3 2"/></symbol>
+      <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="i-page" viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></symbol>
+      <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+      <symbol id="i-agent" viewBox="0 0 24 24"><path d="M6 4l13 6.2-5.6 2.2L11.2 18z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Écran de connexion : tout le reste est masqué tant qu'on n'est pas connecté -->
+  <section id="gate" class="gate">
+    <img class="gate-logo" src="assets/hex.png" alt="France Student">
+    <h1>Connecte-toi pour continuer</h1>
+    <p id="gate-msg">L'assistant utilise ton compte France Student.</p>
+    <button id="btn-login" class="btn primary wide">Se connecter</button>
+    <button id="btn-retry" class="btn ghost wide">J'ai terminé, vérifier</button>
+    <button id="btn-token-toggle" class="link">Utiliser un jeton d'accès</button>
+    <div id="token-box" class="token-box" hidden>
+      <input id="g-token" type="password" autocomplete="off" placeholder="Jeton d'accès">
+      <button id="g-token-ok" class="btn">Valider</button>
+    </div>
+  </section>
+
+  <div id="app" class="app">
+    <header>
+      <img class="wordmark" src="assets/logo.png" alt="France Student">
+      <div class="actions">
+        <button id="btn-atg-push" class="atg-pill" title="Envoyer cette page (Markdown) à Antigravity / France Student [ATG]" aria-label="Envoyer à ATG"><span id="atg-dot" class="atg-dot"></span><span>→ ATG</span></button>
+        <button id="btn-history" class="icon" title="Historique" aria-label="Historique"><svg class="ic"><use href="#i-history"/></svg></button>
+        <button id="btn-new" class="icon" title="Nouvelle conversation" aria-label="Nouvelle conversation"><svg class="ic"><use href="#i-new"/></svg></button>
+        <button id="btn-settings" class="icon" title="Réglages" aria-label="Réglages"><svg class="ic"><use href="#i-settings"/></svg></button>
+      </div>
+    </header>
+
+    <main id="messages" aria-live="polite">
+      <div class="empty" id="empty">
+        <h2 id="greeting">Salut</h2>
+        <p>Comment puis-je t'aider aujourd'hui ?</p>
+        <div class="suggests">
+          <button class="suggest" data-prompt="Résume cette page en points clés.">Résumer cette page<svg class="ic"><use href="#i-arrow"/></svg></button>
+          <button class="suggest" data-prompt="Explique-moi cette page simplement, comme si j'avais 15 ans.">Expliquer simplement<svg class="ic"><use href="#i-arrow"/></svg></button>
+          <button class="suggest" data-prompt="Fais-moi 5 questions de révision sur cette page.">Me poser des questions de révision<svg class="ic"><use href="#i-arrow"/></svg></button>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div id="activity" class="activity" hidden><span class="spin"></span><span id="activity-text">Réflexion…</span></div>
+      <div class="composer">
+        <div id="mode-bar" class="modebar" hidden>
+          <span>Mode</span>
+          <div class="seg" role="radiogroup" aria-label="Mode de l'agent">
+            <button type="button" data-mode="manual" role="radio" title="Tu valides chaque action">Manuel</button>
+            <button type="button" data-mode="semi" role="radio" title="Un second modèle autorise les actions sûres et te demande pour les autres">Semi-auto</button>
+            <button type="button" data-mode="auto" role="radio" title="L'IA agit sans te demander">Auto</button>
+          </div>
+        </div>
+        <div id="model-pop" class="mpop" hidden>
+          <label class="mq"><svg class="ic"><use href="#i-search"/></svg><input id="model-q" type="text" placeholder="Rechercher des modèles…" autocomplete="off"></label>
+          <div id="model-list" class="mlist" role="listbox"></div>
+        </div>
+        <div id="atts" class="atts" hidden></div>
+        <textarea id="input" rows="1" placeholder="Écris un message…"></textarea>
+        <div class="composer-row">
+          <div class="left">
+            <button type="button" id="model-btn" class="model-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Choisir le modèle">
+              <span id="model-logo" class="plogo" aria-hidden="true"></span>
+              <span id="model-name"></span>
+              <svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <select id="model" hidden aria-hidden="true"></select>
+          </div>
+          <div class="right">
+            <button type="button" id="btn-attach" class="tog attach" title="Joindre des fichiers ou images" aria-label="Joindre"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12l-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></svg></button><input type="file" id="file-in" multiple hidden>
+            <label class="tog" title="Joindre une capture d'écran de la page ouverte"><input type="checkbox" id="t-page"><svg class="ic"><use href="#i-page"/></svg><span>Page</span></label>
+            <label class="tog" title="Recherche web du modèle"><input type="checkbox" id="t-web"><svg class="ic"><use href="#i-web"/></svg><span>Web</span></label>
+            <label class="tog" title="Le modèle peut cliquer, saisir et naviguer, avec ta confirmation"><input type="checkbox" id="t-agent"><svg class="ic"><use href="#i-agent"/></svg><span>Agent</span></label>
+            <button id="btn-send" class="send" title="Envoyer" aria-label="Envoyer"><svg class="ic"><use href="#i-send"/></svg></button>
+            <button id="btn-stop" class="send stop" title="Arrêter" aria-label="Arrêter" hidden><svg class="ic"><use href="#i-stop"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <div id="guide" class="modal" hidden>
+      <div class="modal-card guide-card" role="dialog" aria-labelledby="gd-title">
+        <div class="gd-dots" id="gd-dots"></div>
+        <h3 id="gd-title"></h3>
+        <div id="gd-body"></div>
+        <div class="row">
+          <button id="gd-next" class="btn primary">Suivant</button>
+          <button id="gd-skip" class="btn">Passer</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="auto-warn" class="modal" hidden>
+      <div class="modal-card" role="alertdialog" aria-labelledby="aw-title">
+        <h3 id="aw-title">Activer le mode automatique ?</h3>
+        <p>L'IA va cliquer, saisir du texte et naviguer sans te demander. Une page piégée peut essayer de la manipuler.</p>
+        <p>Les champs mot de passe et carte bancaire restent interdits. Tu peux tout arrêter avec le bouton Arrêter.</p>
+        <div class="row">
+          <button id="aw-ok" class="btn primary">Activer l'auto</button>
+          <button id="aw-cancel" class="btn">Annuler</button>
+        </div>
+      </div>
+    </div>
+
+    <aside id="history" class="drawer" hidden>
+      <div class="drawer-head"><strong>Historique</strong><button id="history-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div id="history-list"></div>
+    </aside>
+
+    <aside id="settings" class="drawer" hidden>
+      <div class="drawer-head"><strong>Réglages</strong><button id="settings-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
+      <div class="form">
+        <label class="check"><input type="checkbox" id="s-readonly"> Lecture seule : l'agent ne peut faire aucune action
+        </label>
+        <label class="check"><input type="checkbox" id="s-atg-enabled" checked> Pont Antigravity [ATG] (MCP local <code>fs_chrome</code>)
+        </label>
+        <label>Port local ATG (127.0.0.1)
+          <input id="s-atg-port" type="number" min="1024" max="65535" placeholder="52010">
+        </label>
+        <p id="s-atg-status" class="hint">Pont ATG : vérification…</p>
+        <div class="row">
+          <button id="s-atg-debug" type="button" class="btn">Envoyer diagnostic DevTools → ATG</button>
+        </div>
+        <label>Modèle vérificateur (mode semi-auto)
+          <select id="s-reviewer"></select>
+        </label>
+        <label>Sites validés : actions sans confirmation (un par ligne)
+          <textarea id="s-hosts" rows="3" placeholder="exemple.fr"></textarea>
+        </label>
+        <label>Adresse de l'API
+          <input id="s-api" type="url" placeholder="https://api.francestudent.org">
+        </label>
+        <label>Jeton d'accès manuel (secours)
+          <input id="s-token" type="password" autocomplete="off" placeholder="Laisser vide : connexion automatique">
+        </label>
+        <p class="hint">Le jeton manuel reste dans ce navigateur. Il n'est utile que si la connexion automatique est bloquée (captcha, double authentification).</p>
+        <div class="row">
+          <button id="s-save" class="btn primary">Enregistrer</button>
+          <button id="s-guide" class="btn">Revoir le guide de démarrage</button>
+          <button id="s-remove-block" class="btn">Retirer le bloc agent de mes instructions</button>
+        </div>
+        <p id="s-msg" class="hint"></p>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
