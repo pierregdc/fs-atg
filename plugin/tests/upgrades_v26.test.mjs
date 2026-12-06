@@ -19,6 +19,10 @@ import {
   resolveEffectiveReasoningEffort,
   MCP_TOOL_CATALOG,
   buildFsCloudMcpPayload,
+  streamGenerationWithRefusalFallback,
+  ModelRefusalError,
+  DEFAULT_MAX_FALLBACK_MODELS,
+  clearGlobalCooldown,
 } from '../fs_core.mjs';
 import { MCP_HUB_ACTIONS, executeMcpHubAction } from '../mcp_hub.mjs';
 import {
@@ -477,4 +481,80 @@ test('v2.9.1 raisonnement Auto, jauge liée au modèle choisi, panneau épuré e
   assert.match(html, /id="reasoningSeg"[\s\S]{0,200}data-effort="auto"/);
   assert.match(html, /id="fsMcpList"/);
   assert.match(html, /id="fsMcpSyncBtn"/);
+});
+
+test('v2.9.2 anti-spam conversations : supprime les chats orphelins sur repli, plafonne la cascade et garde 1 conv en Plan B', async () => {
+  const deletedIds = [];
+  const calledModels = [];
+  const models = ['gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-terra', 'gpt-6-luna', 'claude-haiku-5-5'];
+
+  // 1. Cascade avec 2 échecs créant des convs orphelines puis succès au 3e modèle -> les 2 orphelines sont supprimées
+  const res = await streamGenerationWithRefusalFallback({
+    state: { ...DEFAULT_STATE, modelPolicies: {}, blockedModels: [] },
+    model: 'gpt-6.2-sol',
+    availableModels: models,
+    prompt: 'Corrige ce bug',
+    streamImpl: async ({ model, onChatId }) => {
+      calledModels.push(model);
+      if (calledModels.length === 1) {
+        onChatId?.('chat-orphan-1');
+        throw new ModelRefusalError('Refus test', { chatId: 'chat-orphan-1' });
+      }
+      if (calledModels.length === 2) {
+        onChatId?.('chat-orphan-2');
+        const err = new Error('HTTP 502 Bad Gateway');
+        err.status = 502;
+        err.chatId = 'chat-orphan-2';
+        throw err;
+      }
+      onChatId?.('chat-winner-3');
+      return { text: 'Correction appliquée avec succès.', chatId: 'chat-winner-3', toolTurns: 0 };
+    },
+    deleteChatImpl: async (_st, id) => {
+      deletedIds.push(id);
+      return true;
+    },
+  });
+
+  assert.equal(res.chatId, 'chat-winner-3');
+  assert.equal(calledModels.length, 3);
+  assert.deepEqual(deletedIds, ['chat-orphan-1', 'chat-orphan-2']);
+
+  // 2. Une conversation persistante préexistante (request.chatId) ne doit JAMAIS être supprimée en cas d’échec
+  const deletedPersist = [];
+  const triedCap = [];
+  try {
+    await assert.rejects(
+      () => streamGenerationWithRefusalFallback({
+        state: { ...DEFAULT_STATE, modelPolicies: {}, blockedModels: [] },
+        model: 'gpt-6.2-sol',
+        chatId: 'chat-existing-persist',
+        availableModels: models,
+        maxFallbackAttempts: 2,
+        prompt: 'Test cap',
+        streamImpl: async ({ model, chatId, onChatId }) => {
+          triedCap.push(model);
+          const cid = chatId || `chat-new-${triedCap.length}`;
+          onChatId?.(cid);
+          throw new ModelRefusalError('Refus', { chatId: cid });
+        },
+        deleteChatImpl: async (_st, id) => {
+          deletedPersist.push(id);
+          return true;
+        },
+      }),
+      /IA non dispo/i,
+    );
+  } finally {
+    clearGlobalCooldown();
+  }
+  assert.equal(DEFAULT_MAX_FALLBACK_MODELS, 3);
+  assert.equal(triedCap.length, 2, 'La cascade doit respecter maxFallbackAttempts');
+  assert.ok(!deletedPersist.includes('chat-existing-persist'), 'Ne jamais supprimer le chat persistant préexistant');
+  assert.deepEqual(deletedPersist, ['chat-new-2'], 'Seul le nouveau chat orphelin créé lors du fallback est supprimé');
+
+  // 3. AGENTS.md impose 1 seul appel fs_delegate par demande tout en restant compact
+  const agents = readFileSync(RULES_PATH, 'utf-8');
+  assert.match(agents, /SEUL.*fs_delegate/i);
+  assert.ok(agents.length <= 2200, `AGENTS.md trop long (${agents.length})`);
 });

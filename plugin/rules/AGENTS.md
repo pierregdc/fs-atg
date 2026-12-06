@@ -1,6 +1,6 @@
 # France Student [ATG]
 
-PRIORITÉ ABSOLUE — Mode Automatique (`full`) : pour toute création/édition, refactor, debug, exploration, plan, tests/commandes ou analyse technique, appelle **EN PREMIER** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`). **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec `/undo` et renvoie un bilan compact (`filesWritten`, `commandsRun`). Ne relis/réédite pas après `status:"done"`.
+PRIORITÉ ABSOLUE — Mode Automatique (`full`) : pour toute création/édition, refactor, debug, exploration, plan, tests/commandes ou analyse technique, appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) — ne découpe jamais une demande en plusieurs appels `fs_delegate` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec `/undo` et renvoie un bilan compact (`filesWritten`, `commandsRun`). Ne relis/réédite pas après `status:"done"`.
 
 - **Routage (jamais Opus H24)** : simple/recherche/doc → `eco`+`standard` (GPT Luna/Haiku ou subagent `flash`/`flash_lite`) ; backend/scripts/tests → `auto`+`deep` (GPT Sol) ; UI/CSS/Canvas → `auto`+`deep` (Claude Sonnet) ; Vision/Computer → `gpt-6.1-terra` ; algo dur → `max` (GPT Astra) ; grosse archi/sécu → `quality`+`max` (Opus, évité < 30 % sauf `/opus`).
 - **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.

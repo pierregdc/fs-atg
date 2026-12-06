@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.9.1';
+export const CONNECTOR_VERSION = '2.9.2';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const SESSION_COOKIE_NAMES = Object.freeze([
@@ -913,8 +913,8 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
   const writesDirectly = effectivePerm === 'acceptEdits' || effectivePerm === 'full';
   const header = auto
     ? (writesDirectly
-      ? `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** \`fs_delegate\` (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=120\`). **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`
-      : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
+      ? `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** un **SEUL** \`fs_delegate\` par demande utilisateur (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=120\`) — ne découpe jamais une demande en plusieurs appels \`fs_delegate\` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`
+      : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
     : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think`, ou si l’agent `france-student` est actif.';
   const content = [
     '# France Student [ATG]',
@@ -1614,6 +1614,18 @@ export function fetchChatContext(state, chatId) {
 
 export function compactChatContext(state, chatId) {
   return fsJson(state, 'POST', `/chats/${chatId}/context`);
+}
+
+/** Deletes a France Student chat (best-effort cleanup for orphan chats created by failed fallback attempts). */
+export async function deleteChat(state, chatId) {
+  const id = String(chatId || '').trim();
+  if (!id) return false;
+  try {
+    await fsJson(state, 'DELETE', `/chats/${encodeURIComponent(id)}`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 let cachedPersonalization = null;
@@ -3726,7 +3738,19 @@ export function pickFallbackModel({
  * respecting the starting model tier (never escalating from light to Opus).
  * If no model succeeds, activates a 10-minute cooldown with motif "IA non dispo".
  */
-export async function streamGenerationWithRefusalFallback({ availableModels = [], approvedModel = null, quotaBypass = false, quotaRemainingPct = null, onRetry, ...request }) {
+export const DEFAULT_MAX_FALLBACK_MODELS = 3;
+
+export async function streamGenerationWithRefusalFallback({
+  availableModels = [],
+  approvedModel = null,
+  quotaBypass = false,
+  quotaRemainingPct = null,
+  maxFallbackAttempts = DEFAULT_MAX_FALLBACK_MODELS,
+  onRetry,
+  streamImpl = streamGeneration,
+  deleteChatImpl = deleteChat,
+  ...request
+}) {
   assertModelNotDenied(request.model, request.state);
   const gc = getGlobalCooldown(request.state);
   if (gc.active) {
@@ -3772,9 +3796,13 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
     if (firstReady) model = firstReady;
   }
   const startTier = classifyTier(model, request.state);
+  const initialPersistentChatId = request.chatId || null;
   let chatId = request.chatId;
   let activeRequest = { ...request };
-  const maxAttempts = Math.max(1, rankedAll.length || 1);
+  const baseOnText = request.onText;
+  const baseOnChatId = request.onChatId;
+  const fallbackCap = Math.max(1, Number(maxFallbackAttempts) || DEFAULT_MAX_FALLBACK_MODELS);
+  const maxAttempts = Math.min(Math.max(1, rankedAll.length || 1), fallbackCap);
 
   const pickNextBestToWorst = (current, reason = '') => pickFallbackModel({
     current,
@@ -3788,29 +3816,46 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
     sawQuotaExhausted,
   });
 
+  const cleanupOrphanChat = async (orphanId, failedModel) => {
+    const id = String(orphanId || '').trim();
+    if (!id || id === initialPersistentChatId) return;
+    try {
+      const deleted = await deleteChatImpl(request.state, id);
+      if (deleted) {
+        logEvent('info', 'core', 'chat.orphan_deleted', `Conversation orpheline supprimée après repli (${failedModel}).`, { chatId: id, model: failedModel });
+      }
+    } catch { /* best effort */ }
+  };
+
   for (;;) {
     tried.add(model);
     const attemptNum = tried.size;
     const t0 = Date.now();
     let firstTokenAt = null;
-    const userOnText = activeRequest.onText;
-    activeRequest = {
+    let attemptCreatedChatId = null;
+    const attemptReq = {
       ...activeRequest,
-      onText: (d) => { if (firstTokenAt === null) firstTokenAt = Date.now(); return userOnText?.(d); },
+      onText: (d) => { if (firstTokenAt === null) firstTokenAt = Date.now(); return baseOnText?.(d); },
+      onChatId: (cid) => {
+        if (cid && cid !== chatId) attemptCreatedChatId = cid;
+        return baseOnChatId?.(cid);
+      },
     };
     logEvent('info', 'core', 'stream.attempt', `Essai ${attemptNum}/${maxAttempts} avec ${model} (cascade meilleur -> pire).`, { model, attempt: attemptNum, maxAttempts, hasChatId: Boolean(chatId), clientTools: Boolean(activeRequest.clientTools?.length) });
     try {
-      const result = await streamGeneration({
-        ...activeRequest,
+      const result = await streamImpl({
+        ...attemptReq,
         model,
         chatId,
       });
+      if (result?.chatId && result.chatId !== chatId) attemptCreatedChatId = result.chatId;
       const trimmedText = String(result?.text ?? '').trim();
       const hasCanvasDocs = Array.isArray(result?.canvasDocuments) && result.canvasDocuments.length > 0;
       const hasReturnedTools = Array.isArray(result?.toolCalls) && result.toolCalls.length > 0;
       if (!trimmedText && !(result?.toolTurns > 0) && !hasCanvasDocs && !hasReturnedTools) {
         const emptyErr = new Error('Réponse vide reçue du modèle.');
         emptyErr.retryable = true;
+        if (result?.chatId) emptyErr.chatId = result.chatId;
         throw emptyErr;
       }
       const promptText = String(activeRequest.prompt ?? '');
@@ -3820,6 +3865,7 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
       if (!result?.toolTurns && !hasCanvasDocs && !hasReturnedTools && expectsCodeBlock && trimmedText.length < 65 && !trimmedText.includes('```')) {
         const stubErr = new Error('Réponse trop courte/tronquée sans bloc de code.');
         stubErr.retryable = true;
+        if (result?.chatId) stubErr.chatId = result.chatId;
         throw stubErr;
       }
       recordModelTelemetry(model, {
@@ -3837,6 +3883,10 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
       });
       return { ...result, model, refusals, attemptedModels: [...tried] };
     } catch (error) {
+      const orphanChatId = attemptCreatedChatId || (error?.chatId && error.chatId !== chatId ? error.chatId : null);
+      if (orphanChatId) {
+        await cleanupOrphanChat(orphanChatId, model);
+      }
       if (error?.blockedModel) throw error;
       const isRefusal = error instanceof ModelRefusalError;
       const status = Number(error?.status ?? 0);
@@ -3940,7 +3990,10 @@ export async function streamGenerationWithRefusalFallback({ availableModels = []
         throw error;
       }
 
-      const next = pickNextBestToWorst(model, msg);
+      const nextRaw = pickNextBestToWorst(model, msg);
+      // Plafonne la cascade à fallbackCap modèles (avec +1 tolérance si saut vers Mistral hors-quota)
+      const capReached = tried.size >= fallbackCap && !(sawQuotaExhausted && nextRaw && isQuotaExemptModel(nextRaw));
+      const next = capReached ? null : nextRaw;
       if (!next) {
         if (activeRequest.clientTools?.length && (error?.clientToolsUnsupported || error?.clientToolsAccountDisabled)) {
           activeRequest = {

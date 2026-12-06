@@ -616,12 +616,14 @@ async function runJob(job) {
         const combinedUsage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
         let hasUsage = false;
         let lastError = null;
+        let partChatId = undefined;
+        let partModel = route.model;
 
         for (let i = 0; i < job.parts.length; i++) {
           if (ac.signal.aborted) break;
           const partText = String(job.parts[i] ?? '').trim();
           if (!partText) continue;
-          const { prompt: partPrompt } = buildNaturalPrompt(partText, job, st, false);
+          const { prompt: partPrompt } = buildNaturalPrompt(partText, job, st, Boolean(partChatId));
           job.inputEstimateTokens = (job.inputEstimateTokens ?? 0) + estimateTokens(partPrompt);
           job.thoughts.push(`Plan B · bloc ${i + 1}/${job.parts.length}…`);
           notify();
@@ -629,7 +631,7 @@ async function runJob(job) {
             const cbs = makeStreamCallbacks(`[Bloc ${i + 1}/${job.parts.length}] `);
             const partRes = await streamGenerationWithRefusalFallback({
               state: st,
-              model: route.model,
+              model: partModel,
               approvedModel: job.approveModel || null,
               availableModels: ids,
               quotaBypass: Boolean(route.quotaBypass),
@@ -637,12 +639,17 @@ async function runJob(job) {
               agentMap,
               instructions: PLAN_B_PART_INSTRUCTIONS,
               prompt: partPrompt,
-              chatId: undefined,
+              chatId: partChatId,
               signal: ac.signal,
               ...cbs,
             });
             for (const m of partRes.attemptedModels || []) allAttempted.add(m);
             job.model = partRes.model ?? job.model;
+            partModel = partRes.model ?? partModel;
+            if (partRes.chatId) {
+              partChatId = partRes.chatId;
+              job.chatId = partRes.chatId;
+            }
             const cleanText = String(partRes.text ?? '').trim();
             partsResponses.push({ index: i + 1, task: partText, model: partRes.model, response: cleanText });
             if (partRes.usage) {
