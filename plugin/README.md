@@ -1,4 +1,4 @@
-# France Student [ATG] (`fs-atg` v2.9.3)
+# France Student [ATG] (`fs-atg` v2.9.4)
 
 Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js à rendu *Liquid Glass* par défaut, avec option mat épuré, **Auto-Updater GitHub** intégré et **Computer Use autonome**).
 

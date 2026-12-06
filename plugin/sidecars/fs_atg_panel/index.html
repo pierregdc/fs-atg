@@ -39,10 +39,10 @@
 
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; min-height: 100%; }
-    html { scroll-padding-bottom: 92px; }
+    html { scroll-padding-bottom: 120px; overflow-x: clip; }
     body {
-      padding: 12px 12px calc(92px + env(safe-area-inset-bottom, 0px));
-      overflow-x: hidden;
+      padding: 12px 12px calc(116px + env(safe-area-inset-bottom, 0px));
+      overflow-x: clip;
       background: var(--fs-bg) !important;
       color: var(--fs-fg) !important;
       font-family: var(--fs-font);
@@ -1002,7 +1002,7 @@
     /* Tab 2: Models (Clean Airy Apple Cards + Single-Line Metrics + Discreet Tooltip Badge) */
     .toolbar { display: flex; gap: 7px; align-items: center; margin-bottom: 10px; }
     .toolbar input { flex: 1; border-radius: var(--fs-pill); padding: 7px 12px; }
-    .model-list { display: flex; flex-direction: column; gap: 8px; }
+    .model-list { display: flex; flex-direction: column; gap: 8px; padding-bottom: 24px; }
     .model-card {
       background: var(--fs-card);
       border: 1px solid var(--fs-line);
@@ -1356,7 +1356,7 @@
     .foot-note { font-size: 10px; color: var(--fs-faint); text-align: center; margin: 12px 0 4px; }
 
     /* Responsive Fit: Ultra-Narrow Sidebar (260px) -> Wide Desktop Window (1400px+) */
-    .view { width: 100%; max-width: 720px; margin-left: auto; margin-right: auto; }
+    .view { width: 100%; max-width: 720px; margin-left: auto; margin-right: auto; padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
     .card, .warnbox, .spotlight-box, .model-card, .hist-item { max-width: 100%; }
     .btn-send { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
     .ws-line { max-width: 100%; }
@@ -1382,7 +1382,7 @@
     }
 
     @media (max-width: 360px) {
-      body { padding: 9px 9px calc(86px + env(safe-area-inset-bottom, 0px)); }
+      body { padding: 9px 9px calc(108px + env(safe-area-inset-bottom, 0px)); }
       .card, .composer-card { padding: 10px; }
       .tabs, .tabs.has-liquid-pill { width: calc(100% - 18px); bottom: 8px; padding: 3px; }
       .tab-btn { font-size: 10.5px; padding: 6.5px 4px; gap: 3px; }
@@ -1451,10 +1451,10 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 76px;
+      height: 62px;
       pointer-events: none;
       z-index: 95;
-      background: linear-gradient(180deg, rgba(13, 13, 15, 0) 0%, rgba(13, 13, 15, 0.72) 48%, rgba(13, 13, 15, 0.96) 100%);
+      background: linear-gradient(180deg, rgba(13, 13, 15, 0) 0%, rgba(13, 13, 15, 0.72) 55%, rgba(13, 13, 15, 0.96) 100%);
     }
     body.ui-liquid-glass .tabs {
       background: rgba(24, 24, 27, 0.84);
@@ -1634,7 +1634,7 @@
         <div class="brand">
           <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.3</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.4</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -2156,7 +2156,7 @@
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.9.3</span>
+          <span class="hchip" id="updateVerTag">v2.9.4</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
