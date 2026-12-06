@@ -1311,6 +1311,22 @@
       width: 100%; min-width: 0; padding: 6px 8px; border-radius: 8px; font-size: 11px;
       background: var(--fs-recessed); border: 1px solid var(--fs-line); color: var(--fs-fg);
     }
+    .model-test-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin: 6px 0 4px; padding: 7px 10px; border-radius: 10px; font-size: 11px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line);
+      color: var(--fs-muted); font-variant-numeric: tabular-nums;
+    }
+    .model-test-bar[hidden] { display: none; }
+    .model-test-bar strong { color: var(--fs-fg); }
+    .test-badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 6px; border-radius: var(--fs-pill); font-size: 9.5px; font-weight: 600;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .test-badge.ok { background: rgba(48, 209, 88, 0.16); color: var(--fs-ok); }
+    .test-badge.ko { background: rgba(255, 69, 58, 0.16); color: #FF6961; }
+    .test-badge.run { background: rgba(10, 132, 255, 0.18); color: #64B5FF; }
     .mem-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; max-height: 150px; overflow-y: auto; }
     .mem-item {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -1618,7 +1634,7 @@
         <div class="brand">
           <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.2</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.3</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -1804,6 +1820,7 @@
       <div id="approvalBox" class="approval-box" hidden></div>
       <div class="actions" style="margin-top:9px">
         <button type="button" class="btn ghost sm" id="newSessionQuickBtn" title="Repartir sur une nouvelle session propre">Nouvelle session</button>
+        <button type="button" class="btn ghost sm" id="quickTestAiBtn" title="Envoie « yo » aux IA dans 1 seule conversation (supprimée ensuite) pour vérifier leur disponibilité">Test IA</button>
         <span class="toast" id="toast"></span>
       </div>
     </div>
@@ -1831,8 +1848,10 @@
   <div id="tab-models" class="view" role="tabpanel" aria-labelledby="tabbtn-models" hidden>
     <div class="toolbar">
       <input type="text" id="modelSearch" placeholder="Filtrer par nom, ID ou fournisseur…" />
+      <button type="button" class="btn sm" id="testModelsBtn" title="Envoie « yo » aux IA autorisées dans 1 seule conversation (nettoyée ensuite)">Test IA</button>
       <button class="btn ghost sm" id="refreshModelsBtn" title="Actualiser le catalogue">Actualiser</button>
     </div>
+    <div class="model-test-bar" id="modelTestBar" hidden></div>
     <div class="sec-head" style="margin-top:4px">
       <div class="sec-title">Modèles <span class="cnt" id="modelsTotalCnt">0</span> <span class="hchip" style="text-transform:none;letter-spacing:0;white-space:nowrap" title="Tri automatique du plus puissant au plus léger, y compris pour les nouveaux modèles">Tri : fort → faible</span></div>
       <span style="font-size:10px;color:var(--fs-faint)" id="modelsNewCnt"></span>
@@ -2137,7 +2156,7 @@
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.9.2</span>
+          <span class="hchip" id="updateVerTag">v2.9.3</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
@@ -3217,9 +3236,16 @@
       const list = filteredList || (q
         ? catalog.filter((m) => `${m.name} ${m.id} ${m.provider}`.toLowerCase().includes(q))
         : catalog);
+      const mt = S.modelTest || {};
       return JSON.stringify({
         q,
-        rows: list.map((m) => [m.id, policyOf(m), m.powerRank, m.isNew, Boolean(m.quotaExempt), m.cooldown?.remainingSec || 0, m.telemetry?.samples || 0, m.telemetry?.successRate ?? null]),
+        mtRunning: Boolean(mt.running),
+        mtCurrent: mt.currentModel || '',
+        mtDone: mt.done || 0,
+        rows: list.map((m) => {
+          const tr = mt.results?.[m.id];
+          return [m.id, policyOf(m), m.powerRank, m.isNew, Boolean(m.quotaExempt), m.cooldown?.remainingSec || 0, m.telemetry?.samples || 0, m.telemetry?.successRate ?? null, tr ? (tr.ok ? `ok:${tr.latencyMs}` : `ko:${tr.status || 0}`) : ''];
+        }),
       });
     }
     function updateModelsHeaderStats() {
@@ -3273,12 +3299,23 @@
         const policyMeta = policy === 'ask'
           ? '<span>Demande confirmation avant usage</span>'
           : (policy === 'deny' ? '<span>Désactivé pour Antigravity</span>' : '');
+        const mt = S.modelTest || {};
+        const mtRes = mt.results?.[m.id] || null;
+        const mtTestingNow = Boolean(mt.running && mt.currentModel === m.id);
+        const mtBadge = mtTestingNow
+          ? '<span class="test-badge run">Test « yo »…</span>'
+          : (mtRes
+            ? (mtRes.ok
+              ? `<span class="test-badge ok" title="Réponse « yo » : ${esc(mtRes.replyPreview || 'OK')}">Dispo · ${(mtRes.latencyMs / 1000).toFixed(1)}s</span>`
+              : `<span class="test-badge ko" title="${esc(mtRes.error || 'Indisponible')}">Indispo</span>`)
+            : '');
         return `<div class="model-card ${m.isNew ? 'is-new' : ''} ${m.quotaExempt ? 'is-exempt' : ''} policy-${esc(policy)}" data-model-card="${esc(m.id)}">
           <div class="mc-top">
             ${!m.quotaExempt && m.powerRank ? `<span class="rank-pill" title="Rang de puissance automatique (score ${esc(m.powerScore ?? '')})">#${esc(m.powerRank)}</span>` : ''}
             <span class="mc-name">${esc(m.name)}</span>
      <span class="policy-badge ${esc(policy)}" ${policy === 'allow' ? 'hidden' : ''}>${policy === 'deny' ? 'Jamais utilisé' : 'Confirmation requise'}</span>
             ${m.quotaExempt ? '<span class="exempt-badge" title="Compté séparément — 0 % de quota France Student (illimité)">Hors quota · 0 %</span>' : `<span class="tier-badge ${esc(m.tier)}"><span class="tier-dot ${esc(m.tier)}"></span>${tierLabels[m.tier] || m.tier}</span>`}
+            ${mtBadge}
             ${m.isNew ? '<span class="new-badge">Nouveau</span>' : ''}
             ${unstable ? `<span class="unstable-badge" title="${esc(unstableTip)}">Instable</span>` : ''}
             ${cd ? `<span class="cd-badge">${esc(cd.reason || 'IA non dispo')} (${Math.ceil(cd.remainingSec / 60)}m)</span>` : ''}
@@ -3633,6 +3670,7 @@
       $('tabModelsCnt').textContent = catalog.length ? String(catalog.length) : '—';
       $('tabModelsNew').hidden = !catalog.some((m) => m.isNew);
       if (activeTab === 'models') renderModelsTab();
+      renderModelTestUi();
       if (activeTab === 'settings' && settingsSubTab === 'advanced') void loadLogs();
       if (!settingsLoaded) { syncSettingsForm(); settingsLoaded = true; } renderWorkspaceTarget();
       notifyFinishedJobs();
@@ -3642,7 +3680,7 @@
 
     function schedulePoll() {
       clearTimeout(pollTimer);
-      pollTimer = setTimeout(poll, S.active?.length ? 800 : 4000);
+      pollTimer = setTimeout(poll, (S.active?.length || S.modelTest?.running) ? 800 : 4000);
     }
 
     let initialUiMtime = null;
@@ -4246,6 +4284,50 @@
     document.querySelectorAll('#heroProfileSeg button, #settingsProfileSeg button').forEach((b) => {
       b.onclick = () => void selectRoutingProfile(b.dataset.profile);
     });
+    function renderModelTestUi() {
+      const mt = S.modelTest || {};
+      const btn = $('testModelsBtn');
+      const qBtn = $('quickTestAiBtn');
+      const bar = $('modelTestBar');
+      if (btn) {
+        btn.textContent = mt.running ? `Stop (${mt.done || 0}/${mt.total || 0})` : 'Test IA';
+        btn.classList.toggle('danger', Boolean(mt.running));
+      }
+      if (qBtn) {
+        qBtn.textContent = mt.running ? `Test IA (${mt.done || 0}/${mt.total || 0})` : 'Test IA';
+      }
+      if (!bar) return;
+      if (!mt.running && !mt.finishedAt && !mt.error) {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      if (mt.running) {
+        const cur = mt.currentModel ? shortModel(mt.currentModel) : '…';
+        bar.innerHTML = `<span><strong>Test IA (« yo »)</strong> · ${mt.done || 0}/${mt.total || 0} · En cours : <strong>${esc(cur)}</strong></span><span>${mt.availableCount || 0} dispo · ${mt.chatsCreated || 0} conv</span>`;
+      } else if (mt.error) {
+        bar.innerHTML = `<span style="color:#FF6961"><strong>Test IA :</strong> ${esc(mt.error)}</span>`;
+      } else {
+        const convTxt = mt.chatsCreated ? `${mt.chatsCreated} conv utilisée puis supprimée` : '0 conv résiduelle';
+        bar.innerHTML = `<span><strong>Test IA terminé :</strong> ${mt.availableCount || 0}/${mt.total || 0} dispo${mt.unavailableCount ? ` · ${mt.unavailableCount} indispo` : ''}</span><span>${esc(convTxt)}</span>`;
+      }
+    }
+    async function triggerModelTest(goToModels = false) {
+      const isRunning = Boolean(S.modelTest?.running);
+      if (goToModels) switchTab('models');
+      try {
+        const res = await api('/api/models/test', { action: isRunning ? 'cancel' : 'start' });
+        if (res?.modelTest) S.modelTest = res.modelTest;
+        renderModelTestUi();
+        renderModelsTab(true);
+        flash(isRunning ? 'Test IA annulé' : 'Test IA lancé (« yo » dans 1 seule conv)', goToModels || activeTab === 'models' ? 'modelsToast' : 'toast');
+        schedulePoll();
+      } catch (e) {
+        flash(e.message, activeTab === 'models' ? 'modelsToast' : 'toast', true);
+      }
+    }
+    if ($('testModelsBtn')) $('testModelsBtn').onclick = () => void triggerModelTest(false);
+    if ($('quickTestAiBtn')) $('quickTestAiBtn').onclick = () => void triggerModelTest(true);
     $('refreshModelsBtn').onclick = async () => {
       const btn = $('refreshModelsBtn');
       btn.disabled = true;

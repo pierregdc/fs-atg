@@ -23,6 +23,7 @@ import {
   ModelRefusalError,
   DEFAULT_MAX_FALLBACK_MODELS,
   clearGlobalCooldown,
+  testModelsAvailability,
 } from '../fs_core.mjs';
 import { MCP_HUB_ACTIONS, executeMcpHubAction } from '../mcp_hub.mjs';
 import {
@@ -557,4 +558,57 @@ test('v2.9.2 anti-spam conversations : supprime les chats orphelins sur repli, p
   const agents = readFileSync(RULES_PATH, 'utf-8');
   assert.match(agents, /SEUL.*fs_delegate/i);
   assert.ok(agents.length <= 2200, `AGENTS.md trop long (${agents.length})`);
+});
+
+test('v2.9.3 bouton Test IA : envoie "yo" dans 1 seule conversation partagée puis la supprime', async () => {
+  const seenCalls = [];
+  const deleted = [];
+  try {
+    const summary = await testModelsAvailability({
+      state: { ...DEFAULT_STATE },
+      models: ['gpt-6.2-sol', 'claude-sonnet-5-5', 'ministral-14b-latest'],
+      prompt: 'yo',
+      cleanupChats: true,
+      streamImpl: async ({ model, prompt, chatId, onChatId }) => {
+        seenCalls.push({ model, prompt, chatId: chatId || null });
+        const cid = chatId || 'chat-shared-test-1';
+        onChatId?.(cid);
+        if (model === 'claude-sonnet-5-5') {
+          const e = new Error('HTTP 502 Bad Gateway');
+          e.status = 502;
+          e.chatId = cid;
+          throw e;
+        }
+        return { text: 'yo!', chatId: cid };
+      },
+      deleteChatImpl: async (_st, cid) => {
+        deleted.push(cid);
+        return true;
+      },
+    });
+
+    assert.equal(summary.ok, true);
+    assert.equal(summary.prompt, 'yo');
+    assert.equal(summary.total, 3);
+    assert.equal(summary.availableCount, 2);
+    assert.equal(summary.unavailableCount, 1);
+    // Ministral 0% passe en premier pour ouvrir la conv unique, puis les autres réutilisent le même chatId
+    assert.equal(seenCalls[0].model, 'ministral-14b-latest');
+    assert.equal(seenCalls[0].chatId, null);
+    assert.equal(seenCalls[1].chatId, 'chat-shared-test-1');
+    assert.equal(seenCalls[2].chatId, 'chat-shared-test-1');
+    assert.ok(seenCalls.every((c) => c.prompt === 'yo'));
+    // 1 seule conversation créée au total et supprimée à la fin
+    assert.equal(summary.chatsCreated, 1);
+    assert.equal(summary.chatsCleaned, 1);
+    assert.deepEqual(deleted, ['chat-shared-test-1']);
+  } finally {
+    clearGlobalCooldown();
+  }
+
+  const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
+  assert.match(html, /id="testModelsBtn"/);
+  assert.match(html, /id="quickTestAiBtn"/);
+  assert.match(html, /id="modelTestBar"/);
+  assert.match(html, /\/api\/models\/test/);
 });

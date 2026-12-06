@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.9.2)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.9.3)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.9.2-2563eb?style=flat-square" alt="Version 2.9.2"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.9.3-2563eb?style=flat-square" alt="Version 2.9.3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-19%20outils%20natifs-475569?style=flat-square" alt="19 outils MCP natifs"></a>
@@ -32,8 +32,10 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 
 ---
 
-## Nouveautés v2.9.0 → v2.9.2
+## Nouveautés v2.9.0 → v2.9.3
 
+0. **Bouton « Test IA » en 1 seule conversation (v2.9.3)** :
+   - Envoie `"yo"` aux IA autorisées (Ministral 0 % en premier) dans **une seule conversation partagée** (via changement d’`agentId` sur `/chats/{id}`), affiche en direct le statut (`Dispo · latence` / `Indispo`) sur chaque carte modèle et **supprime automatiquement la conversation de test** à la fin (`0` conv résiduelle).
 1. **Anti-spam conversations France Student (v2.9.2)** :
    - Suppression automatique (`DELETE /chats/{id}`) des conversations orphelines créées par un essai raté/refusé lors d’un fallback, sans jamais toucher aux sessions persistantes existantes.
    - Cascade de repli plafonnée à **3 modèles max**, réutilisation d’**une seule conversation** en Plan B (`parts`), et règle `AGENTS.md` imposant **1 seul appel `fs_delegate` par demande**.

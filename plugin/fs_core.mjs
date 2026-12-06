@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.9.2';
+export const CONNECTOR_VERSION = '2.9.3';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const SESSION_COOKIE_NAMES = Object.freeze([
@@ -104,6 +104,18 @@ export function getModelCooldown(modelId) {
 
 export function isModelOnCooldown(modelId) {
   return Boolean(getModelCooldown(modelId));
+}
+
+export function clearModelCooldown(modelId) {
+  if (!modelId) return;
+  modelCooldowns.delete(modelId);
+  try {
+    const st = loadState();
+    if (st?.modelCooldowns && Object.prototype.hasOwnProperty.call(st.modelCooldowns, modelId)) {
+      delete st.modelCooldowns[modelId];
+      saveState(st);
+    }
+  } catch { /* ignore */ }
 }
 
 export function recordGlobalCooldown(reason = UNAVAILABLE_REASON, detail = '') {
@@ -4040,6 +4052,157 @@ export async function streamGenerationWithRefusalFallback({
       chatId = undefined;
     }
   }
+}
+
+/**
+ * Tests availability of France Student models by sending a minimal prompt ("yo")
+ * inside the fewest possible conversations (1 shared conversation reused across all
+ * models via agentId switching) and automatically deleting the temporary test chat(s)
+ * afterward so 0 conversation clutter remains in the user's France Student history.
+ */
+export async function testModelsAvailability({
+  state,
+  models = [],
+  agentMap = null,
+  prompt = 'yo',
+  cleanupChats = true,
+  timeoutMs = 18_000,
+  signal = null,
+  onProgress = null,
+  streamImpl = streamGeneration,
+  deleteChatImpl = deleteChat,
+} = {}) {
+  const uniqueModels = [...new Set((models || []).map((m) => String(m || '').trim()).filter(Boolean))];
+  // Put quota-exempt Ministral first so the single shared conversation opens at 0% quota.
+  const ordered = [
+    ...uniqueModels.filter((m) => isQuotaExemptModel(m)),
+    ...uniqueModels.filter((m) => !isQuotaExemptModel(m)),
+  ];
+  const createdChats = new Set();
+  const results = [];
+  let sharedChatId = null;
+
+  try {
+    for (let i = 0; i < ordered.length; i++) {
+      if (signal?.aborted) break;
+      const modelId = ordered[i];
+      const t0 = Date.now();
+      const attemptChatId = sharedChatId;
+      let sawNewChatId = null;
+      const runOnce = async (useChatId) => streamImpl({
+        state,
+        model: modelId,
+        agentMap,
+        prompt,
+        chatId: useChatId || undefined,
+        reasoningEffort: 'standard',
+        enableWebSearch: false,
+        enableCanvas: false,
+        enableImageGen: false,
+        timeoutMs,
+        signal,
+        onChatId: (cid) => {
+          if (cid) {
+            createdChats.add(cid);
+            if (!useChatId || cid !== useChatId) sawNewChatId = cid;
+          }
+        },
+      });
+
+      let entry;
+      try {
+        let res;
+        try {
+          res = await runOnce(attemptChatId);
+        } catch (firstErr) {
+          const stCode = Number(firstErr?.status ?? 0);
+          // If the shared chat itself rejected the agent switch (400/404/410), retry once on a fresh chat
+          if (attemptChatId && !signal?.aborted && (stCode === 400 || stCode === 404 || stCode === 410)) {
+            res = await runOnce(null);
+          } else {
+            throw firstErr;
+          }
+        }
+        const cid = res?.chatId || sawNewChatId || attemptChatId;
+        if (cid) {
+          createdChats.add(cid);
+          if (!sharedChatId) sharedChatId = cid;
+        }
+        const latencyMs = Date.now() - t0;
+        const replyText = String(res?.text ?? '').trim();
+        if (!replyText) {
+          const emptyErr = new Error('Réponse vide');
+          emptyErr.status = 502;
+          throw emptyErr;
+        }
+        recordModelTelemetry(modelId, { ok: true, durationMs: latencyMs, outputTokens: Math.max(1, Math.ceil(replyText.length / 4)) });
+        clearModelCooldown(modelId);
+        entry = {
+          id: modelId,
+          ok: true,
+          latencyMs,
+          replyPreview: replyText.slice(0, 80),
+          error: null,
+          status: 200,
+          quotaExempt: isQuotaExemptModel(modelId),
+          chatReused: Boolean(attemptChatId && cid === attemptChatId),
+        };
+      } catch (err) {
+        if (err?.chatId) createdChats.add(err.chatId);
+        const latencyMs = Date.now() - t0;
+        const status = Number(err?.status ?? 0) || null;
+        const msg = String(err?.message || 'Indisponible').slice(0, 140);
+        const isQuota = isQuotaExhaustedError(err);
+        const isUnavailable = status === 429 || (status && status >= 500) || /502|503|504|capacity|upstream|rate_limit|timeout|Délai dépassé/i.test(msg);
+        if (!signal?.aborted) {
+          recordModelTelemetry(modelId, { ok: false, status, fallback: Boolean(isUnavailable), durationMs: latencyMs });
+          if (isUnavailable && !(isQuota && isQuotaExemptModel(modelId))) {
+            recordModelCooldown(modelId, msg, UNAVAILABLE_REASON);
+          }
+        }
+        entry = {
+          id: modelId,
+          ok: false,
+          latencyMs,
+          replyPreview: '',
+          error: msg,
+          status,
+          quotaExhausted: isQuota,
+          quotaExempt: isQuotaExemptModel(modelId),
+          chatReused: Boolean(attemptChatId),
+        };
+      }
+      results.push(entry);
+      onProgress?.({
+        done: i + 1,
+        total: ordered.length,
+        currentModel: ordered[i + 1] || null,
+        entry,
+        results: [...results],
+        chatsCreated: createdChats.size,
+      });
+    }
+  } finally {
+    if (cleanupChats && createdChats.size) {
+      for (const cid of createdChats) {
+        try { await deleteChatImpl(state, cid); } catch { /* best effort */ }
+      }
+    }
+  }
+
+  const availableCount = results.filter((r) => r.ok).length;
+  return {
+    ok: true,
+    prompt,
+    total: ordered.length,
+    done: results.length,
+    availableCount,
+    unavailableCount: results.length - availableCount,
+    chatsCreated: createdChats.size,
+    chatsCleaned: cleanupChats ? createdChats.size : 0,
+    results,
+    testedAt: Date.now(),
+  };
 }
 
 /**

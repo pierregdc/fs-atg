@@ -29,6 +29,7 @@ import {
   fsJson,
   getGlobalCooldown,
   getModelCooldown,
+  getModelPolicy,
   getModelTelemetry,
   globalSlotStatus,
   groupModelsByTier,
@@ -52,6 +53,7 @@ import {
   saveState,
   streamGenerationWithRefusalFallback,
   syncAgentsRule,
+  testModelsAvailability,
   updateUserPersonalization,
   webAccessExpiresInMs,
   HISTORY_LIMIT,
@@ -112,6 +114,21 @@ let updateStatusCache = readUpdateMeta().lastResult || {
 const jobs = new Map();
 const running = new Map();
 const queue = [];
+let modelTestController = null;
+let modelTestState = {
+  running: false,
+  startedAt: null,
+  finishedAt: null,
+  currentModel: null,
+  done: 0,
+  total: 0,
+  availableCount: 0,
+  unavailableCount: 0,
+  chatsCreated: 0,
+  chatsCleaned: 0,
+  results: {},
+  error: null,
+};
 
 const PANEL_TOOLS_INSTRUCTIONS = ``;
 
@@ -1017,6 +1034,7 @@ app.api('/api/state', async () => {
     tierModels: groupModelsByTier(displayIds, state, metaMap),
     models: displayIds,
     modelCatalog,
+    modelTest: modelTestState,
     telemetry: getModelTelemetry(),
     modelAvailability: { available: Boolean(modelsBundle.available), source: modelsBundle.source ?? 'unavailable' },
     mcp: {
@@ -1619,6 +1637,112 @@ app.api('/api/delegate', async (data) => {
 app.api('/api/mcp-hub', async (data) => {
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
   return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
+});
+
+app.api('/api/models/test', () => ({ ok: true, modelTest: modelTestState }), 'GET');
+
+app.api('/api/models/test', async (data) => {
+  const action = String(data?.action || 'start').trim().toLowerCase();
+  if (action === 'cancel') {
+    if (modelTestController) {
+      modelTestController.abort();
+      modelTestController = null;
+    }
+    modelTestState = { ...modelTestState, running: false, currentModel: null, finishedAt: Date.now() };
+    return { ok: true, cancelled: true, modelTest: modelTestState };
+  }
+  if (modelTestState.running) {
+    return { ok: true, alreadyRunning: true, modelTest: modelTestState };
+  }
+  state = loadState();
+  const credential = await apiCredentialStatus(state);
+  if (!credential.configured) {
+    throw new ApiError(400, 'AUTH_REQUIRED', 'Connecte-toi à France Student avant de tester les IA.');
+  }
+  const { ids, agentMap } = await fetchModels(true);
+  const explicitModel = String(data?.model || '').trim();
+  const includeDenied = Boolean(data?.includeDenied);
+  const targets = explicitModel
+    ? [explicitModel]
+    : ids.filter((id) => includeDenied || getModelPolicy(id, state) !== 'deny');
+  if (!targets.length) {
+    throw new ApiError(400, 'NO_MODELS', 'Aucun modèle autorisé à tester.');
+  }
+  const ac = new AbortController();
+  modelTestController = ac;
+  const resultsMap = {};
+  modelTestState = {
+    running: true,
+    startedAt: Date.now(),
+    finishedAt: null,
+    currentModel: targets[0],
+    done: 0,
+    total: targets.length,
+    availableCount: 0,
+    unavailableCount: 0,
+    chatsCreated: 0,
+    chatsCleaned: 0,
+    results: resultsMap,
+    error: null,
+  };
+  void (async () => {
+    try {
+      const summary = await testModelsAvailability({
+        state: loadState(),
+        models: targets,
+        agentMap,
+        prompt: 'yo',
+        cleanupChats: true,
+        timeoutMs: 18_000,
+        signal: ac.signal,
+        onProgress: (p) => {
+          resultsMap[p.entry.id] = p.entry;
+          const vals = Object.values(resultsMap);
+          modelTestState = {
+            ...modelTestState,
+            running: true,
+            currentModel: p.currentModel,
+            done: p.done,
+            total: p.total,
+            availableCount: vals.filter((r) => r.ok).length,
+            unavailableCount: vals.filter((r) => !r.ok).length,
+            chatsCreated: p.chatsCreated,
+            results: { ...resultsMap },
+          };
+        },
+      });
+      modelTestState = {
+        running: false,
+        startedAt: modelTestState.startedAt,
+        finishedAt: summary.testedAt,
+        currentModel: null,
+        done: summary.done,
+        total: summary.total,
+        availableCount: summary.availableCount,
+        unavailableCount: summary.unavailableCount,
+        chatsCreated: summary.chatsCreated,
+        chatsCleaned: summary.chatsCleaned,
+        results: { ...resultsMap },
+        error: null,
+      };
+      logEvent('info', 'panel', 'models.test.done', `Test IA terminé : ${summary.availableCount}/${summary.total} dispo (${summary.chatsCreated} conv utilisée, nettoyée).`, {
+        available: summary.availableCount,
+        total: summary.total,
+        chatsCreated: summary.chatsCreated,
+      });
+    } catch (err) {
+      modelTestState = {
+        ...modelTestState,
+        running: false,
+        currentModel: null,
+        finishedAt: Date.now(),
+        error: String(err?.message || err).slice(0, 180),
+      };
+    } finally {
+      if (modelTestController === ac) modelTestController = null;
+    }
+  })();
+  return { ok: true, started: true, modelTest: modelTestState };
 });
 
 app.api('/api/cancel', (data) => {
