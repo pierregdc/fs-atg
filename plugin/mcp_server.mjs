@@ -8,6 +8,7 @@ import {
   ATG,
   ANTIGRAVITY_QUOTA_VISIBILITY,
   CONNECTOR_VERSION,
+  FULL_CASCADE_MAX_FALLBACK_MODELS,
   MCP_TOOL_CATALOG,
   REASONING_EFFORTS,
   acquireGlobalSlot,
@@ -25,12 +26,14 @@ import {
   fetchAgentsAndModels,
   fetchChatContext,
   fetchChatStreamMetrics,
+  fetchImageGenerationModels,
   fetchModelCatalog,
   fetchQuotaSnapshot,
   fetchRemoteCatalog,
   formatWorkspaceSymbolIndex,
   fsJson,
   getGlobalCooldown,
+  getRoutingSummaryMatrix,
   globalSlotStatus,
   isJobCancelRequested,
   isQuotaExemptModel,
@@ -519,8 +522,11 @@ async function runJob(job) {
 
   try {
     const st = profileState(loadState(), job.routingProfile);
-    const q = await fetchQuotaSnapshot(st);
-    const { ids, agentMap, metaMap } = await fetchAgentsAndModels(st);
+    const [q, { ids, agentMap, metaMap }, imgBundle] = await Promise.all([
+      fetchQuotaSnapshot(st),
+      fetchAgentsAndModels(st),
+      fetchImageGenerationModels(st).catch(() => ({ models: [] })),
+    ]);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || st.reasoningEffort, 'deep');
     st.reasoningEffort = effectiveEffort;
     const preUseTools = Boolean(st.useClientTools !== false && job.workspaceRoot && !job.planB && job.executionMode !== 'patch');
@@ -528,6 +534,7 @@ async function runJob(job) {
     const route = pickModel(job.rawTask ?? job.task, ids, st, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
+      imageModels: imgBundle?.models || null,
       workspaceRoot: job.workspaceRoot || '',
       useClientTools: preUseTools,
       hasImages,
@@ -542,17 +549,23 @@ async function runJob(job) {
       notify();
     }
     job.model = route.model;
+    job.category = route.category || 'general';
+    job.categoryLabel = route.categoryLabel || null;
+    job.imageGenerationModel = route.imageGenerationModel || null;
     job.routeReason = route.reason;
     job.routingProfile = route.profile === 'auto' ? null : route.profile;
     job.executionMode = job.executionMode ?? route.executionMode ?? 'generate';
     job.permissionMode = job.permissionMode ?? route.permissionMode ?? undefined;
     job.reasoningEffort = route.reasoningEffort ?? effectiveEffort;
     job.triggeredCapabilities = {
+      category: route.category || 'general',
+      categoryLabel: route.categoryLabel || null,
       intent: route.intent || 'general',
       specialty: route.specialty || null,
       webSearch: Boolean(route.enableWebSearch),
       canvas: Boolean(route.enableCanvas),
       imageGen: Boolean(route.enableImageGen),
+      imageGenerationModel: route.imageGenerationModel || null,
     };
     job.contextMode = contextModeOf(job, st);
 
@@ -600,7 +613,7 @@ async function runJob(job) {
           job.refusals = [...(job.refusals ?? []), { model: from, reason, retryModel: to }];
           job.model = to;
           job.routeReason = `${route.reason} · repli ${from} → ${to}`;
-          job.thoughts.push(`Repli (${attempt}/3) : ${from} → ${to}.`);
+          job.thoughts.push(`Repli (${attempt}/${Math.max(1, route.fallbackChain?.length || ids.length)}) : ${from} → ${to}.`);
           job.thoughts = job.thoughts.slice(-20);
           notify();
         },
@@ -632,6 +645,9 @@ async function runJob(job) {
             const partRes = await streamGenerationWithRefusalFallback({
               state: st,
               model: partModel,
+              fallbackChain: route.fallbackChain,
+              mistralFallbackChain: route.mistralFallbackChain,
+              maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
               approvedModel: job.approveModel || null,
               availableModels: ids,
               quotaBypass: Boolean(route.quotaBypass),
@@ -640,6 +656,8 @@ async function runJob(job) {
               instructions: PLAN_B_PART_INSTRUCTIONS,
               prompt: partPrompt,
               chatId: partChatId,
+              reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+              syncReasoning: true,
               signal: ac.signal,
               ...cbs,
             });
@@ -734,6 +752,9 @@ async function runJob(job) {
           streamTurn: (req) => streamGenerationWithRefusalFallback({
             state: st,
             model: req.model,
+            fallbackChain: route.fallbackChain,
+            mistralFallbackChain: route.mistralFallbackChain,
+            maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
             approvedModel: job.approveModel || null,
             availableModels: ids,
             quotaBypass: Boolean(route.quotaBypass),
@@ -743,6 +764,8 @@ async function runJob(job) {
             prompt: req.prompt,
             fileIds: req.fileIds,
             chatId: req.chatId,
+            reasoningEffort: req.reasoningEffort || route.reasoningEffort || job.reasoningEffort || undefined,
+            syncReasoning: true,
             enableWebSearch: false,
             signal: req.signal,
             ...makeStreamCallbacks('[Computer Use] '),
@@ -812,6 +835,9 @@ async function runJob(job) {
         result = await streamGenerationWithRefusalFallback({
           state: st,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
           approvedModel: job.approveModel || null,
           availableModels: ids,
           quotaBypass: Boolean(route.quotaBypass),
@@ -826,6 +852,9 @@ async function runJob(job) {
           enableWebSearch: Boolean(route.enableWebSearch),
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
+          imageGenerationModel: route.imageGenerationModel || undefined,
+          reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+          syncReasoning: true,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
           maxToolTurns: computeAdaptiveToolTurns({
             routingProfile: job.routingProfile,
@@ -873,6 +902,9 @@ async function runJob(job) {
         result = await streamGenerationWithRefusalFallback({
           state: st,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
           approvedModel: job.approveModel || null,
           availableModels: ids,
           quotaBypass: Boolean(route.quotaBypass),
@@ -885,6 +917,10 @@ async function runJob(job) {
           clientTools: [],
           enableWebSearch: Boolean(route.enableWebSearch),
           enableCanvas: Boolean(route.enableCanvas),
+          enableImageGen: route.enableImageGen ? true : undefined,
+          imageGenerationModel: route.imageGenerationModel || undefined,
+          reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+          syncReasoning: true,
           executeToolCall: null,
           signal: ac.signal,
           ...makeStreamCallbacks('[Plan B] '),
@@ -1186,18 +1222,24 @@ server.registerTool('fs_catalog', {
 }, async ({ resource }) => {
   const st = loadState();
   if (resource === 'models') {
-    const [models, agents] = await Promise.all([fetchModelCatalog(st), fetchAgentsAndModels(st).catch(() => null)]);
+    const [models, agents, imageModels] = await Promise.all([
+      fetchModelCatalog(st),
+      fetchAgentsAndModels(st).catch(() => null),
+      fetchImageGenerationModels(st).catch(() => null),
+    ]);
     const enriched = agents?.ids?.length ? enrichModelsCatalog(agents.ids, agents.metaMap, st, models?.models) : [];
-    return asCompactText(compactCatalog({ ...models, enriched }));
+    const routingMatrix = getRoutingSummaryMatrix(agents?.ids || null, st, { metaMap: agents?.metaMap, imageModels: imageModels?.models });
+    return asCompactText(compactCatalog({ ...models, enriched, imageModels, routingMatrix }));
   }
   if (resource === 'streams' || resource === 'capacity') return asCompactText(compactCatalog(await fetchChatStreamMetrics(st)));
   if (resource === 'all') {
-    const [models, streams, remote] = await Promise.all([
+    const [models, imageModels, streams, remote] = await Promise.all([
       fetchModelCatalog(st),
+      fetchImageGenerationModels(st).catch(() => null),
       fetchChatStreamMetrics(st),
       fetchRemoteCatalog(st, 'all'),
     ]);
-    return asCompactText(compactCatalog({ models, streams, ...remote }));
+    return asCompactText(compactCatalog({ models, imageModels, streams, ...remote }));
   }
   return asCompactText(compactCatalog(await fetchRemoteCatalog(st, resource)));
 });

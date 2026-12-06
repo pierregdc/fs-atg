@@ -2,6 +2,7 @@ import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
+  FULL_CASCADE_MAX_FALLBACK_MODELS,
   loadState,
   fetchModelCatalog,
   fetchQuotaSnapshot,
@@ -386,6 +387,9 @@ export function createBridgeServer() {
           const result = await streamGenerationWithRefusalFallback({
             state: effectiveState,
             model: route.model,
+            fallbackChain: route.fallbackChain,
+            mistralFallbackChain: route.mistralFallbackChain,
+            maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
             availableModels: bundle.ids || [],
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: quota?.remainingPct ?? null,
@@ -394,6 +398,7 @@ export function createBridgeServer() {
             prompt,
             clientTools,
             returnToolCalls: clientTools.length > 0,
+            reasoningEffort: route.reasoningEffort || undefined,
             enableWebSearch: false,
             enableCanvas: false,
             signal: ac.signal,
@@ -438,6 +443,9 @@ export function createBridgeServer() {
         const result = await streamGenerationWithRefusalFallback({
           state: effectiveState,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
           availableModels: bundle.ids || [],
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: quota?.remainingPct ?? null,
@@ -446,6 +454,7 @@ export function createBridgeServer() {
           prompt,
           clientTools,
           returnToolCalls: clientTools.length > 0,
+          reasoningEffort: route.reasoningEffort || undefined,
           enableWebSearch: false,
           enableCanvas: false,
           signal: ac.signal,
@@ -502,6 +511,9 @@ export function createBridgeServer() {
           const result = await streamGenerationWithRefusalFallback({
             state: effectiveState,
             model: route.model,
+            fallbackChain: route.fallbackChain,
+            mistralFallbackChain: route.mistralFallbackChain,
+            maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
             availableModels: bundle.ids || [],
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: quota?.remainingPct ?? null,
@@ -510,6 +522,7 @@ export function createBridgeServer() {
             prompt,
             clientTools,
             returnToolCalls: clientTools.length > 0,
+            reasoningEffort: route.reasoningEffort || undefined,
             enableWebSearch: false,
             enableCanvas: false,
             signal: ac.signal,
@@ -574,6 +587,9 @@ export function createBridgeServer() {
         const result = await streamGenerationWithRefusalFallback({
           state: effectiveState,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
           availableModels: bundle.ids || [],
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: quota?.remainingPct ?? null,
@@ -582,6 +598,7 @@ export function createBridgeServer() {
           prompt,
           clientTools,
           returnToolCalls: clientTools.length > 0,
+          reasoningEffort: route.reasoningEffort || undefined,
           enableWebSearch: false,
           enableCanvas: false,
           signal: ac.signal,
@@ -640,12 +657,13 @@ export function createBridgeServer() {
         if (body?.instructions) messages.push({ role: 'system', content: String(body.instructions) });
         messages.push(...inputItems);
 
+        const [quota, bundle] = await Promise.all([getFreshQuota(state), getFreshBundle(state)]);
         const { instructions, prompt, hasImages } = openAiMessagesToPrompt(messages);
-        const clientTools = openAiToolsToClientTools(body?.tools);
-        const { route, effectiveState, quota, bundle } = await resolveBridgeRoute(state, body?.model, prompt, {
+        const rawTools = openAiToolsToClientTools(body?.tools);
+        const { route, effectiveState } = await resolveBridgeRoute(body?.model || 'fs-auto', prompt, state, bundle, quota, {
           hasImages,
-          useClientTools: clientTools.length > 0,
         });
+        const clientTools = modelSupportsClientTools(route.model) ? rawTools : [];
         const stream = Boolean(body?.stream);
         const respId = `resp_${randomUUID().slice(0, 12)}`;
         const msgId = `msg_${randomUUID().slice(0, 12)}`;
@@ -662,6 +680,9 @@ export function createBridgeServer() {
           const result = await streamGenerationWithRefusalFallback({
             state: effectiveState,
             model: route.model,
+            fallbackChain: route.fallbackChain,
+            mistralFallbackChain: route.mistralFallbackChain,
+            maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
             availableModels: bundle.ids || [],
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: quota?.remainingPct ?? null,
@@ -670,6 +691,7 @@ export function createBridgeServer() {
             prompt,
             clientTools,
             returnToolCalls: clientTools.length > 0,
+            reasoningEffort: route.reasoningEffort || undefined,
             enableWebSearch: false,
             enableCanvas: false,
             signal: ac.signal,
@@ -686,6 +708,9 @@ export function createBridgeServer() {
         const result = await streamGenerationWithRefusalFallback({
           state: effectiveState,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, (bundle.ids || []).length),
           availableModels: bundle.ids || [],
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: quota?.remainingPct ?? null,
@@ -694,6 +719,7 @@ export function createBridgeServer() {
           prompt,
           clientTools,
           returnToolCalls: clientTools.length > 0,
+          reasoningEffort: route.reasoningEffort || undefined,
           enableWebSearch: false,
           enableCanvas: false,
           signal: ac.signal,

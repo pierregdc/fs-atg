@@ -25,9 +25,10 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.9.4';
+export const CONNECTOR_VERSION = '2.10.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
+export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
 export const SESSION_COOKIE_NAMES = Object.freeze([
   '__Secure-authjs.session-token',
   'authjs.session-token',
@@ -304,9 +305,9 @@ export function scoreModelPower(id, { meta = null, state = null, telemetry = nul
     else if (s.includes('pro') || s.includes('large')) familyBonus = 285;
     else if (s.includes('kimi')) familyBonus = 260;
   } else if (tier === 'medium') {
-    if (/\bsol\b/.test(s) || s.includes('sol')) familyBonus = 350;
-    else if (s.includes('sonnet')) familyBonus = 325;
-    else if (s.includes('terra')) familyBonus = 315;
+    if (s.includes('sonnet')) familyBonus = 380;
+    else if (/\bsol\b/.test(s) || s.includes('sol')) familyBonus = 350;
+    else if (s.includes('terra')) familyBonus = 275;
     else if (s.includes('plus')) familyBonus = 260;
     else if (s.includes('medium') || s.includes('maverick')) familyBonus = 245;
     else if (s.includes('4o') || s.includes('codestral')) familyBonus = 230;
@@ -428,9 +429,10 @@ export const ANTIGRAVITY_QUOTA_VISIBILITY = Object.freeze({
   source: 'Antigravity /usage',
   message: 'Le connecteur ne peut pas lire le quota du compte Antigravity. Mesurez-le avec /usage avant et après une même tâche.',
 });
-export const STATE_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_state.json');
-export const POLICIES_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_model_policies.json');
-export const TELEMETRY_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_telemetry.json');
+const STATE_DIR = String(process.env.FS_ATG_STATE_DIR || '').trim() || join(__dirname, 'sidecars', 'fs_atg_panel');
+export const STATE_PATH = join(STATE_DIR, '.fsatg_state.json');
+export const POLICIES_PATH = join(STATE_DIR, '.fsatg_model_policies.json');
+export const TELEMETRY_PATH = join(STATE_DIR, '.fsatg_telemetry.json');
 export const TELEMETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const TELEMETRY_MAX_SAMPLES = 200;
 
@@ -570,7 +572,277 @@ export const DEFAULT_AGENTS = [
   { id: -2002, name: 'Claude Haiku 5.5', model: 'claude-haiku-5-5', modelProvider: 'anthropic' },
   { id: -2003, name: 'Claude Sonnet 5.5', model: 'claude-sonnet-5-5', modelProvider: 'anthropic' },
   { id: -2005, name: 'Claude Fable 5.2', model: 'claude-fable-5-2', modelProvider: 'anthropic' },
+  { id: -4003, name: 'Ministral 3 14B', model: 'ministral-14b-latest', modelProvider: 'Mistral' },
 ];
+
+/** Official France Student image generation models (from GET /v3/api-docs UserPersonalizationDto.imageGenerationModel). */
+export const DEFAULT_IMAGE_MODELS = Object.freeze([
+  {
+    id: 'gpt-image-2.6-sunburst',
+    name: 'GPT Image 2.6 Sunburst',
+    provider: 'openai',
+    generation: 2.6,
+    variant: 'sunburst',
+    tier: 'heavy',
+    effortLevel: 'max',
+    speedLabel: 'Précision max · 4K',
+    capabilities: ['4K', 'Typographie', 'SVG', 'GIF animé', 'Édition fine'],
+    bestFor: 'Affiches, logos, typographie dense, SVG, GIF animés, rendu production 4K',
+  },
+  {
+    id: 'gpt-image-2.6-flare',
+    name: 'GPT Image 2.6 Flare',
+    provider: 'openai',
+    generation: 2.6,
+    variant: 'flare',
+    tier: 'medium',
+    effortLevel: 'deep',
+    speedLabel: 'Ultra-rapide (~6s)',
+    capabilities: ['Gen 2.6', 'Rapide', 'Illustrations', 'Prototypage'],
+    bestFor: 'Illustrations soignées, concepts visuels rapides, maquettes',
+  },
+  {
+    id: 'gpt-image-2.5-sunburst',
+    name: 'GPT Image 2.5 Sunburst',
+    provider: 'openai',
+    generation: 2.5,
+    variant: 'sunburst',
+    tier: 'medium',
+    effortLevel: 'deep',
+    speedLabel: 'Haute fidélité',
+    capabilities: ['Cohérence', 'Édition multi-tours', 'Produits'],
+    bestFor: 'Visuels produits, cohérence de personnage, retouches précises',
+  },
+  {
+    id: 'gpt-image-2.5-flare',
+    name: 'GPT Image 2.5 Flare',
+    provider: 'openai',
+    generation: 2.5,
+    variant: 'flare',
+    tier: 'light',
+    effortLevel: 'standard',
+    speedLabel: 'Rapide & éco',
+    capabilities: ['Éco', 'Prototypes', 'Brouillons'],
+    bestFor: 'Esquisses rapides, itérations à faible latence',
+  },
+  {
+    id: 'gpt-image-2',
+    name: 'GPT Image 2',
+    provider: 'openai',
+    generation: 2.0,
+    variant: 'base',
+    tier: 'light',
+    effortLevel: 'standard',
+    speedLabel: 'Classique',
+    capabilities: ['Standard', 'Référence'],
+    bestFor: 'Repli standard compatible',
+  },
+]);
+
+export function scoreImageModelPower(id) {
+  const s = String(id || '').toLowerCase();
+  const verMatch = /(\d+(?:\.\d+)?)/.exec(s);
+  const ver = verMatch ? Number(verMatch[1]) : 1;
+  let variantBonus = 5;
+  if (/sunburst|ultra|pro|max|hd/i.test(s)) variantBonus = 18;
+  else if (/flare|turbo|fast|balanced/i.test(s)) variantBonus = 10;
+  else if (/mini|lite|nano/i.test(s)) variantBonus = 2;
+  return Math.round(ver * 100) + variantBonus;
+}
+
+export function describeImageModel(id) {
+  const clean = String(id || '').trim();
+  const known = DEFAULT_IMAGE_MODELS.find((m) => m.id === clean);
+  if (known) return { ...known, powerScore: scoreImageModelPower(clean) };
+  const low = clean.toLowerCase();
+  const verMatch = /(\d+(?:\.\d+)?)/.exec(low);
+  const generation = verMatch ? Number(verMatch[1]) : 2;
+  const isHigh = /sunburst|ultra|pro|max|hd/i.test(low);
+  const isMid = !isHigh && /flare|plus|balanced/i.test(low);
+  const niceName = clean
+    .split(/[-_]+/)
+    .map((part) => (/^gpt$/i.test(part) ? 'GPT' : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(' ');
+  return {
+    id: clean,
+    name: niceName,
+    provider: low.includes('imagen') ? 'google' : (low.includes('flux') ? 'bfl' : 'openai'),
+    generation,
+    variant: isHigh ? 'sunburst' : (isMid ? 'flare' : 'base'),
+    tier: isHigh ? 'heavy' : (isMid ? 'medium' : 'light'),
+    effortLevel: isHigh ? 'max' : (isMid ? 'deep' : 'standard'),
+    speedLabel: isHigh ? 'Qualité max' : (isMid ? 'Rapide' : 'Standard'),
+    capabilities: isHigh ? ['Haute précision', 'Rendu avancé'] : ['Génération IA'],
+    bestFor: isHigh ? 'Rendu détaillé et typographie précise' : 'Génération d’images rapide',
+    powerScore: scoreImageModelPower(clean),
+  };
+}
+
+let cachedSwaggerImageIds = null;
+let cachedSwaggerImageAt = 0;
+const SWAGGER_IMAGE_TTL_MS = 30 * 60_000;
+
+/**
+ * Fetches official France Student image generation models dynamically from Swagger OpenAPI
+ * (/v3/api-docs UserPersonalizationDto.imageGenerationModel.enum) + active setting (/user/instructions).
+ */
+export async function fetchImageGenerationModels(state = null, { force = false, fetchImpl = fetch } = {}) {
+  let apiEnum = (!force && Array.isArray(cachedSwaggerImageIds) && Date.now() - cachedSwaggerImageAt < SWAGGER_IMAGE_TTL_MS)
+    ? cachedSwaggerImageIds
+    : null;
+  let source = apiEnum ? 'swagger-openapi' : 'local-fallback';
+
+  if (!apiEnum) {
+    try {
+      const res = await fetchImpl(`${OFFICIAL_API_BASE_URL}/v3/api-docs`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res?.ok) {
+        const spec = await res.json();
+        const found = spec?.components?.schemas?.UserPersonalizationDto?.properties?.imageGenerationModel?.enum
+          || spec?.components?.schemas?.UserPersonalizationUpdateDto?.properties?.imageGenerationModel?.enum;
+        if (Array.isArray(found) && found.length) {
+          apiEnum = [...new Set(found.map((x) => String(x || '').trim()).filter(Boolean))];
+          cachedSwaggerImageIds = apiEnum;
+          cachedSwaggerImageAt = Date.now();
+          source = 'swagger-openapi';
+        }
+      }
+    } catch { /* fallback to DEFAULT_IMAGE_MODELS */ }
+  }
+
+  let activeModel = null;
+  let imageToolEnabled = null;
+  if (state) {
+    try {
+      const pers = await fetchUserPersonalization(state, { force });
+      if (pers?.imageGenerationModel) activeModel = String(pers.imageGenerationModel).trim();
+      if (typeof pers?.imageGenerationToolEnabled === 'boolean') imageToolEnabled = pers.imageGenerationToolEnabled;
+    } catch { /* unauthenticated or endpoint unavailable */ }
+  }
+
+  const ids = [...new Set([
+    ...(Array.isArray(apiEnum) && apiEnum.length ? apiEnum : DEFAULT_IMAGE_MODELS.map((m) => m.id)),
+    ...(activeModel ? [activeModel] : []),
+  ])];
+  const models = ids
+    .map((id) => ({
+      ...describeImageModel(id),
+      active: Boolean(activeModel && id === activeModel),
+    }))
+    .sort((a, b) => (b.powerScore - a.powerScore) || a.id.localeCompare(b.id))
+    .map((m, idx) => ({ ...m, powerRank: idx + 1 }));
+
+  return {
+    available: models.length > 0,
+    source,
+    models,
+    activeModel,
+    imageToolEnabled,
+    fetchedAt: Date.now(),
+  };
+}
+
+const HIGH_DETAIL_IMAGE_RE = /\b(4k|hd|ultra|logo|typograph|texte|affiche|poster|menu|packaging|infograph|svg|vector|gif|anim[ée]|inpaint|retouche|pr[ée]cis|produit|publicit|banni[èe]re|couverture|mockup)\b/i;
+const QUICK_DRAFT_IMAGE_RE = /\b(brouillon|esquisse|rapide|vite|croquis|draft|sketch|test|aper[çc]u\s+rapide)\b/i;
+
+/** Selects the optimal France Student image generation model based on reasoning effort and prompt complexity. */
+export function pickImageGenerationModel(prompt = '', imageModels = null, {
+  reasoningEffort = 'auto',
+  preferredImageModel = 'auto',
+} = {}) {
+  const catalog = Array.isArray(imageModels) && imageModels.length
+    ? imageModels.map((m) => (typeof m === 'string' ? describeImageModel(m) : { ...describeImageModel(m.id), ...m }))
+    : DEFAULT_IMAGE_MODELS.map((m) => ({ ...m, powerScore: scoreImageModelPower(m.id) }));
+  const sorted = [...catalog].sort((a, b) => (b.powerScore - a.powerScore) || a.id.localeCompare(b.id));
+  const allIds = sorted.map((m) => m.id);
+
+  const pref = String(preferredImageModel || 'auto').trim();
+  if (pref && pref !== 'auto' && allIds.includes(pref)) {
+    return {
+      model: pref,
+      fallbackChain: [pref, ...allIds.filter((id) => id !== pref)],
+      reason: `modèle image choisi : ${pref}`,
+      autoSelected: false,
+    };
+  }
+
+  const txt = String(prompt || '').trim();
+  const eff = normalizeReasoningEffort(reasoningEffort, 'auto');
+  const pickMatching = (predicate) => allIds.filter(predicate);
+  const isSunburst = (id) => /sunburst|ultra|pro|max|hd/i.test(id);
+  const isFlare = (id) => /flare|turbo|fast|balanced/i.test(id);
+  const uniq = (list) => [...new Set([...list, ...allIds])].filter((id) => allIds.includes(id));
+
+  const sunbursts = pickMatching(isSunburst);
+  const flares = pickMatching(isFlare);
+  const others = allIds.filter((id) => !isSunburst(id) && !isFlare(id));
+  // For Standard / quick drafts, prefer the economical Flare (e.g. 2.5-flare) before newer Flare (2.6-flare), then base, then Sunburst.
+  const ecoFlares = flares.length >= 2 ? [...flares.slice(1), flares[0]] : flares;
+
+  let chain;
+  let reason;
+  if (eff === 'max') {
+    // Always #1 highest-generation Sunburst/Pro, then highest-generation Flare, cascading cleanly to base (supports Gen 3.0+).
+    chain = uniq([...sunbursts.slice(0, 1), ...allIds]);
+    reason = `Maximum → qualité 4K / typographie / SVG-GIF (${chain[0] || 'Sunburst'})`;
+  } else if (eff === 'deep') {
+    if (HIGH_DETAIL_IMAGE_RE.test(txt)) {
+      chain = uniq([...sunbursts, ...flares, ...others]);
+      reason = `Approfondi (détail/typo/SVG) → ${chain[0] || 'Sunburst haute précision'}`;
+    } else {
+      chain = uniq([...flares.slice(0, 1), ...sunbursts.slice(1), ...flares.slice(1), ...others, ...sunbursts.slice(0, 1)]);
+      reason = `Approfondi → ${chain[0] || 'Flare'} (rapide & soigné)`;
+    }
+  } else if (eff === 'standard') {
+    chain = uniq([...ecoFlares, ...others, ...sunbursts.slice().reverse()]);
+    reason = `Standard → ${chain[0] || 'Flare'} rapide & économe`;
+  } else {
+    // auto
+    if (HIGH_DETAIL_IMAGE_RE.test(txt)) {
+      chain = uniq([...sunbursts, ...flares, ...others]);
+      reason = `Auto (logo/typo/4K/SVG) → ${chain[0] || 'GPT Image Sunburst'}`;
+    } else if (QUICK_DRAFT_IMAGE_RE.test(txt)) {
+      chain = uniq([...ecoFlares, ...others, ...sunbursts]);
+      reason = `Auto (esquisse rapide) → ${chain[0] || 'GPT Image Flare'}`;
+    } else {
+      chain = uniq([...flares.slice(0, 1), ...sunbursts.slice(0, 1), ...flares.slice(1), ...others, ...sunbursts.slice(1)]);
+      reason = `Auto → ${chain[0] || 'GPT Image Flare'} (équilibré)`;
+    }
+  }
+  return {
+    model: chain[0] || 'gpt-image-2.6-flare',
+    fallbackChain: chain,
+    reason,
+    autoSelected: true,
+  };
+}
+
+/** Downloads a generated image from GET /chats/{chatId}/messages/{messageId}/images/{imageId}. */
+export async function downloadGeneratedImage(state, chatId, messageId, imageId, { signal, fetchImpl = fetch } = {}) {
+  const cid = String(chatId || '').trim();
+  const mid = String(messageId || '').trim();
+  const iid = String(imageId || '').trim();
+  if (!cid || !mid || !iid) throw new Error('downloadGeneratedImage : chatId, messageId et imageId requis.');
+  let apiKey = await resolveAuthToken(state);
+  if (!apiKey) throw new Error('Aucune clé API / session France Student enregistrée.');
+  const url = `${OFFICIAL_API_BASE_URL}/chats/${encodeURIComponent(cid)}/messages/${encodeURIComponent(mid)}/images/${encodeURIComponent(iid)}`;
+  const doGet = (token) => fetchImpl(url, {
+    method: 'GET',
+    signal,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  let res = await doGet(apiKey);
+  if (res.status === 401 && state?.webSessionConfigured) {
+    apiKey = await resolveAuthToken(state, { forceRefresh: true });
+    res = await doGet(apiKey);
+  }
+  if (!res.ok) throw new Error(`Téléchargement image échoué : HTTP ${res.status}`);
+  const contentType = res.headers?.get?.('content-type') || 'image/png';
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { ok: true, contentType, bytes: buf.length, buffer: buf, dataUrl: `data:${contentType};base64,${buf.toString('base64')}`, url };
+}
 
 export const REASONING_EFFORTS = Object.freeze(['auto', 'standard', 'deep', 'max']);
 
@@ -643,6 +915,7 @@ export const DEFAULT_STATE = {
   webSearchMode: 'auto',
   canvasMode: 'auto',
   imageGenMode: 'auto',
+  imageModelPreference: 'auto',
   smartRouting: true,
   quotaSaver: true,
   autoUpdate: true,
@@ -933,7 +1206,7 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
     '',
     header,
     '',
-    '- **Routage (jamais Opus H24)** : simple/recherche/doc → `eco`+`standard` (GPT Luna/Haiku ou subagent `flash`/`flash_lite`) ; backend/scripts/tests → `auto`+`deep` (GPT Sol) ; UI/CSS/Canvas → `auto`+`deep` (Claude Sonnet) ; Vision/Computer → `gpt-6.1-terra` ; algo dur → `max` (GPT Astra) ; grosse archi/sécu → `quality`+`max` (Opus, évité < 30 % sauf `/opus`).',
+    '- **Routage par raisonnement** : `max` → meilleur modèle par catégorie (`claude-opus-5-5` code/archi/UI/texte, `gpt-6.2-astra` backend/web/API/maths/vision, `gpt-image-2.6-sunburst` images) ; `deep` → meilleur équilibré (`claude-sonnet-5-5` / `gpt-6.2-sol` / `gpt-6.1-terra`, `gpt-image-2.6-flare`) ; `standard` → léger/éco (`gpt-6-luna` / `claude-haiku-5-5` / Mistral 0%) ; `auto` → adaptatif selon complexité.',
     '- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.',
     '- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.',
     `- **Commandes & outils** : \`/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
@@ -1668,8 +1941,15 @@ export async function updateUserPersonalization(state, patch = {}) {
  * (imageGenerationToolEnabled) only when the desired value differs from the cached server state.
  * Best-effort: never fails a request if the token lacks /user/instructions scope.
  */
-export async function syncNativeCapabilities(state, { enableCanvas = null, enableImageGen = null } = {}) {
-  if (enableCanvas === null && enableImageGen === null) return { synced: false };
+export async function syncNativeCapabilities(state, {
+  enableCanvas = null,
+  enableImageGen = null,
+  imageGenerationModel = null,
+  gptReasoning = null,
+} = {}) {
+  if (enableCanvas === null && enableImageGen === null && !imageGenerationModel && !gptReasoning) {
+    return { synced: false };
+  }
   try {
     const cur = await fetchUserPersonalization(state).catch(() => null);
     const patch = {};
@@ -1678,6 +1958,12 @@ export async function syncNativeCapabilities(state, { enableCanvas = null, enabl
     }
     if (typeof enableImageGen === 'boolean' && (!cur || cur.imageGenerationToolEnabled !== enableImageGen)) {
       patch.imageGenerationToolEnabled = enableImageGen;
+    }
+    if (typeof imageGenerationModel === 'string' && imageGenerationModel.trim() && (!cur || cur.imageGenerationModel !== imageGenerationModel.trim())) {
+      patch.imageGenerationModel = imageGenerationModel.trim();
+    }
+    if (typeof gptReasoning === 'string' && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(gptReasoning) && (!cur || cur.gptReasoning !== gptReasoning)) {
+      patch.gptReasoning = gptReasoning;
     }
     if (!Object.keys(patch).length) return { synced: false, unchanged: true, current: cur };
     const updated = await updateUserPersonalization(state, patch);
@@ -1776,16 +2062,33 @@ export async function fetchModelCatalog(state) {
     fsJson(state, 'GET', '/models').catch(() => null),
     fsJson(state, 'GET', '/v1/models').catch(() => null),
   ]);
-  const v1Created = new Map();
+  const v1Map = new Map();
   for (const m of asList(v1Res)) {
-    if (m?.id && m.created) v1Created.set(m.id, m.created);
+    if (m?.id) v1Map.set(m.id, m);
   }
   const primaryList = asList(modelsRes);
   if (primaryList.length) {
-    const merged = primaryList.map((m) => ({
-      ...m,
-      created: m.created || v1Created.get(m.id) || 0,
-    }));
+    const seen = new Set();
+    const merged = primaryList.map((m) => {
+      if (m?.id) seen.add(m.id);
+      const extra = v1Map.get(m.id) || null;
+      return {
+        ...(extra ? {
+          name: extra.name,
+          family: extra.family,
+          cost: extra.cost ?? null,
+          modalities: extra.modalities ?? null,
+          reasoning: Boolean(extra.reasoning),
+        } : {}),
+        ...m,
+        created: m.created || extra?.created || 0,
+      };
+    });
+    for (const [id, extra] of v1Map.entries()) {
+      if (!seen.has(id) && !id.startsWith('ag/') && !id.startsWith('cb/')) {
+        merged.push(extra);
+      }
+    }
     return { available: true, source: '/models', models: merged, raw: modelsRes };
   }
   // Fallback only if /models is empty: exclude Antigravity (ag/*) and WorkBuddy (cb/*) proxies.
@@ -1881,22 +2184,27 @@ export async function fetchAgentsAndModels(state) {
     fsJson(state, 'GET', '/models').catch(() => null),
     fsJson(state, 'GET', '/v1/models').catch(() => null),
   ]);
-  const v1Created = new Map();
+  const v1Meta = new Map();
   for (const m of v1?.data ?? []) {
     if (!m?.id) continue;
-    const ts = normalizeTimestampMs(m.created ?? m.createdAt ?? m.addedAt);
-    if (ts) v1Created.set(m.id, ts);
+    v1Meta.set(m.id, {
+      createdAt: normalizeTimestampMs(m.created ?? m.createdAt ?? m.addedAt),
+      cost: m.cost && typeof m.cost === 'object' ? m.cost : null,
+      modalities: m.modalities && typeof m.modalities === 'object' ? m.modalities : null,
+      reasoning: typeof m.reasoning === 'boolean' ? m.reasoning : undefined,
+    });
   }
   const agentMap = new Map();
   const metaMap = new Map();
   const ids = [];
 
-  // Only France Student chat models (/chats/agents), enriched with real API created dates from /v1/models.
+  // Only France Student chat models (/chats/agents), enriched with real API metadata from /v1/models.
   if (Array.isArray(agents) && agents.length) {
     for (const a of agents) {
       if (a?.isActive === false) continue;
       const modelId = String(a.model || a.name || a.id);
       if (!metaMap.has(modelId)) {
+        const extra = v1Meta.get(modelId) || null;
         agentMap.set(modelId, a.id);
         metaMap.set(modelId, {
           id: modelId,
@@ -1904,7 +2212,10 @@ export async function fetchAgentsAndModels(state) {
           provider: String(a.modelProvider || (modelId.startsWith('claude') ? 'anthropic' : 'openai')),
           contextWindow: typeof a.contextWindow === 'number' ? a.contextWindow : null,
           isDefault: Boolean(a.isDefault),
-          apiCreatedAt: normalizeTimestampMs(a.createdAt ?? a.created ?? a.addedAt) ?? v1Created.get(modelId) ?? null,
+          apiCreatedAt: normalizeTimestampMs(a.createdAt ?? a.created ?? a.addedAt) ?? extra?.createdAt ?? null,
+          cost: extra?.cost ?? null,
+          modalities: extra?.modalities ?? null,
+          reasoning: extra?.reasoning,
         });
         ids.push(modelId);
       }
@@ -1914,13 +2225,17 @@ export async function fetchAgentsAndModels(state) {
   // Merge any active France Student /models entry not listed in /chats/agents.
   for (const m of asList(fsModels)) {
     if (!m?.id || metaMap.has(m.id)) continue;
+    const extra = v1Meta.get(m.id) || null;
     metaMap.set(m.id, {
       id: m.id,
       name: m.name || m.id,
       provider: m.owned_by || (m.id.startsWith('claude') ? 'anthropic' : 'openai'),
       contextWindow: typeof m.contextWindow === 'number' ? m.contextWindow : null,
       isDefault: false,
-      apiCreatedAt: normalizeTimestampMs(m.created ?? m.createdAt ?? m.addedAt) ?? v1Created.get(m.id) ?? null,
+      apiCreatedAt: normalizeTimestampMs(m.created ?? m.createdAt ?? m.addedAt) ?? extra?.createdAt ?? null,
+      cost: m.cost ?? extra?.cost ?? null,
+      modalities: m.modalities ?? extra?.modalities ?? null,
+      reasoning: m.reasoning !== undefined ? Boolean(m.reasoning) : extra?.reasoning,
     });
     ids.push(m.id);
   }
@@ -1982,9 +2297,20 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
     const telemetry = telemetryAll[id] ?? null;
     // Catalog sorting uses pure intrinsic model power so newer/stronger models always stay at the top.
     const powerScore = scoreModelPower(id, { meta, state, telemetry: null });
+    const rawCost = raw?.cost ?? meta?.cost ?? null;
+    const costObj = rawCost && typeof rawCost === 'object' ? {
+      input: typeof rawCost.input === 'number' ? rawCost.input : null,
+      output: typeof rawCost.output === 'number' ? rawCost.output : null,
+      cacheRead: typeof rawCost.cache_read === 'number' ? rawCost.cache_read : (typeof rawCost.cacheRead === 'number' ? rawCost.cacheRead : null),
+    } : null;
+    const rawMod = raw?.modalities ?? meta?.modalities ?? null;
+    const modalities = rawMod && typeof rawMod === 'object' ? rawMod : null;
+    const reasoningFlag = raw?.reasoning !== undefined
+      ? Boolean(raw.reasoning)
+      : (meta?.reasoning !== undefined ? Boolean(meta.reasoning) : tier !== 'light');
     rows.push({
       id,
-      name: meta?.name || id,
+      name: meta?.name || raw?.name || id,
       provider: meta?.provider || raw?.owned_by || (id.startsWith('claude') ? 'anthropic' : 'openai'),
       tier,
       powerScore,
@@ -1992,6 +2318,10 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
       policy,
       blocked: policy === 'deny',
       contextWindow: meta?.contextWindow ?? null,
+      cost: costObj,
+      modalities,
+      reasoning: reasoningFlag,
+      bestCategories: modelBestCategories(id, meta),
       addedAt,
       addedSource,
       isNew,
@@ -2013,6 +2343,395 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
   return rows;
 }
 
+const INTEGRATION_DEVOPS_RE = /(?:\bmcp\b|webhook|oauth|ci\/cd|github\s+actions|docker|kubernetes|\bk8s\b|terraform|ansible|nginx|caddy|cloudflare|stripe|supabase|firebase|graphql|openapi|swagger|sdk|connecteur|int[ée]gration|int[ée]grer|d[ée]plo(?:iement|yer)|pipeline|automatisation|cron|workflow|n8n|zapier|migration\s+(?:api|cloud|serveur)|serveur\s+mcp)/i;
+const DATA_MATH_RE = /(?:statistique|probabilit[ée]|alg[èe]bre|calcul(?:e|er)?\s+(?:diff[ée]rentiel|int[ée]gral|matriciel|l['’]int[ée]grale|la\s+d[ée]riv[ée]e|la\s+limite|de\s+probabilit)|\bint[ée]grale\b|\bd[ée]riv[ée]e\b|\bconvergence\b|\bmatrice\b|th[ée]or[èe]me|preuve\s+math|prouve(?:r)?\s+(?:la|le|que|l['’])|d[ée]montre(?:r)?|mod[èe]le\s+math|[ée]quation|optimisation\s+lin[ée]aire|analyse\s+(?:de\s+donn[ée]es|financi[èe]re|statistique|csv|excel)|pandas|numpy|machine\s+learning|r[ée]gression|benchmark\s+chiffr[ée]|cryptograph|chiffrement|audit\s+de\s+s[ée]curit[ée]|vuln[ée]rabilit[ée])/i;
+const CREATIVE_3D_RE = /(?:\bblender\b|\bbpy\b|mod[èe]le\s+3d|sc[èe]ne\s+3d|rendu\s+(?:3d|cycles|eevee)|ffmpeg|montage\s+vid[ée]o|hyperframes|animation\s+(?:3d|vid[ée]o)|shader|three\.?js|webgl|synth[èe]se\s+vocale|audio\s+wav|podcast|sc[ée]nario\s+cr[ée]atif)/i;
+const CODE_REWRITE_RE = /(?:r[ée][ée]cri[st]|refactoris|refonte|architecture|multi[- ]?fichiers?|revue\s+de\s+code|code\s+review|audit\s+(?:code|d[ée]p[ôo]t)|migration\s+(?:compl[èe]te|majeure|de\s+code)|conception\s+(?:syst[èe]me|logicielle))/i;
+
+/**
+ * Benchmark-backed 12-category routing matrix (late-2026 France Student catalog).
+ * Every category defines a complete ordered quota-model ladder (best -> worst) while
+ * keeping Mistral strictly separated in its own 0%-quota lane.
+ */
+export const CATEGORY_ROUTING_MATRIX = Object.freeze({
+  code_arch: {
+    id: 'code_arch',
+    label: 'Code & Architecture',
+    shortLabel: 'Code / Archi',
+    icon: 'code',
+    description: 'Réécriture, refactoring multi-fichiers, conception logicielle, revues de code critiques',
+    benchmarkNote: 'Claude Opus 5.5 leader SWE / FrontierCode (1M ctx) ; Sonnet 5.5 meilleur rapport coût/qualité',
+    defaultAutoEffort: 'max',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-sonnet-5-5', 'gpt-6.2-sol', 'claude-sonnet', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol',
+      'gpt-6.1-terra', 'gpt-5.6-terra', 'gpt-5.4', 'claude-haiku-5-5', 'gpt-6-luna', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini', 'gpt-5.4-nano',
+    ],
+  },
+  code_backend: {
+    id: 'code_backend',
+    label: 'Backend, Debug & Algos',
+    shortLabel: 'Backend / Debug',
+    icon: 'terminal',
+    description: 'Correction de bugs, SQL, endpoints serveur, scripts CLI, tests unitaires, algorithmes',
+    benchmarkNote: 'GPT-6.2 Astra leader logique & debug système ; GPT-6.2 Sol top SWE équilibré ($2/$10)',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-opus',
+      'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'claude-sonnet', 'gpt-6.1-terra', 'gpt-5.6-sol',
+      'gpt-5.6-terra', 'gpt-5.4', 'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'gpt-5.4-mini', 'claude-haiku', 'gpt-5.4-nano',
+    ],
+  },
+  code_frontend: {
+    id: 'code_frontend',
+    label: 'Frontend, UI/UX & Canvas',
+    shortLabel: 'UI / Frontend',
+    icon: 'layout',
+    description: 'Interfaces web, CSS/Tailwind, React/Svelte/Vue, animations, Canvas HTML/SVG/Mermaid',
+    benchmarkNote: 'Claude Opus & Sonnet 5.5 référence esthétique UI/UX ; GPT-6.2 Sol & Terra solides en repli',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-sonnet-5-5', 'claude-sonnet', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra',
+      'claude-haiku-5-5', 'gpt-6-luna', 'claude-haiku', 'gpt-5.6-luna', 'gpt-5.4-mini',
+    ],
+  },
+  web_research: {
+    id: 'web_research',
+    label: 'Recherche Web & Veille',
+    shortLabel: 'Recherche Web',
+    icon: 'globe',
+    description: 'Recherche internet approfondie, comparatifs, actualités, sources croisées & synthèses',
+    benchmarkNote: 'GPT-6.2 Astra & Sol meilleurs en recherche web active & structuration ; Opus 5.5 top synthèse 1M',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: true,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.2-sol', 'gpt-6.1-sol', 'claude-sonnet-5-5', 'gpt-6-sol', 'gpt-6.1-terra', 'claude-sonnet', 'gpt-5.6-sol', 'gpt-5.6-terra',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini',
+    ],
+  },
+  text_writing: {
+    id: 'text_writing',
+    label: 'Texte, Docs & Rédaction',
+    shortLabel: 'Texte / Docs',
+    icon: 'file-text',
+    description: 'Rédaction pro/créative, documentation, README, synthèse, reformulation, traduction',
+    benchmarkNote: 'Claude Opus & Sonnet 5.5 style le plus naturel sans clichés IA ; Haiku 5.5 / Luna en éco',
+    defaultAutoEffort: 'standard',
+    mistralEligibleInStandard: true,
+    ladder: [
+      'claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-sonnet-5-5', 'claude-sonnet', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol',
+      'claude-haiku-5-5', 'gpt-6-luna', 'claude-haiku', 'gpt-5.6-luna', 'gpt-5.4-mini',
+    ],
+  },
+  integration_devops: {
+    id: 'integration_devops',
+    label: 'Intégration, API & DevOps',
+    shortLabel: 'Intégration / API',
+    icon: 'plug',
+    description: 'Connecteurs MCP, API REST/GraphQL, webhooks, OAuth, Docker, CI/CD, automatisation',
+    benchmarkNote: 'GPT-6.2 Astra & Sol leaders orchestration d’outils, schémas stricts & pipelines automatisés',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'claude-sonnet', 'gpt-5.6-sol', 'gpt-5.6-terra',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini',
+    ],
+  },
+  vision_computer: {
+    id: 'vision_computer',
+    label: 'Vision, OCR & Bureau',
+    shortLabel: 'Vision / Bureau',
+    icon: 'eye',
+    description: 'Captures d’écran, Computer Use Windows, lecture de documents/PDF, analyse visuelle UI',
+    benchmarkNote: 'GPT-6.2 Astra leader OSWorld ; GPT-6.1 Terra spécialiste vision 3× plus rapide et 2× moins cher',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5', 'claude-fable-5-2',
+      'gpt-6.1-terra', 'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra', 'gpt-5.6-sol',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
+    ],
+  },
+  data_math: {
+    id: 'data_math',
+    label: 'Données, Maths & Sécurité',
+    shortLabel: 'Maths / Sécu',
+    icon: 'cpu',
+    description: 'Preuves mathématiques, algorithmes complexes, statistiques, cryptographie, audits sécurité',
+    benchmarkNote: 'GPT-6.2 Astra & Claude Opus 5.5 au sommet sur FrontierMath, GPQA Diamond et audits',
+    defaultAutoEffort: 'max',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-mythos-5-2',
+      'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
+    ],
+  },
+  image_generation: {
+    id: 'image_generation',
+    label: 'Génération d’Images IA',
+    shortLabel: 'Images IA',
+    icon: 'image',
+    description: 'Illustrations, logos, affiches, typographie, SVG, GIF animés, édition multi-tours (API FS)',
+    benchmarkNote: 'Max → gpt-image-2.6-sunburst (4K/SVG/GIF) · Approfondi → 2.6-flare · Standard → 2.5-flare',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5',
+      'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'claude-sonnet-5-5',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna',
+    ],
+    imageModels: {
+      max: 'gpt-image-2.6-sunburst',
+      deep: 'gpt-image-2.6-flare',
+      standard: 'gpt-image-2.5-flare',
+      auto: 'gpt-image-2.6-flare / 2.6-sunburst',
+    },
+  },
+  code_search: {
+    id: 'code_search',
+    label: 'Exploration & Triage rapide',
+    shortLabel: 'Exploration',
+    icon: 'search',
+    description: 'Inspection de dépôt, recherche de fichiers/symboles, git status/diff, questions ciblées',
+    benchmarkNote: 'Ultra-rapide : GPT-6 Luna / Claude Haiku 5.5 ou Mistral 0% en Standard ; Terra/Sol en Approfondi',
+    defaultAutoEffort: 'standard',
+    mistralEligibleInStandard: true,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra',
+      'gpt-6.1-terra', 'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
+    ],
+  },
+  creative_3d: {
+    id: 'creative_3d',
+    label: '3D Blender, Vidéo & Médias',
+    shortLabel: '3D / Médias',
+    icon: 'box',
+    description: 'Scripts Python Blender (bpy), shaders, montage FFmpeg, HyperFrames HTML→MP4, créatif',
+    benchmarkNote: 'Claude Opus/Sonnet 5.5 + GPT-6.2 Astra/Sol excellent en code créatif, 3D bpy et animation',
+    defaultAutoEffort: 'deep',
+    mistralEligibleInStandard: false,
+    ladder: [
+      'claude-opus-5-5', 'gpt-6.2-astra', 'claude-fable-5-2', 'gpt-6-astra',
+      'claude-sonnet-5-5', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol',
+      'claude-haiku-5-5', 'gpt-6-luna', 'gpt-5.6-luna',
+    ],
+  },
+  general: {
+    id: 'general',
+    label: 'Polyvalent / Général',
+    shortLabel: 'Général',
+    icon: 'compass',
+    description: 'Tâches mixtes, questions variées, assistance polyvalente et planification quotidienne',
+    benchmarkNote: 'GPT-6.2 Astra / Opus 5.5 en Max · GPT-6.2 Sol / Sonnet 5.5 en Approfondi · Luna/Mistral en Standard',
+    defaultAutoEffort: 'standard',
+    mistralEligibleInStandard: true,
+    ladder: [
+      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-5.6-sol',
+      'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
+    ],
+  },
+});
+
+export const TASK_CATEGORIES = Object.freeze(Object.keys(CATEGORY_ROUTING_MATRIX));
+
+/** Returns concise specialty tags for a model ID based on the benchmark matrix. */
+export function modelBestCategories(id, meta = null) {
+  const low = String(id || '').toLowerCase();
+  if (isQuotaExemptModel(id, meta)) return ['Texte & Résumé', 'Recherche simple', 'Secours 0 %'];
+  if (low.includes('opus')) return ['Code / Archi', 'UI / Canvas', 'Rédaction'];
+  if (low.includes('fable') || low.includes('mythos')) return ['Raisonnement long', 'Architecture', 'Rédaction'];
+  if (low.includes('6.2-astra') || (low.includes('astra') && !low.includes('5'))) return ['Backend / Algo', 'Recherche Web', 'Intégration / Vision'];
+  if (low.includes('sonnet')) return ['UI / Frontend', 'Code / Archi', 'Texte / Docs'];
+  if (low.includes('6.2-sol')) return ['Backend / API', 'Recherche Web', 'Polyvalent'];
+  if (low.includes('terra')) return ['Vision / Bureau', 'Rapide 3×', 'Éco équilibré'];
+  if (low.includes('sol')) return ['Code & API', 'Équilibré'];
+  if (low.includes('haiku')) return ['UI / Texte rapide', '1M ctx · Éco'];
+  if (low.includes('luna')) return ['Triage / Veille', 'Ultra-éco'];
+  return ['Polyvalent'];
+}
+
+function matchLadderPosition(modelId, ladder = []) {
+  const low = String(modelId || '').toLowerCase();
+  const exact = ladder.findIndex((p) => low === String(p).toLowerCase());
+  if (exact >= 0) return exact;
+  const sub = ladder.findIndex((p) => low.includes(String(p).toLowerCase()));
+  return sub >= 0 ? sub + 0.5 : 999;
+}
+
+/**
+ * Builds the COMPLETE ordered availability fallback chain for a given category and reasoning effort.
+ * - Keeps Mistral strictly separated in `mistralChain` (never mixed into paid tiers).
+ * - Orders paid/quota models according to the category's benchmark ladder + starting effort:
+ *   - 'max'      : Heavy (best->worst) -> Medium (best->worst) -> Light (best->worst)
+ *   - 'deep'     : Medium (best Approfondi->worst) -> Light (best->worst) [-> Heavy only if none else]
+ *   - 'standard' : Light (best Standard->worst) -> Medium (economical first) [-> Heavy only if none else]
+ *   - 'auto'     : uses resolvedEffort (defaults to category.defaultAutoEffort)
+ */
+export function buildCategoryFallbackChain(categoryId, availableModels = [], state = null, {
+  effort = 'max',
+  metaMap = null,
+  includeAsk = true,
+  approvedModel = null,
+  preferReadyFirst = true,
+  includeMistralAtEnd = false,
+} = {}) {
+  const cat = CATEGORY_ROUTING_MATRIX[categoryId] || CATEGORY_ROUTING_MATRIX.general;
+  const effNorm = normalizeReasoningEffort(effort, cat.defaultAutoEffort || 'deep');
+  const eff = effNorm === 'auto' ? (cat.defaultAutoEffort || 'deep') : effNorm;
+
+  const unique = [...new Set((availableModels || []).map((m) => String(m || '').trim()).filter(Boolean))].filter((id) => {
+    const p = getModelPolicy(id, state);
+    return p === 'allow' || (p === 'ask' && (includeAsk || approvedModel === id));
+  });
+
+  const mistralRaw = unique.filter((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null));
+  const quotaRaw = unique.filter((id) => !isQuotaExemptModel(id, metaMap?.get?.(id) || null));
+
+  const mistralPriority = ['mistral-large-4', 'mistral-large', 'mistral-medium', 'codestral', 'mistral-small', 'ministral-14b', 'ministral-8b', 'ministral-3b'];
+  const mistralChain = [...mistralRaw].sort((a, b) => {
+    const pa = matchLadderPosition(a, mistralPriority);
+    const pb = matchLadderPosition(b, mistralPriority);
+    if (pa !== pb) return pa - pb;
+    return scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state }) - scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state });
+  });
+
+  const sortByCategory = (list) => [...list].sort((a, b) => {
+    const pa = matchLadderPosition(a, cat.ladder);
+    const pb = matchLadderPosition(b, cat.ladder);
+    if (pa !== pb) return pa - pb;
+    const sa = scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state });
+    const sb = scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state });
+    if (sb !== sa) return sb - sa;
+    return a.localeCompare(b);
+  });
+
+  const heavy = sortByCategory(quotaRaw.filter((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'heavy'));
+  const medium = sortByCategory(quotaRaw.filter((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'medium'));
+  const light = sortByCategory(quotaRaw.filter((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'light'));
+
+  let chain;
+  if (eff === 'max') {
+    chain = [...heavy, ...medium, ...light];
+  } else if (eff === 'deep') {
+    // Starts from the best Approfondi (Medium) model down to the lightest; never burns Heavy unless zero Medium/Light exist.
+    chain = (medium.length || light.length) ? [...medium, ...light] : [...heavy];
+  } else {
+    // 'standard': Starts from best Standard (Light) down, then economical Medium (Terra -> Sol -> Sonnet) as fallback.
+    const mediumEco = [...medium].sort((a, b) => {
+      const aTerra = /terra/i.test(a) ? 0 : 1;
+      const bTerra = /terra/i.test(b) ? 0 : 1;
+      if (aTerra !== bTerra) return aTerra - bTerra;
+      return matchLadderPosition(a, cat.ladder) - matchLadderPosition(b, cat.ladder);
+    });
+    chain = (light.length || mediumEco.length) ? [...light, ...mediumEco] : [...heavy];
+  }
+
+  if (preferReadyFirst) {
+    const ready = chain.filter((id) => !isModelOnCooldown(id));
+    const cooled = chain.filter((id) => isModelOnCooldown(id));
+    chain = [...ready, ...cooled];
+  }
+
+  const fullChain = includeMistralAtEnd ? [...chain, ...mistralChain] : chain;
+  return {
+    category: cat.id,
+    effort: eff,
+    chain: fullChain,
+    quotaChain: chain,
+    mistralChain,
+    tiers: { heavy, medium, light },
+  };
+}
+
+/**
+ * Generates the complete live routing summary table for ALL 12 categories × 4 reasoning efforts,
+ * plus image generation models and the separate Mistral 0%-quota lane.
+ */
+export function getRoutingSummaryMatrix(availableModels = null, state = null, {
+  metaMap = null,
+  imageModels = null,
+} = {}) {
+  const pool = Array.isArray(availableModels) && availableModels.length
+    ? availableModels
+    : DEFAULT_AGENTS.map((a) => a.model);
+  const imgCatalog = Array.isArray(imageModels) && imageModels.length ? imageModels : DEFAULT_IMAGE_MODELS;
+  const rows = TASK_CATEGORIES.map((catId) => {
+    const cat = CATEGORY_ROUTING_MATRIX[catId];
+    const maxChain = buildCategoryFallbackChain(catId, pool, state, { effort: 'max', metaMap, includeAsk: true, preferReadyFirst: false });
+    const deepChain = buildCategoryFallbackChain(catId, pool, state, { effort: 'deep', metaMap, includeAsk: true, preferReadyFirst: false });
+    const stdChain = buildCategoryFallbackChain(catId, pool, state, { effort: 'standard', metaMap, includeAsk: true, preferReadyFirst: false });
+    const autoEff = cat.defaultAutoEffort || 'deep';
+    const autoChain = autoEff === 'max' ? maxChain : (autoEff === 'standard' ? stdChain : deepChain);
+    const mistralLead = maxChain.mistralChain[0] || null;
+    const isImg = catId === 'image_generation';
+    return {
+      id: cat.id,
+      label: cat.label,
+      shortLabel: cat.shortLabel,
+      icon: cat.icon,
+      description: cat.description,
+      benchmarkNote: cat.benchmarkNote,
+      defaultAutoEffort: autoEff,
+      mistralEligibleInStandard: Boolean(cat.mistralEligibleInStandard),
+      mistralModel: mistralLead,
+      primary: {
+        max: maxChain.quotaChain[0] || mistralLead || null,
+        deep: deepChain.quotaChain[0] || mistralLead || null,
+        standard: (cat.mistralEligibleInStandard && state?.mistralFirstForSimple !== false && mistralLead)
+          ? mistralLead
+          : (stdChain.quotaChain[0] || mistralLead || null),
+        auto: (autoEff === 'standard' && cat.mistralEligibleInStandard && state?.mistralFirstForSimple !== false && mistralLead)
+          ? mistralLead
+          : (autoChain.quotaChain[0] || mistralLead || null),
+      },
+      chains: {
+        max: maxChain.quotaChain,
+        deep: deepChain.quotaChain,
+        standard: stdChain.quotaChain,
+        auto: autoChain.quotaChain,
+      },
+      ...(isImg ? (() => {
+        const imgMax = pickImageGenerationModel('affiche 4k logo', imgCatalog, { reasoningEffort: 'max' });
+        const imgDeep = pickImageGenerationModel('illustration moderne', imgCatalog, { reasoningEffort: 'deep' });
+        const imgStd = pickImageGenerationModel('esquisse rapide', imgCatalog, { reasoningEffort: 'standard' });
+        const imgAutoDef = pickImageGenerationModel('illustration', imgCatalog, { reasoningEffort: 'auto' });
+        const imgAutoHi = pickImageGenerationModel('logo 4k svg', imgCatalog, { reasoningEffort: 'auto' });
+        return {
+          imageModels: {
+            max: imgMax.model,
+            deep: imgDeep.model,
+            standard: imgStd.model,
+            auto: `${imgAutoDef.model} / ${imgAutoHi.model}`,
+          },
+          imageChains: {
+            max: imgMax.fallbackChain,
+            deep: imgDeep.fallbackChain,
+            standard: imgStd.fallbackChain,
+            auto: imgAutoDef.fallbackChain,
+          },
+        };
+      })() : {}),
+    };
+  });
+  const mistralPool = buildCategoryFallbackChain('general', pool, state, { effort: 'max', metaMap, includeAsk: true, preferReadyFirst: false }).mistralChain;
+  return {
+    categories: rows,
+    mistralSeparated: mistralPool,
+    imageModels: imgCatalog,
+    efforts: ['auto', 'standard', 'deep', 'max'],
+  };
+}
+
 const DOC_TARGET_RE = /(?:\breadme(?:\.md)?\b|\.md\b|markdown|\bskill\.md\b|\bagents\.md\b|\bchangelog\b|documentation|page\s+de\s+pr[ée]sentation|docstrings?|\bcommentaire(?:s)?\b|\btypo(?:s)?\b|orthographe)/i;
 const DOC_REWRITE_RE = /(?:refonte|refais|revoi[st]|r[ée][ée]cri[st]|compl[èe]t|entier|enti[èe]rement|toute\s+la\s+page)/i;
 const CODE_SEARCH_RE = /(?:^(?:recherche|cherche|trouve|localise|liste|inspecte|v[ée]rifie|regarde|lis|explore|scanne|rep[èe]re|o[ùu]\s+(?:est|sont|se\s+trouve)|quels?\s+(?:sont|fichiers?|outils?|endpoints?))\b|\bgrep\b|\bfind\b|dans\s+(?:le\s+)?(?:projet|d[ée]p[ôo]t|repo|codebase)\s+(?:o[ùu]|quels?|lesquels?))/i;
@@ -2021,13 +2740,16 @@ const HEAVY_ALGO_RE = /(?:race\s+condition|deadlock|interblocage|concurren(?:ce|
 const HEAVY_ARCH_RE = /(?:refonte\s+(?:compl[èe]te|globale|d['’]architecture)|architecture\s+(?:compl[èe]te|multi[- ]?(?:couches?|services?|modules?|fichiers?)|distribu[ée]e)|migration\s+(?:compl[èe]te|majeure|de\s+sch[ée]ma|base\s+de\s+donn[ée]es)|refactoris(?:ation|e|er)\s+(?:compl[èe]te|globale|multi[- ]?fichiers?|majeure)|vuln[ée]rabilit[ée]|faille\s+de\s+s[ée]curit[ée]|audit\s+de\s+s[ée]curit[ée]\s+(?:code|auth|crypto|backend)|chiffrement|cryptograph|authentification\s+(?:oauth|jwt|rbac|sso)\s+compl[èe]te)/i;
 const HEAVY = new RegExp(`${HEAVY_ALGO_RE.source}|${HEAVY_ARCH_RE.source}`, 'i');
 const FRONTEND_UI_RE = /(?:\bcss\b|\bscss\b|\bhtml\b|\bsvg\b|\bui\b|\bux\b|frontend|front[- ]?end|svelte|react|vue|tailwind|design|maquette|mise\s+en\s+page|layout|responsive|th[èe]me|palette|animation|glass|composant\s+(?:ui|visuel|svelte|react)|bouton|modale|sidebar|panneau|dashboard|three\.?js|webgl|canvas)/i;
-const BACKEND_DATA_RE = /(?:backend|back[- ]?end|\bsql\b|postgres|sqlite|mysql|mongodb|redis|base\s+de\s+donn[ée]es|endpoint|route\s+api|serveur|node\.?js|rust|cargo|tauri|python|script|cli|regex|parser|algorithme|calcul|donn[ée]es|json|csv|etl|test(?:s)?\s+unitaires?|jest|vitest|pytest|benchmark|\bbug\b|\berreur\b|\bcrash\b|\bfix\b|corrig)/i;
-const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|script|fonction|classe|endpoint|route|backend|frontend|base de donn|sql|test|build|vid[ée]o|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
-const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|faute|orthographe|grammaire|formate|format|tradui|translate|lint|import|résume|resume|synth[èe]se|reformule|simplifie)/i;
+const BACKEND_DATA_RE = /(?:backend|back[- ]?end|\bsql\b|postgres|sqlite|mysql|mongodb|redis|base\s+de\s+donn[ée]es|\bendpoint\b|route\s+api|\bserveur\b|node\.?js|\brust\b|\bcargo\b|\btauri\b|\bpython\b|\bscript\b|\bcli\b|\bregex\b|\bparser\b|algorithme|\bcalcul\b|donn[ée]es|\bjson\b|\bcsv\b|\betl\b|test(?:s)?\s+unitaires?|\bjest\b|\bvitest\b|\bpytest\b|\bbenchmark\b|\bbug\b|\berreur\b|\bcrash\b|\bfix\b|corrig)/i;
+const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|\bscript\b|fonction|\bclasse\b|\bendpoint\b|\broute\b|backend|frontend|base de donn|\bsql\b|\btest(?:s)?\b|\bbuild\b|vid[ée]o|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
+const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|faute|orthographe|grammaire|formate|format|tradui|translate|lint|import|r[ée]sum[ée]?|synth[èe]se|reformule|simplifie)/i;
 const SIMPLE_TEXT_RE = /^(?:bonjour|salut|hello|hi|coucou|merci|explique|dis[- ]moi|c['’]est\s+quoi|qu['’]est[- ]ce\s+que|quelle?\s+(?:est|sont)|comment\s+(?:marche|fonctionne|faire)|pourquoi|résume|synth[ée]tise|tradui[st]|reformule|corrige\s+(?:l['’]orthographe|la\s+grammaire|le\s+texte|les\s+fautes)|donne(?:-moi)?\s+(?:un|des)\s+exemples?|liste|énum[èe]re|rédige\s+(?:un\s+)?(?:court|petit|message|mail|email|commit|résumé))/i;
-const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche\s+(?:web|approfondie|internet|en\s+ligne|google|github)|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
+const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche\s+(?:web|approfondie|internet|en\s+ligne|google|github)|compare(?:r)?\s+.*(?:\ben\s+ligne\b|\bvs\b|\b202[5-9]\b)|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
 const CANVAS_ARTIFACT_RE = /(?:\bcanva[s]?\b|\bartefact(?:s)?\b|\bartifact(?:s)?\b|page\s+(?:web\s+)?interactive|maquette(?:\s+ui|\s+html)?|prototype(?:\s+interactif)?|infographie|dashboard\s+interactif|tableau\s+de\s+bord\s+(?:interactif|visuel)|diaporama|pr[ée]sentation\s+(?:interactive|visuelle|slides?)|\bslides?\b|sch[ée]ma\s+(?:visuel|interactif|architecture)|diagramme(?:\s+mermaid|\s+svg)?|\bmermaid\b|graphique\s+(?:svg|interactif)|fiche\s+de\s+r[ée]vision|document\s+(?:structur[ée]|format[ée]|visuel)|aper[çc]u\s+visuel|mini[- ]?app(?:lication)?|widget\s+interactif|carte\s+interactive)/i;
-const IMAGE_GEN_RE = /(?:g[ée]n[èe]re(?:r)?\s+(?:une\s+)?image|cr[ée]{1,2}(?:r)?\s+(?:une\s+)?(?:image|illustration|affiche|banni[èe]re|ic[ôo]ne|logo|wallpaper|poster)|dessine(?:-moi)?|illustration\s+photor[ée]aliste|visuel\s+(?:photor[ée]aliste|3d|publicitaire))/i;
+const IMAGE_GEN_RE = /(?:(?:g[ée]n[èe]re(?:r)?|cr[ée]{1,2}(?:r)?|fais(?:-moi)?|generate|create|render)\s+(?:une?\s+|des\s+|an?\s+)?(?:image|illustration|affiche|banni[èe]re|ic[ôo]ne|logo|wallpaper|poster|visuel|photo|avatar|miniature|thumbnail|artwork)|dessine(?:-moi)?|illustration\s+photor[ée]aliste|visuel\s+(?:photor[ée]aliste|3d|publicitaire))/i;
+const VISION_COMPUTER_RE = /(?:capture\s+d['’\s]?[ée]cran|\bscreenshot\b|\bocr\b|computer\s+use|vision\s+live|clique(?:r)?\s+sur\s+(?:le|la|l['’]|un)\s+(?:bouton|menu|ic[ôo]ne|fen[êe]tre)|pilote(?:r)?\s+(?:le\s+)?(?:bureau|souris|clavier)|analyse(?:r)?\s+(?:l['’]|cette\s+|mon\s+)?(?:[ée]cran|capture))/i;
+const TEXT_WRITING_HINT_RE = /(?:\br[ée]dig|\btradui|\btranslate|\br[ée]sum[ée]?\b|synth[èe]se|reformule|orthographe|grammaire|\barticle\b|\bemail\b|\bmail\b|\blettre\b|\brapport\b|\breadme\b|documentation|\bmarkdown\b|copywriting|\bblog\b|\bessai\b|dissertation|texte\s+juridique)/i;
+const EXPLICIT_WRITING_RE = /^(?:r[ée]dige(?:r)?|tradui[st]|r[ée]sume(?:r)?|synth[ée]tise(?:r)?|reformule(?:r)?|corrige\s+(?:le\s+texte|l['’]orthographe|la\s+grammaire)|[ée]cri[st]\s+(?:un[e]?\s+)?(?:article|email|mail|lettre|rapport|documentation|blog|essai|texte|post|message|r[ée]sum[ée]))/i;
 
 const AUTO_LIGHT_RE = /(?:haiku|luna|mini(?!stral)|ministral|nano|flash|lite|instant|micro|tiny|small|fast|scout|spark)/i;
 const AUTO_HEAVY_RE = /(?:opus|ultra|astra|fable|pro-max|promax|\bmax\b|\bo4\b|\bo3\b|o1-pro|deepseek-r[12]|\br[12]\b|reasoner|thinking|kimi-k[3-9]|grok-[3-9]|mistral-large|codestral-large|\bpro\b)/i;
@@ -2109,15 +2831,19 @@ export function analyzeTaskIntent(prompt, {
   const isHeavyAlgo = HEAVY_ALGO_RE.test(text);
   const isHeavyArch = !isDocTarget && (HEAVY_ARCH_RE.test(text) || text.length > 6000);
   const isHeavyCode = isHeavyAlgo || isHeavyArch;
+  const isIntegrationDevops = INTEGRATION_DEVOPS_RE.test(text);
+  const isDataMath = DATA_MATH_RE.test(text);
+  const isCreative3d = CREATIVE_3D_RE.test(text);
+  const isCodeRewrite = !isDocTarget && CODE_REWRITE_RE.test(text);
   const isFrontendUi = FRONTEND_UI_RE.test(text);
   const isBackendData = BACKEND_DATA_RE.test(text);
   const isCoding = CODING_MEDIUM.test(text);
   const isLightTask = LIGHT.test(text) && !isHeavyCode && text.length < 1100;
   const isTrivialDocOrText = isLightTask && !/(?:nouvelle?\s+(?:fonctionnalit|feature|route|endpoint|composant|page|api|table)|base de donn|sql|backend|frontend|application|full[\s-]?stack)/i.test(text);
   const hasWorkspaceWrite = Boolean(workspaceRoot && useClientTools && executionMode === 'apply');
-  const isSimpleText = !isHeavyCode && !isCanvasArtifact && !isImageGen && text.length < 1100 && (
+  const isSimpleText = !isHeavyCode && !isCanvasArtifact && !isImageGen && !isIntegrationDevops && !isCreative3d && text.length < 1100 && (
     (SIMPLE_TEXT_RE.test(text) && !hasWorkspaceWrite) ||
-    (!isCoding && !isBackendData && !isFrontendUi && !hasWorkspaceWrite && text.length < 700)
+    (!isCoding && !isBackendData && !isFrontendUi && !isDataMath && !hasWorkspaceWrite && text.length < 700)
   );
 
   const wsMode = normalizeTriggerMode(webSearchMode, 'auto');
@@ -2132,6 +2858,7 @@ export function analyzeTaskIntent(prompt, {
     : (cvMode === 'on' ? canUseCanvas : Boolean(isCanvasArtifact && canUseCanvas));
   const enableImageGen = igMode === 'on' ? true : (igMode === 'off' ? false : isImageGen);
 
+  let category = 'general';
   let intent = 'general';
   let recommendedTier = 'medium';
   let recommendedEffort = 'standard';
@@ -2140,50 +2867,66 @@ export function analyzeTaskIntent(prompt, {
   let preferredPatterns = ['gpt-6.2-sol', 'sol', 'terra', 'luna'];
   let rationale = 'tâche générale → GPT équilibré';
 
-  const isShortUiTweak = isFrontendUi && !isHeavyCode && !isCanvasArtifact && text.length < 450 && !/\b(?:refonte|complet|architecture|dashboard|three\.?js|webgl)\b/i.test(text);
+  const isShortUiTweak = isFrontendUi && !isHeavyCode && !isCanvasArtifact && text.length < 450 && !/(?:cr[ée]{1,2}|g[ée]n[èe]re|d[ée]velopp|impl[ée]ment|refonte|compl[èe]t|architecture|dashboard|three\.?js|webgl|maquette|design|animation|responsive|react|svelte|vue|tailwind|glass|interface)/i.test(text);
+  const isVisionComputer = Boolean(hasImages || VISION_COMPUTER_RE.test(text));
 
   if (isImageGen && !isHeavyCode) {
+    category = 'image_generation';
     intent = 'image_generation';
     recommendedTier = 'light';
     recommendedEffort = 'standard';
     specialty = 'fast_text';
     preferredProvider = 'openai';
     preferredPatterns = ['luna', 'haiku'];
-    rationale = 'image IA → modèle léger + générateur natif';
-  } else if (hasImages) {
+    rationale = 'image IA → générateur natif France Student';
+  } else if (isVisionComputer) {
+    category = 'vision_computer';
     intent = 'vision_computer';
     recommendedTier = 'medium';
     recommendedEffort = 'standard';
     specialty = 'vision_computer';
     preferredProvider = 'openai';
     preferredPatterns = ['terra', 'sol', 'sonnet'];
-    rationale = 'Vision Live / Computer Use → GPT Terra';
+    rationale = 'Vision Live / Computer Use → GPT Terra / Astra';
   } else if (isDocTarget && !isHeavyAlgo && !(isBackendData && /\b(?:sql|endpoint|route\s+api|serveur|rust|tauri|postgres|test(?:s)?\s+unitaires?)\b/i.test(text))) {
+    category = 'text_writing';
     intent = isLightTask && text.length < 400 ? 'light_edit' : 'doc_edit';
     const isShortTargetedDoc = text.length < 2200 && !DOC_REWRITE_RE.test(text);
     recommendedTier = isShortTargetedDoc ? 'light' : 'medium';
     recommendedEffort = 'standard';
     specialty = isShortTargetedDoc ? 'docs_light' : 'docs_writing';
     preferredProvider = isShortTargetedDoc ? 'openai' : 'anthropic';
-    preferredPatterns = isShortTargetedDoc ? ['luna', 'haiku'] : ['sol', 'sonnet', 'terra'];
-    rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → modèle léger' : 'refonte documentation → équilibré';
+    preferredPatterns = isShortTargetedDoc ? ['luna', 'haiku'] : ['sonnet', 'sol', 'terra'];
+    rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → modèle léger' : 'rédaction / documentation → Claude équilibré';
   } else if (isCodeSearch && !isHeavyCode && (!hasWorkspaceWrite || executionMode === 'plan' || !hasWriteAction)) {
+    category = 'code_search';
     intent = 'code_search';
     recommendedTier = 'light';
     recommendedEffort = 'standard';
     specialty = 'search_triage';
     preferredProvider = 'openai';
     preferredPatterns = ['luna', 'haiku'];
-    rationale = 'recherche / inspection code → modèle léger rapide';
+    rationale = 'recherche / inspection code → modèle rapide';
   } else if (isWebResearch && !isHeavyCode && !hasWorkspaceWrite) {
+    category = 'web_research';
     intent = isCanvasArtifact ? 'research_canvas' : 'web_research';
     recommendedTier = isCanvasArtifact || text.length > 1600 ? 'medium' : 'light';
     recommendedEffort = 'standard';
     specialty = isCanvasArtifact ? 'gpt_code' : 'search_triage';
     preferredProvider = 'openai';
-    preferredPatterns = isCanvasArtifact ? ['sol', 'terra', 'sonnet'] : ['luna', 'haiku'];
-    rationale = isCanvasArtifact ? 'recherche web + Canvas → GPT équilibré' : 'recherche web → modèle léger';
+    preferredPatterns = isCanvasArtifact ? ['gpt-6.2-sol', 'sol', 'terra', 'sonnet'] : ['luna', 'haiku'];
+    rationale = isCanvasArtifact ? 'recherche web + Canvas → GPT équilibré' : 'recherche web → GPT / veille';
+  } else if (EXPLICIT_WRITING_RE.test(text) && !isHeavyCode && !isCanvasArtifact && !isImageGen && !isIntegrationDevops && !isCreative3d && !hasWorkspaceWrite) {
+    category = 'text_writing';
+    intent = text.length < 350 && !/\b(article|blog|rapport|essai|dissertation|documentation)\b/i.test(text) ? 'simple_text' : 'doc_edit';
+    recommendedTier = intent === 'simple_text' ? 'light' : 'medium';
+    recommendedEffort = 'standard';
+    specialty = intent === 'simple_text' ? 'fast_text' : 'docs_writing';
+    preferredProvider = 'anthropic';
+    preferredPatterns = intent === 'simple_text' ? ['haiku', 'luna'] : ['sonnet', 'sol', 'terra'];
+    rationale = 'rédaction / traduction / synthèse → Claude';
   } else if (isSimpleText || isShortUiTweak || (isTrivialDocOrText && !isCoding && !isBackendData && !isFrontendUi)) {
+    category = isShortUiTweak ? 'code_frontend' : ((isTrivialDocOrText || TEXT_WRITING_HINT_RE.test(text)) ? 'text_writing' : 'general');
     intent = isShortUiTweak ? 'light_edit' : (isTrivialDocOrText || isLightTask ? 'light_edit' : 'simple_text');
     recommendedTier = 'light';
     recommendedEffort = 'standard';
@@ -2191,7 +2934,17 @@ export function analyzeTaskIntent(prompt, {
     preferredProvider = isShortUiTweak ? 'anthropic' : 'openai';
     preferredPatterns = isShortUiTweak ? ['haiku', 'luna'] : ['luna', 'haiku'];
     rationale = isShortUiTweak ? 'retouche UI/CSS courte → modèle léger' : (intent === 'light_edit' ? 'texte / typo légère → modèle léger' : 'texte simple / question → modèle léger');
+  } else if (isCreative3d && !isHeavyCode) {
+    category = 'creative_3d';
+    intent = 'creative_3d';
+    recommendedTier = 'medium';
+    recommendedEffort = 'deep';
+    specialty = 'claude_ui';
+    preferredProvider = 'anthropic';
+    preferredPatterns = ['sonnet', 'gpt-6.2-sol', 'terra'];
+    rationale = '3D Blender / Vidéo / Médias → Claude Sonnet / GPT Sol';
   } else if (isCanvasArtifact && !hasWorkspaceWrite && executionMode !== 'patch') {
+    category = 'code_frontend';
     intent = 'canvas_artifact';
     recommendedTier = isHeavyCode ? 'heavy' : 'medium';
     recommendedEffort = isHeavyCode ? 'deep' : 'standard';
@@ -2199,23 +2952,35 @@ export function analyzeTaskIntent(prompt, {
     preferredProvider = 'anthropic';
     preferredPatterns = isHeavyCode ? ['opus', 'sonnet', 'astra'] : ['sonnet', 'terra', 'sol'];
     rationale = 'Canvas / artefact visuel → Claude équilibré';
-  } else if (isHeavyAlgo) {
+  } else if (isHeavyAlgo || (isDataMath && !isHeavyArch)) {
+    category = isDataMath ? 'data_math' : 'code_backend';
     intent = 'deep_reasoning_algo';
-    recommendedTier = 'heavy';
-    recommendedEffort = 'max';
+    recommendedTier = isHeavyAlgo || /\b(preuve|th[ée]or[èe]me|audit\s+de\s+s[ée]curit[ée]|vuln[ée]rabilit[ée]|cryptograph)\b/i.test(text) ? 'heavy' : 'medium';
+    recommendedEffort = recommendedTier === 'heavy' ? 'max' : 'deep';
     specialty = 'gpt_heavy';
     preferredProvider = 'openai';
-    preferredPatterns = ['astra', 'o4', 'o3', 'opus'];
-    rationale = 'algorithme / concurrence complexe → GPT fort';
-  } else if (isHeavyArch) {
-    intent = 'heavy_agentic_arch';
-    recommendedTier = 'heavy';
-    recommendedEffort = 'max';
-    specialty = 'claude_heavy';
+    preferredPatterns = recommendedTier === 'heavy' ? ['gpt-6.2-astra', 'astra', 'opus'] : ['gpt-6.2-sol', 'sol', 'sonnet'];
+    rationale = isDataMath ? 'données / maths / sécurité → GPT Astra / Sol' : 'algorithme / concurrence complexe → GPT fort';
+  } else if (isHeavyArch || (isCodeRewrite && !isBackendData && !isFrontendUi)) {
+    category = 'code_arch';
+    intent = isHeavyArch ? 'heavy_agentic_arch' : 'standard_coding';
+    recommendedTier = isHeavyArch ? 'heavy' : 'medium';
+    recommendedEffort = isHeavyArch ? 'max' : 'deep';
+    specialty = isHeavyArch ? 'claude_heavy' : 'claude_ui';
     preferredProvider = 'anthropic';
-    preferredPatterns = ['opus', 'astra', 'sonnet'];
-    rationale = 'architecture multi-fichiers / sécurité critique → Claude fort';
+    preferredPatterns = isHeavyArch ? ['claude-opus-5-5', 'opus', 'gpt-6.2-astra', 'sonnet'] : ['claude-sonnet-5-5', 'gpt-6.2-sol', 'sol'];
+    rationale = isHeavyArch ? 'architecture multi-fichiers / sécurité critique → Claude Opus' : 'réécriture / refactor code → Claude Sonnet / Opus';
+  } else if (isIntegrationDevops && !isFrontendUi) {
+    category = 'integration_devops';
+    intent = 'backend_algo_data';
+    recommendedTier = 'medium';
+    recommendedEffort = 'deep';
+    specialty = 'gpt_code';
+    preferredProvider = 'openai';
+    preferredPatterns = ['gpt-6.2-sol', 'sol', 'sonnet', 'terra'];
+    rationale = 'intégration API / MCP / DevOps → GPT Sol / Astra';
   } else if (isFrontendUi && !isBackendData && /\b(?:design|maquette|animation|glass|three\.?js|webgl|svelte|react|tailwind)\b/i.test(text)) {
+    category = 'code_frontend';
     intent = 'frontend_ui';
     recommendedTier = 'medium';
     recommendedEffort = 'standard';
@@ -2224,6 +2989,7 @@ export function analyzeTaskIntent(prompt, {
     preferredPatterns = ['sonnet', 'terra', 'sol'];
     rationale = 'UI / Design avancé → Claude Sonnet';
   } else if (isFrontendUi && !isBackendData) {
+    category = 'code_frontend';
     intent = 'frontend_ui';
     recommendedTier = 'medium';
     recommendedEffort = 'standard';
@@ -2232,6 +2998,7 @@ export function analyzeTaskIntent(prompt, {
     preferredPatterns = ['terra', 'sol', 'sonnet'];
     rationale = 'HTML / CSS standard → GPT équilibré';
   } else if (isBackendData || isCoding) {
+    category = isBackendData ? 'code_backend' : (isCodeRewrite ? 'code_arch' : 'code_backend');
     intent = isBackendData ? 'backend_algo_data' : 'standard_coding';
     recommendedTier = 'medium';
     recommendedEffort = text.length > 900 || isBackendData ? 'deep' : 'standard';
@@ -2241,7 +3008,11 @@ export function analyzeTaskIntent(prompt, {
     rationale = isBackendData ? 'backend / SQL / tests / fix → GPT équilibré' : 'tâche code standard → GPT équilibré';
   }
 
+  const catInfo = CATEGORY_ROUTING_MATRIX[category] || CATEGORY_ROUTING_MATRIX.general;
   return {
+    category,
+    categoryLabel: catInfo.label,
+    benchmarkNote: catInfo.benchmarkNote,
     intent,
     recommendedTier,
     recommendedEffort,
@@ -2255,6 +3026,10 @@ export function analyzeTaskIntent(prompt, {
       isImageGen,
       isDocTarget,
       isCodeSearch,
+      isIntegrationDevops,
+      isDataMath,
+      isCreative3d,
+      isCodeRewrite,
       isHeavyAlgo,
       isHeavyArch,
       isHeavyCode,
@@ -2479,6 +3254,7 @@ function profileTier(profile, prompt, { smartRouting = true } = {}) {
 export function pickModel(raw, available, state, explicit, {
   approvedModel = null,
   metaMap = null,
+  imageModels = null,
   workspaceRoot = '',
   useClientTools = false,
   hasImages = false,
@@ -2528,13 +3304,31 @@ export function pickModel(raw, available, state, explicit, {
     explicitCanvas: directives.canvasMode === 'on' || canvasMode === 'on',
   });
 
+  const requestedEffortRaw = directives.reasoningEffort || state?.reasoningEffort || 'auto';
+  const requestedEffortNorm = normalizeReasoningEffort(requestedEffortRaw, 'auto');
+  const effectiveEffort = resolveEffectiveReasoningEffort(requestedEffortNorm, {
+    promptText: prompt,
+    routingProfile: profile,
+    quotaRemainingPct: quotaPct,
+  });
+
+  const imgPick = intentInfo.enableImageGen
+    ? pickImageGenerationModel(prompt, imageModels, {
+      reasoningEffort: requestedEffortNorm === 'auto' ? 'auto' : effectiveEffort,
+      preferredImageModel: state?.imageModelPreference || 'auto',
+    })
+    : null;
+
   const triggers = {
+    category: intentInfo.category,
+    categoryLabel: intentInfo.categoryLabel,
     intent: intentInfo.intent,
     specialty: intentInfo.specialty || null,
     preferredProvider: intentInfo.preferredProvider || null,
     enableWebSearch: intentInfo.enableWebSearch,
     enableCanvas: intentInfo.enableCanvas,
     enableImageGen: intentInfo.enableImageGen,
+    imageGenerationModel: imgPick?.model || null,
     rationale: intentInfo.rationale,
     modes: intentInfo.modes,
   };
@@ -2543,12 +3337,18 @@ export function pickModel(raw, available, state, explicit, {
     const policy = getModelPolicy(result.model, state);
     const needsApproval = policy === 'ask' && approvedModel !== result.model;
     const altSource = result.quotaBypass ? exemptPool : pool;
+    const chainRef = Array.isArray(result.fallbackChain) && result.fallbackChain.length
+      ? result.fallbackChain
+      : rankModelsBestToWorst(altSource, state, { includeAsk: false, metaMap });
     const alternatives = needsApproval
-      ? rankModelsBestToWorst(altSource, state, { includeAsk: false, metaMap }).slice(0, 3)
+      ? chainRef.filter((id) => id !== result.model && getModelPolicy(id, state) === 'allow').slice(0, 3)
       : [];
     const chosenTier = result.tier || classifyTier(result.model, state, metaMap?.get?.(result.model) || null);
     return {
       ...result,
+      category: intentInfo.category,
+      categoryLabel: intentInfo.categoryLabel,
+      benchmarkNote: intentInfo.benchmarkNote,
       tier: chosenTier,
       specialty: intentInfo.specialty || null,
       preferredProvider: intentInfo.preferredProvider || null,
@@ -2556,6 +3356,8 @@ export function pickModel(raw, available, state, explicit, {
       enableWebSearch: intentInfo.enableWebSearch,
       enableCanvas: intentInfo.enableCanvas,
       enableImageGen: intentInfo.enableImageGen,
+      imageGenerationModel: imgPick?.model || null,
+      imageFallbackChain: imgPick?.fallbackChain || [],
       triggers,
       policy,
       needsApproval,
@@ -2563,11 +3365,6 @@ export function pickModel(raw, available, state, explicit, {
     };
   };
 
-  const effectiveEffort = resolveEffectiveReasoningEffort(directives.reasoningEffort || state?.reasoningEffort, {
-    promptText: prompt,
-    routingProfile: profile,
-    quotaRemainingPct: quotaPct,
-  });
   if (wanted && !forcedTier) {
     const matching = wantedNorm === 'mistral'
       ? exemptPool
@@ -2583,8 +3380,19 @@ export function pickModel(raw, available, state, explicit, {
         quotaErr.noPlanB = true;
         throw quotaErr;
       }
+      const chainInfo = buildCategoryFallbackChain(intentInfo.category, pool, state, {
+        effort: effectiveEffort,
+        metaMap,
+        includeAsk: true,
+        approvedModel,
+      });
+      const ordered = exemptHit
+        ? [hit, ...chainInfo.mistralChain.filter((m) => m !== hit)]
+        : [hit, ...chainInfo.quotaChain.filter((m) => m !== hit)];
       return finalize({
         model: hit,
+        fallbackChain: ordered,
+        mistralFallbackChain: chainInfo.mistralChain,
         prompt,
         reason: `forcé : ${wanted}${exemptHit && (underCutoff || depleted) ? ' (hors quota)' : ''}`,
         quotaBypass: Boolean(exemptHit && (underCutoff || depleted)),
@@ -2609,44 +3417,117 @@ export function pickModel(raw, available, state, explicit, {
     throw unavailErr;
   }
 
-  let routingPool = pool;
-  let quotaBypass = false;
+  const mistralSorted = buildCategoryFallbackChain(intentInfo.category, pool, state, {
+    effort: effectiveEffort,
+    metaMap,
+    includeAsk: true,
+    approvedModel,
+  }).mistralChain;
+
+  // Under cutoff or 0% budget -> Mistral hors-quota ONLY (strictly separated).
   if (underCutoff || depleted) {
-    if (exemptPool.length) {
-      routingPool = exemptPool;
-      quotaBypass = true;
-    } else if (underCutoff || depleted) {
-      const quotaErr = new Error(`Coupe-circuit : il reste ${(quotaPct ?? 0).toFixed(0)} % (seuil ${cutoffPct} %). Aucun modèle Mistral hors-quota autorisé.`);
-      quotaErr.noPlanB = true;
-      throw quotaErr;
+    if (mistralSorted.length) {
+      const mistralReady = mistralSorted.filter((id) => !isModelOnCooldown(id));
+      const pickList = mistralReady.length ? mistralReady : mistralSorted;
+      return finalize({
+        model: pickList[0],
+        tier: 'exempt',
+        fallbackChain: pickList,
+        mistralFallbackChain: pickList,
+        prompt,
+        reason: `hors-quota Mistral (budget ${Math.max(0, Math.round(quotaPct))} %)`,
+        quotaBypass: true,
+        quotaExemptRoute: true,
+        profile,
+        executionMode: directives.executionMode,
+        permissionMode: directives.permissionMode,
+        reasoningEffort: 'standard',
+      });
     }
+    const quotaErr = new Error(`Coupe-circuit : il reste ${(quotaPct ?? 0).toFixed(0)} % (seuil ${cutoffPct} %). Aucun modèle Mistral hors-quota autorisé.`);
+    quotaErr.noPlanB = true;
+    throw quotaErr;
   }
 
-  // Mistral hors-quota (0 % budget) séparé : pour les tâches très simples, Q/R, résumés,
-  // traductions, typos et recherches web/code peu coûteuses (sans écriture de code complexe).
+  const explicitMax = requestedEffortNorm === 'max';
+  const explicitDeep = requestedEffortNorm === 'deep';
+  const explicitStandard = requestedEffortNorm === 'standard';
+  const isAutoEffort = requestedEffortNorm === 'auto';
+  const smartEnabled = state?.smartRouting !== false;
+  const quotaSaver = state?.quotaSaver !== false;
+  const explicitSpecializedProfile = Boolean(directives.profile && ['security', 'refactor'].includes(directives.profile));
+  const explicitLightProfile = Boolean(['eco', 'fast'].includes(profile) || (directives.profile && ['eco', 'fast'].includes(directives.profile)));
+
+  // Decide the effective tier/effort for the category chain so reasoningEffort has a REAL impact:
+  // - max      -> ALWAYS starts at #1 Heavy flagship for the category (full cascade best -> worst)
+  // - deep     -> ALWAYS starts at #1 Medium (Approfondi) workhorse for the category (Medium -> Light cascade)
+  // - auto     -> Adapts effort to prompt complexity/category (standard | deep | max) with the same category ladder
+  // - standard -> Starts at economical Light (or Mistral 0% for simple/search if enabled), keeping Medium workhorse
+  //               floor for real coding tasks when budget >= 40%.
+  let chainEffort;
+  if (forcedTier) {
+    chainEffort = forcedTier === 'heavy' ? 'max' : (forcedTier === 'light' ? 'standard' : 'deep');
+  } else if (explicitMax || explicitSpecializedProfile) {
+    chainEffort = 'max';
+  } else if (explicitDeep) {
+    chainEffort = 'deep';
+  } else if (isAutoEffort) {
+    if (explicitLightProfile) {
+      chainEffort = 'standard';
+    } else if (intentInfo.signals?.isHeavyCode || effectiveEffort === 'max') {
+      chainEffort = 'max';
+    } else if (
+      ['simple_text', 'light_edit', 'code_search'].includes(intentInfo.intent)
+      || (intentInfo.intent === 'doc_edit' && intentInfo.recommendedTier === 'light')
+      || (intentInfo.intent === 'web_research' && prompt.length < 180 && !/approfondi|comparatif|benchmark|analyse|recherche\s+approfondie/i.test(prompt))
+    ) {
+      chainEffort = 'standard';
+    } else if (quotaSaver && quotaPct !== null && quotaPct < 35 && prompt.length < 600 && !['vision_computer', 'canvas_artifact'].includes(intentInfo.intent)) {
+      chainEffort = 'standard';
+    } else {
+      chainEffort = 'deep';
+    }
+  } else {
+    // explicitStandard: starts at Light (or Mistral 0% on eligible simple/web/text/search categories),
+    // keeping a balanced workhorse floor only for active SQL/backend fixes or complex UI design when routingProfile === 'auto' and budget >= 40%.
+    const needsCodingWorkhorse = smartEnabled
+      && !explicitLightProfile
+      && (
+        (intentInfo.category === 'code_backend' && intentInfo.signals?.isBackendData)
+        || (intentInfo.category === 'code_frontend' && intentInfo.specialty === 'claude_ui')
+      )
+      && !['light_edit', 'simple_text', 'code_search', 'doc_edit'].includes(intentInfo.intent);
+    const lowBudgetShort = quotaSaver && quotaPct !== null && quotaPct < 40 && prompt.length < 750 && !['vision_computer', 'canvas_artifact'].includes(intentInfo.intent);
+    chainEffort = (needsCodingWorkhorse && !lowBudgetShort) ? 'deep' : 'standard';
+  }
+
+  // Separated Mistral 0% hors-quota lane: ONLY when in standard/economical mode (never hijacks explicit deep or max!).
   const mistralFirst = state?.mistralFirstForSimple !== false;
-  const allowExemptPool = exemptPool.filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
+  const allowExemptPool = mistralSorted.filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
   const cheapMistralIntents = ['simple_text', 'web_research', 'code_search'];
   const isSimpleLightNoCode = intentInfo.intent === 'light_edit' && !useClientTools && prompt.length < 450;
   if (
-    !quotaBypass &&
     !forcedTier &&
-    !(directives.profile && ['security', 'refactor'].includes(directives.profile)) &&
-    directives.reasoningEffort !== 'max' &&
+    !explicitMax &&
+    !explicitDeep &&
+    !explicitSpecializedProfile &&
+    chainEffort === 'standard' &&
     mistralFirst &&
     allowExemptPool.length > 0 &&
     (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode)
   ) {
-    const mistralHit = rankModelsBestToWorst(allowExemptPool, state, { includeAsk: false, metaMap })[0] || allowExemptPool[0];
+    const mistralHit = allowExemptPool[0];
     const triggerNotes = [
       intentInfo.enableWebSearch ? 'Web' : null,
-      intentInfo.enableImageGen ? 'Image' : null,
+      intentInfo.enableImageGen ? `Image:${imgPick?.model || 'auto'}` : null,
     ].filter(Boolean);
     return finalize({
       model: mistralHit,
       tier: 'exempt',
+      fallbackChain: allowExemptPool,
+      mistralFallbackChain: allowExemptPool,
       prompt,
-      reason: `Mistral hors quota (0 % budget) — ${intentInfo.rationale || 'tâche simple / recherche'}${triggerNotes.length ? ` [${triggerNotes.join('+')}]` : ''}`,
+      reason: `Mistral hors quota (0 % budget) — ${intentInfo.categoryLabel}${triggerNotes.length ? ` [${triggerNotes.join('+')}]` : ''}`,
       quotaBypass: true,
       quotaExemptRoute: true,
       profile,
@@ -2656,119 +3537,46 @@ export function pickModel(raw, available, state, explicit, {
     });
   }
 
-  // Smart specialty routing: even when MAX/Fort is active, downshift search, simple text,
-  // docs, UI, and standard coding to the optimal cost/capability model (reserving Opus).
-  const smartEnabled = state?.smartRouting !== false;
-  const quotaSaver = state?.quotaSaver !== false;
-  const opusEconomyGuard = state?.opusEconomyGuard !== false;
-  const explicitSpecializedProfile = Boolean(directives.profile && ['security', 'refactor'].includes(directives.profile));
-  const explicitLightProfile = Boolean(directives.profile && ['eco', 'fast'].includes(directives.profile));
-  const explicitMaxDirective = directives.reasoningEffort === 'max';
-  const downshiftEligibleIntents = [
-    'simple_text', 'light_edit', 'code_search', 'doc_edit', 'web_research',
-    'image_generation', 'vision_computer', 'canvas_artifact', 'research_canvas',
-    'frontend_ui', 'backend_algo_data', 'standard_coding', 'general',
-  ];
-  let smartOverrideTier = (
-    smartEnabled &&
-    !forcedTier &&
-    !explicitSpecializedProfile &&
-    downshiftEligibleIntents.includes(intentInfo.intent) &&
-    intentInfo.recommendedTier
-  ) ? intentInfo.recommendedTier : null;
+  // Build the FULL category-ordered fallback chain starting from `chainEffort` down to the weakest quota model.
+  const chainInfo = buildCategoryFallbackChain(intentInfo.category, pool, state, {
+    effort: chainEffort,
+    metaMap,
+    includeAsk: true,
+    approvedModel,
+    preferReadyFirst: true,
+  });
 
-  // Économiseur de quota : si le budget descend sous 40 %, décaler les tâches courtes/non-critiques vers Light.
-  if (
-    quotaSaver &&
-    !forcedTier &&
-    !explicitMaxDirective &&
-    !explicitSpecializedProfile &&
-    quotaPct !== null &&
-    quotaPct < 40 &&
-    smartOverrideTier === 'medium' &&
-    prompt.length < 750 &&
-    !['vision_computer', 'canvas_artifact'].includes(intentInfo.intent)
-  ) {
-    smartOverrideTier = 'light';
-  }
+  // Pick the #1 ranked model in the category's ordered chain:
+  // - 'deny' models are already excluded by buildCategoryFallbackChain.
+  // - If #1 is 'ask' and not yet approved, finalize() surfaces needsApproval: true with #2+ 'allow' alternatives.
+  // - During automatic fallback (streamGenerationWithRefusalFallback), unapproved 'ask' models are skipped.
+  const quotaChain = chainInfo.quotaChain;
+  const chosen = quotaChain[0] || mistralSorted[0] || pool[0];
+  const chosenExempt = isQuotaExemptModel(chosen, metaMap?.get?.(chosen) || null);
+  const orderedFallback = chosenExempt
+    ? [chosen, ...mistralSorted.filter((m) => m !== chosen)]
+    : [chosen, ...quotaChain.filter((m) => m !== chosen)];
+  const chosenTier = chosenExempt ? 'exempt' : classifyTier(chosen, state, metaMap?.get?.(chosen) || null);
+  const effortLabelMap = { max: 'Maximum', deep: 'Approfondi', standard: 'Standard', auto: 'Auto' };
+  const resolvedEffort = explicitStandard ? 'standard' : (explicitDeep ? 'deep' : (explicitMax ? 'max' : chainEffort));
+  const triggerNotes = [
+    intentInfo.enableWebSearch ? 'Web' : null,
+    intentInfo.enableCanvas ? 'Canvas' : null,
+    intentInfo.enableImageGen ? `Image:${imgPick?.model || 'auto'}` : null,
+  ].filter(Boolean);
+  const modeTag = forcedTier
+    ? `catégorie : ${forcedTier === 'heavy' ? 'fort' : forcedTier === 'light' ? 'léger' : 'équilibré'}`
+    : `${effortLabelMap[requestedEffortNorm] || 'Auto'} → ${intentInfo.categoryLabel}`;
+  const reason = `${modeTag}${triggerNotes.length ? ` [${triggerNotes.join('+')}]` : ''}`;
 
-  const resolvedEffort = (
-    smartOverrideTier === 'light' && !forcedTier
-      ? 'standard'
-      : (smartOverrideTier === 'medium' && !explicitMaxDirective && !forcedTier
-        ? (quotaSaver ? (intentInfo.recommendedEffort || 'standard') : effectiveEffort)
-        : effectiveEffort)
-  );
-
-  const preferredTier = smartOverrideTier || (
-    (explicitMaxDirective || (resolvedEffort === 'max' && !explicitLightProfile))
-      ? 'heavy'
-      : profileTier(profile, prompt, { smartRouting: smartEnabled })
-  );
-  const tier = forcedTier || preferredTier || intentInfo.recommendedTier || 'medium';
-  const isHeavyArchIntent = intentInfo.intent === 'heavy_agentic_arch' || explicitSpecializedProfile;
-  const lowBudgetForOpus = quotaPct !== null && quotaPct < 30;
-  const avoidExpensiveClaude = Boolean(
-    !forcedTier &&
-    opusEconomyGuard &&
-    (tier !== 'heavy' || !isHeavyArchIntent || lowBudgetForOpus)
-  );
-  let preferredProvider = intentInfo.preferredProvider || null;
-  let preferredPatterns = Array.isArray(intentInfo.preferredPatterns) ? [...intentInfo.preferredPatterns] : [];
-  if (explicitLightProfile && tier === 'light') {
-    preferredProvider = preferredProvider || 'openai';
-  }
-  if (tier === 'heavy' && avoidExpensiveClaude && preferredProvider === 'anthropic') {
-    preferredProvider = 'openai';
-    preferredPatterns = ['astra', 'o4', 'o3', ...preferredPatterns.filter((p) => !['opus', 'fable'].includes(p))];
-  }
-
-  const order = tier === 'heavy'
-    ? ['heavy', 'medium', 'light']
-    : (tier === 'light' ? ['light', 'medium'] : ['medium', 'light', 'heavy']);
-  for (const t of order) {
-    const hit = pickTierCandidate(routingPool, t, state, metaMap, {
-      preferredProvider,
-      preferredPatterns,
-      avoidExpensiveClaude: avoidExpensiveClaude || t !== 'heavy',
-    });
-    if (hit) {
-      const label = t === 'light' ? 'faible' : t === 'heavy' ? 'fort' : 'équilibré';
-      const triggerNotes = [
-        intentInfo.enableWebSearch ? 'Web' : null,
-        intentInfo.enableCanvas ? 'Canvas' : null,
-        intentInfo.enableImageGen ? 'Image' : null,
-      ].filter(Boolean);
-      const opusAvoidedNote = (tier === 'heavy' && isHeavyArchIntent && lowBudgetForOpus && opusEconomyGuard && !isExpensiveClaudeModel(hit))
-        ? ' · budget < 30 % (Opus évité)'
-        : '';
-      const baseReason = quotaBypass
-        ? `hors-quota Mistral (budget ${Math.max(0, Math.round(quotaPct))} %)`
-        : (forcedTier ? `catégorie : ${label}`
-          : (smartOverrideTier ? `smart ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}`
-            : (resolvedEffort === 'max' ? `raisonnement max : ${intentInfo.rationale || label}${opusAvoidedNote}`
-              : (preferredTier ? `profil ${profile} : ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}${opusAvoidedNote}`
-                : `auto : ${intentInfo.rationale || label}${t !== tier ? ' (repli)' : ''}`))));
-      return finalize({
-        model: hit,
-        tier: t,
-        prompt,
-        reason: triggerNotes.length ? `${baseReason} [${triggerNotes.join('+')}]` : baseReason,
-        quotaBypass,
-        profile,
-        executionMode: directives.executionMode,
-        permissionMode: directives.permissionMode,
-        reasoningEffort: resolvedEffort,
-      });
-    }
-  }
   return finalize({
-    model: routingPool[0],
+    model: chosen,
+    tier: chosenTier,
+    fallbackChain: orderedFallback,
+    mistralFallbackChain: mistralSorted,
     prompt,
-    reason: quotaBypass
-      ? `hors-quota Mistral (budget ${Math.max(0, Math.round(quotaPct))} %)`
-      : (profile === 'auto' ? 'auto : premier modèle autorisé' : `profil ${profile} : premier modèle autorisé`),
-    quotaBypass,
+    reason,
+    quotaBypass: chosenExempt,
     profile,
     executionMode: directives.executionMode,
     permissionMode: directives.permissionMode,
@@ -3165,6 +3973,9 @@ export async function streamGeneration({
   enableWebSearch,
   enableCanvas,
   enableImageGen,
+  imageGenerationModel,
+  reasoningEffort,
+  syncReasoning = false,
   signal,
   timeoutMs,
   onText,
@@ -3218,7 +4029,7 @@ export async function streamGeneration({
   }
   const effectiveSignal = timeoutCtrl.signal;
 
-  const eff = resolveEffectiveReasoningEffort(state?.reasoningEffort, {
+  const eff = resolveEffectiveReasoningEffort(reasoningEffort ?? state?.reasoningEffort, {
     promptText: prompt,
     routingProfile: state?.routingProfile || 'auto',
     model,
@@ -3325,11 +4136,16 @@ export async function streamGeneration({
       onCanvasDocument?.(doc);
     };
 
-    // Sync native France Student documentToolsEnabled (Canvas) / imageGenerationToolEnabled when explicitly requested.
-    if (typeof enableCanvas === 'boolean' || typeof enableImageGen === 'boolean') {
+    // Sync native France Student documentToolsEnabled (Canvas) / imageGenerationToolEnabled / imageGenerationModel / gptReasoning when requested.
+    const wantGptReasoning = syncReasoning === true && !isQuotaExemptModel(model) && detectModelProvider(model) === 'openai'
+      ? apiEffort
+      : null;
+    if (typeof enableCanvas === 'boolean' || typeof enableImageGen === 'boolean' || imageGenerationModel || wantGptReasoning) {
       await syncNativeCapabilities(state, {
         enableCanvas: typeof enableCanvas === 'boolean' ? enableCanvas : null,
         enableImageGen: typeof enableImageGen === 'boolean' ? enableImageGen : null,
+        imageGenerationModel: typeof imageGenerationModel === 'string' ? imageGenerationModel : null,
+        gptReasoning: wantGptReasoning,
       }).catch(() => {});
     }
 
@@ -3435,6 +4251,7 @@ export async function streamGeneration({
               status: ev.item.status || 'completed',
               revisedPrompt: ev.item.revised_prompt || '',
               resultAvailable: Boolean(ev.item.result_available),
+              model: imageGenerationModel || null,
             };
             generatedImages.push(img);
             onImageGenerated?.(img);
@@ -3449,6 +4266,7 @@ export async function streamGeneration({
             const refusal = refusalReasonFromEvent(ev);
             if (refusal) throw new ModelRefusalError(refusal, { chatId });
             completed = true;
+            const completedMsgId = ev.message?.id || null;
             if (typeof ev.message?.reasoning === 'string' && ev.message.reasoning) {
               onReasoning?.(ev.message.reasoning);
             }
@@ -3456,7 +4274,17 @@ export async function streamGeneration({
               turn.text = String(ev.message.content);
               combinedText += (combinedText ? '\n' : '') + turn.text;
             }
-            // Also inspect completed message parts for any Canvas createDocument / updateDocument payload
+            // Attach messageId & official image download path to generated images
+            if (completedMsgId && generatedImages.length) {
+              for (const gi of generatedImages) {
+                if (!gi.messageId) gi.messageId = completedMsgId;
+                if (!gi.chatId && chatId) gi.chatId = chatId;
+                if (gi.id && chatId && !gi.apiPath) {
+                  gi.apiPath = `/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(completedMsgId)}/images/${encodeURIComponent(gi.id)}`;
+                }
+              }
+            }
+            // Also inspect completed message parts for any Canvas createDocument / updateDocument or image payload
             if (Array.isArray(ev.message?.parts)) {
               for (const part of ev.message.parts) {
                 const fnName = String(part?.toolName || part?.name || '');
@@ -3464,6 +4292,22 @@ export async function streamGeneration({
                   const argsObj = part?.input || part?.args || part?.arguments || part?.result || null;
                   if (argsObj && typeof argsObj === 'object') {
                     recordCanvasDoc(part.toolCallId || part.id, fnName, argsObj);
+                  }
+                } else if (part?.type === 'image' || part?.imageId || part?.image_id) {
+                  const imgId = String(part.imageId || part.image_id || part.id || '').trim();
+                  if (imgId && !generatedImages.some((g) => g.id === imgId)) {
+                    const imgObj = {
+                      id: imgId,
+                      chatId: chatId || null,
+                      messageId: completedMsgId,
+                      status: 'completed',
+                      revisedPrompt: part.revisedPrompt || part.revised_prompt || '',
+                      resultAvailable: true,
+                      model: imageGenerationModel || null,
+                      ...(chatId && completedMsgId ? { apiPath: `/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(completedMsgId)}/images/${encodeURIComponent(imgId)}` } : {}),
+                    };
+                    generatedImages.push(imgObj);
+                    onImageGenerated?.(imgObj);
                   }
                 }
               }
@@ -3754,6 +4598,8 @@ export const DEFAULT_MAX_FALLBACK_MODELS = 3;
 
 export async function streamGenerationWithRefusalFallback({
   availableModels = [],
+  fallbackChain = null,
+  mistralFallbackChain = null,
   approvedModel = null,
   quotaBypass = false,
   quotaRemainingPct = null,
@@ -3778,11 +4624,27 @@ export async function streamGenerationWithRefusalFallback({
     quotaBypass ||
     (typeof quotaRemainingPct === 'number' && Number.isFinite(quotaRemainingPct) && quotaRemainingPct <= 0)
   );
-  const rankedAll = rankModelsBestToWorst(
-    availableModels?.length ? availableModels : [request.model].filter(Boolean),
-    request.state,
-    { includeAsk: false, approvedModel }
-  ).filter((id) => getModelPolicy(id, request.state) !== 'deny' && (!onlyExempt || isQuotaExemptModel(id)));
+  const filteredCustom = Array.isArray(fallbackChain) && fallbackChain.length
+    ? [...new Set(fallbackChain.map((id) => String(id || '').trim()).filter(Boolean))].filter((id) => {
+      const p = getModelPolicy(id, request.state);
+      return (p === 'allow' || (p === 'ask' && approvedModel === id)) && (!onlyExempt || isQuotaExemptModel(id));
+    })
+    : [];
+  const customChain = filteredCustom.length ? filteredCustom : null;
+  const mistralReserve = [...new Set([
+    ...(Array.isArray(mistralFallbackChain) ? mistralFallbackChain : []),
+    ...(availableModels || []).filter((id) => isQuotaExemptModel(id)),
+  ])].filter((id) => {
+    const p = getModelPolicy(id, request.state);
+    return p === 'allow' || (p === 'ask' && approvedModel === id);
+  });
+  const rankedAll = customChain
+    ? [...new Set([...customChain, ...mistralReserve])]
+    : rankModelsBestToWorst(
+      availableModels?.length ? availableModels : [request.model].filter(Boolean),
+      request.state,
+      { includeAsk: false, approvedModel }
+    ).filter((id) => getModelPolicy(id, request.state) !== 'deny' && (!onlyExempt || isQuotaExemptModel(id)));
   if (!rankedAll.length && (onlyExempt || !request.model)) {
     const noneErr = new Error(
       onlyExempt
@@ -3797,15 +4659,21 @@ export async function streamGenerationWithRefusalFallback({
   const skippedQuota = new Set();
   const refusals = [];
   let sawQuotaExhausted = onlyExempt;
+  const orderedQuotaList = customChain || rankedAll;
   let model = request.model && (!onlyExempt || isQuotaExemptModel(request.model)) && rankedAll.includes(request.model)
     ? request.model
-    : (rankedAll[0] || request.model);
+    : (orderedQuotaList[0] || rankedAll[0] || request.model);
   if (isModelOnCooldown(model)) {
-    const startTierCand = classifyTier(model, request.state);
-    const firstReady = rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) === startTierCand)
-      || rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) !== 'heavy')
-      || rankedAll.find((m) => !isModelOnCooldown(m));
-    if (firstReady) model = firstReady;
+    if (customChain) {
+      const firstReady = customChain.find((m) => !isModelOnCooldown(m));
+      if (firstReady) model = firstReady;
+    } else {
+      const startTierCand = classifyTier(model, request.state);
+      const firstReady = rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) === startTierCand)
+        || rankedAll.find((m) => !isModelOnCooldown(m) && classifyTier(m, request.state) !== 'heavy')
+        || rankedAll.find((m) => !isModelOnCooldown(m));
+      if (firstReady) model = firstReady;
+    }
   }
   const startTier = classifyTier(model, request.state);
   const initialPersistentChatId = request.chatId || null;
@@ -3814,19 +4682,34 @@ export async function streamGenerationWithRefusalFallback({
   const baseOnText = request.onText;
   const baseOnChatId = request.onChatId;
   const fallbackCap = Math.max(1, Number(maxFallbackAttempts) || DEFAULT_MAX_FALLBACK_MODELS);
-  const maxAttempts = Math.min(Math.max(1, rankedAll.length || 1), fallbackCap);
+  const maxAttempts = Math.min(Math.max(1, (customChain ? customChain.length : rankedAll.length) || 1), fallbackCap);
 
-  const pickNextBestToWorst = (current, reason = '') => pickFallbackModel({
-    current,
-    reason,
-    startTier,
-    tried,
-    skippedQuota,
-    rankedAll,
-    state: request.state,
-    onlyExempt,
-    sawQuotaExhausted,
-  });
+  const pickNextBestToWorst = (current, reason = '') => {
+    const restrictExempt = onlyExempt || sawQuotaExhausted || isQuotaExhaustedError(reason);
+    if (restrictExempt) {
+      const exemptUntried = mistralReserve.filter((c) => !tried.has(c) && getModelPolicy(c, request.state) !== 'deny');
+      const readyEx = exemptUntried.filter((c) => !isModelOnCooldown(c));
+      return (readyEx[0] || exemptUntried[0]) ?? null;
+    }
+    if (customChain) {
+      // Strictly follow the category + reasoning-effort ordered ladder from starting tier -> worst (Mistral kept separate).
+      const untried = customChain.filter((c) => !tried.has(c) && !skippedQuota.has(c) && getModelPolicy(c, request.state) !== 'deny');
+      if (!untried.length) return null;
+      const ready = untried.filter((c) => !isModelOnCooldown(c));
+      return (ready[0] || untried[0]) ?? null;
+    }
+    return pickFallbackModel({
+      current,
+      reason,
+      startTier,
+      tried,
+      skippedQuota,
+      rankedAll,
+      state: request.state,
+      onlyExempt,
+      sawQuotaExhausted,
+    });
+  };
 
   const cleanupOrphanChat = async (orphanId, failedModel) => {
     const id = String(orphanId || '').trim();
@@ -4055,6 +4938,58 @@ export async function streamGenerationWithRefusalFallback({
 }
 
 /**
+ * Computes the exact model test order and display label for availability analysis (Test IA),
+ * shared by both testModelsAvailability() and the sidecar /api/models/test endpoint so UI
+ * progress (currentModel, total, orderLabel) is 100% consistent from the first tick.
+ */
+export function orderModelsForAvailabilityTest(models = [], state = null, {
+  reasoningEffort = null,
+  category = 'general',
+  respectEffortOrder = false,
+  includeDenied = false,
+} = {}) {
+  const uniqueModels = [...new Set((models || []).map((m) => String(m || '').trim()).filter(Boolean))];
+  const effNorm = normalizeReasoningEffort(reasoningEffort ?? state?.reasoningEffort ?? 'auto', 'auto');
+  const effectiveEffort = effNorm === 'auto' ? 'max' : effNorm;
+  const orderState = includeDenied && state
+    ? { ...state, modelPolicies: {}, blockedModels: [], allowedModels: [] }
+    : state;
+
+  if (respectEffortOrder) {
+    // Effort-ordered availability analysis:
+    // - max / auto : best Heavy -> Medium -> Light, then Mistral (0%) separated
+    // - deep       : best Approfondi (Medium) -> Light, then Mistral (0%) separated
+    // - standard   : best Standard (Light) -> economical Medium, then Mistral (0%) separated
+    const chainInfo = buildCategoryFallbackChain(category || 'general', uniqueModels, orderState, {
+      effort: effectiveEffort,
+      includeAsk: true,
+      preferReadyFirst: false,
+    });
+    const remaining = uniqueModels.filter((m) => !chainInfo.quotaChain.includes(m) && !chainInfo.mistralChain.includes(m));
+    const ordered = [...chainInfo.quotaChain, ...chainInfo.mistralChain, ...(effectiveEffort === 'max' ? remaining : [])];
+    const orderLabel = effNorm === 'deep'
+      ? 'Approfondi (meilleur équilibré → léger) + Mistral 0%'
+      : (effNorm === 'standard'
+        ? 'Standard (meilleur léger → éco) + Mistral 0%'
+        : 'Meilleur → moins bon (Fort → Léger) + Mistral 0%');
+    return { ordered, orderLabel, effectiveEffort, reasoningEffort: effNorm };
+  }
+
+  // Default legacy mode: open the single shared conversation on Ministral 0% first, then quota models best -> worst.
+  const chainInfo = buildCategoryFallbackChain(category || 'general', uniqueModels, orderState, {
+    effort: 'max',
+    includeAsk: true,
+    preferReadyFirst: false,
+  });
+  return {
+    ordered: [...chainInfo.mistralChain, ...chainInfo.quotaChain],
+    orderLabel: 'Mistral 0% + meilleur → moins bon',
+    effectiveEffort,
+    reasoningEffort: effNorm,
+  };
+}
+
+/**
  * Tests availability of France Student models by sending a minimal prompt ("yo")
  * inside the fewest possible conversations (1 shared conversation reused across all
  * models via agentId switching) and automatically deleting the temporary test chat(s)
@@ -4065,6 +5000,10 @@ export async function testModelsAvailability({
   models = [],
   agentMap = null,
   prompt = 'yo',
+  reasoningEffort = null,
+  category = 'general',
+  respectEffortOrder = false,
+  includeDenied = false,
   cleanupChats = true,
   timeoutMs = 18_000,
   signal = null,
@@ -4072,12 +5011,12 @@ export async function testModelsAvailability({
   streamImpl = streamGeneration,
   deleteChatImpl = deleteChat,
 } = {}) {
-  const uniqueModels = [...new Set((models || []).map((m) => String(m || '').trim()).filter(Boolean))];
-  // Put quota-exempt Ministral first so the single shared conversation opens at 0% quota.
-  const ordered = [
-    ...uniqueModels.filter((m) => isQuotaExemptModel(m)),
-    ...uniqueModels.filter((m) => !isQuotaExemptModel(m)),
-  ];
+  const { ordered, orderLabel, reasoningEffort: effNorm } = orderModelsForAvailabilityTest(models, state, {
+    reasoningEffort,
+    category,
+    respectEffortOrder,
+    includeDenied,
+  });
   const createdChats = new Set();
   const results = [];
   let sharedChatId = null;
@@ -4096,6 +5035,7 @@ export async function testModelsAvailability({
         prompt,
         chatId: useChatId || undefined,
         reasoningEffort: 'standard',
+        syncReasoning: false,
         enableWebSearch: false,
         enableCanvas: false,
         enableImageGen: false,
@@ -4194,6 +5134,10 @@ export async function testModelsAvailability({
   return {
     ok: true,
     prompt,
+    reasoningEffort: effNorm,
+    category,
+    orderLabel,
+    orderedModels: ordered,
     total: ordered.length,
     done: results.length,
     availableCount,
@@ -4417,7 +5361,7 @@ export async function runAutonomousComputerLoop({
   let needsConfirmation = false;
   let confirmationReason = '';
 
-  const runStream = streamTurn || ((req) => streamWithAutoFallback(state, req));
+  const runStream = streamTurn || ((req) => streamGenerationWithRefusalFallback({ state, ...req }));
 
   // Contexte initial ultra-compact : fenêtres ouvertes (aide France Student à faire focus_window directement en 1 tour)
   let initialWindows = [];

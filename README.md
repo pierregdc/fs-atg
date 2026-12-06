@@ -6,18 +6,19 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.9.4)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.10.0)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
-  Mises à jour GitHub automatiques, Auth.js v5, jauge d’estimation du quota FS liée au modèle choisi, Raisonnement Auto, Hub MCP compatible France Student Cloud (<code>/mcp/servers</code>), anti-spam conversations et Mistral hors-quota (0 %).
+  Routage 12 catégories piloté par le mode de raisonnement (<code>Auto</code> / <code>Standard</code> / <code>Approfondi</code> / <code>Maximum</code>), cascades complètes du meilleur au moins bon, modèles d’images IA Swagger (<code>gpt-image-2.6-*</code>), voie Mistral 0 % séparée et interface sombre haute précision.
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.9.4-2563eb?style=flat-square" alt="Version 2.9.4"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.10.0-2563eb?style=flat-square" alt="Version 2.10.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-19%20outils%20natifs-475569?style=flat-square" alt="19 outils MCP natifs"></a>
+  <a href="docs/ROUTING_MATRIX.md"><img src="https://img.shields.io/badge/Routage-12%20catégories-14b8a6?style=flat-square" alt="Matrice de routage 12 catégories"></a>
 </p>
 
 ---
@@ -31,6 +32,22 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
 
 ---
+
+## Nouveautés v2.10.0
+
+1. **Impact réel du Raisonnement (`Auto` / `Standard` / `Approfondi` / `Maximum`) sur 12 catégories** ([voir la matrice complète](docs/ROUTING_MATRIX.md)) :
+   - **Maximum (`max`)** : démarre toujours au **#1 meilleur modèle** de la catégorie (`claude-opus-5-5` en Code/Archi/UI/Texte/3D, `gpt-6.2-astra` en Backend/Recherche Web/Intégration/Vision/Maths) et descend dans l’ordre jusqu’à **15 modèles** disponibles.
+   - **Approfondi (`deep`)** : démarre au **meilleur modèle équilibré économe** (`claude-sonnet-5-5`, `gpt-6.2-sol` ou `gpt-6.1-terra`) puis descend vers les modèles légers.
+   - **Standard (`standard`)** : démarre sur le **meilleur modèle léger** (`claude-haiku-5-5` / `gpt-6-luna`) ou **Mistral 0 %** sur les catégories simples éligibles.
+   - **Auto (`auto`)** : détecte la catégorie et la complexité de la demande pour choisir le palier adéquat avec exactement la même logique ordonnée.
+2. **Analyse de disponibilité (`Test IA`) dans l’ordre du mode de raisonnement** :
+   - Teste du **meilleur vers le moins bon** en `Maximum`/`Auto`, du **meilleur Approfondi vers le moins bon** en `Approfondi`, et du **meilleur Standard vers le moins bon** en `Standard`, avec **Mistral 0 % séparé**.
+3. **Voie Mistral Hors-Quota (0 %) strictement séparée** :
+   - Jamais mélangée dans les classements payants ; dédiée aux tâches simples en `Standard` et au secours sans quota (`0 %` / `CHAT_BUDGET_EXHAUSTED`).
+4. **Découverte live des modèles de génération d’images IA (`API Swagger`)** :
+   - Récupère automatiquement `gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare` et `gpt-image-2` depuis `https://api.francestudent.ai/v3/api-docs` + `/user/instructions`, les route selon l’effort (`2.6-sunburst` en Max, `2.6-flare` en Approfondi, `2.5-flare` en Standard) et permet leur sélection directe depuis l’onglet **Modèles** ou **Réglages → Compte France Student**.
+5. **Refonte visuelle haute précision (« Obsidian Precision »)** :
+   - Fini les dégradés néon « IA » et halos flous : palette graphite sombre inspirée de Linear/Raycast/Zed, jauge graduée avec zone de réserve hachurée, **aperçu en direct du routage actif** sous le sélecteur de raisonnement, déclencheur **Images IA**, tarifs API réels (`$4/$20`, `0 %`) + spécialités sur les cartes modèles, et **tableau récapitulatif interactif des 12 catégories** (avec cascades dépliables) dans **Modèles → Matrice de routage**.
 
 ## Nouveautés v2.9.0 → v2.9.3
 

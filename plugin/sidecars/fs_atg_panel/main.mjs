@@ -7,6 +7,8 @@ import {
   ATG,
   ANTIGRAVITY_QUOTA_VISIBILITY,
   CONNECTOR_VERSION,
+  DEFAULT_IMAGE_MODELS,
+  FULL_CASCADE_MAX_FALLBACK_MODELS,
   MCP_TOOL_CATALOG,
   MODEL_POLICIES,
   REASONING_EFFORTS,
@@ -23,6 +25,7 @@ import {
   estimateTokens,
   fetchAgentsAndModels,
   fetchChatContext,
+  fetchImageGenerationModels,
   fetchModelCatalog,
   fetchQuotaSnapshot,
   fetchUserPersonalization,
@@ -31,6 +34,7 @@ import {
   getModelCooldown,
   getModelPolicy,
   getModelTelemetry,
+  getRoutingSummaryMatrix,
   globalSlotStatus,
   groupModelsByTier,
   isQuotaExemptModel,
@@ -40,6 +44,7 @@ import {
   normalizeProviderTokenUsage,
   normalizeReasoningEffort,
   normalizeTriggerMode,
+  orderModelsForAvailabilityTest,
   parseTaskDirectives,
   pickModel,
   readLiveJobs,
@@ -106,6 +111,7 @@ let state = loadState();
 let quotaCache = null;
 let modelCache = null;
 let catalogCache = null;
+let imageModelsCache = null;
 let updateStatusCache = readUpdateMeta().lastResult || {
   ok: true,
   localVersion: readLocalPluginVersion(),
@@ -487,6 +493,23 @@ async function fetchRawCatalog(force = false) {
   return catalogCache || { models: [], at: Date.now() };
 }
 
+async function fetchImageModelsCached(force = false) {
+  state = loadState();
+  if (!force && imageModelsCache && Date.now() - imageModelsCache.at < MODEL_CACHE_TTL_MS) {
+    return imageModelsCache;
+  }
+  const credential = await apiCredentialStatus(state);
+  const res = await fetchImageGenerationModels(credential.configured ? state : null, { force }).catch(() => ({
+    available: true,
+    source: 'local-fallback',
+    models: DEFAULT_IMAGE_MODELS.map((m, idx) => ({ ...m, powerRank: idx + 1, active: false })),
+    activeModel: null,
+    imageToolEnabled: null,
+  }));
+  imageModelsCache = { ...res, at: Date.now() };
+  return imageModelsCache;
+}
+
 function publicView(j) {
   const end = j.endedAt ?? Date.now();
   const tokenMeasurement = j.tokenMeasurement ?? {
@@ -589,7 +612,10 @@ async function runJob(job) {
   try {
     state = profileState(loadState(), job.routingProfile);
     const q = await fetchQuota();
-    const { ids, agentMap, metaMap } = await fetchModels();
+    const [{ ids, agentMap, metaMap }, imgBundle] = await Promise.all([
+      fetchModels(),
+      fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS })),
+    ]);
     state = profileState(loadState(), job.routingProfile);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'deep');
     state.reasoningEffort = effectiveEffort;
@@ -599,6 +625,7 @@ async function runJob(job) {
     const route = pickModel(job.rawTask ?? job.task, ids, state, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
+      imageModels: imgBundle?.models || null,
       workspaceRoot: wsRoot,
       useClientTools: preUseTools,
       hasImages,
@@ -622,17 +649,23 @@ async function runJob(job) {
       return;
     }
     job.model = route.model;
+    job.category = route.category || 'general';
+    job.categoryLabel = route.categoryLabel || null;
+    job.imageGenerationModel = route.imageGenerationModel || null;
     job.routeReason = route.reason;
     job.routingProfile = route.profile === 'auto' ? null : route.profile;
     job.executionMode = job.executionMode ?? route.executionMode ?? 'generate';
     job.permissionMode = job.permissionMode ?? route.permissionMode ?? (PERMISSION_MODES.includes(state.permissionMode) ? state.permissionMode : 'acceptEdits');
     job.reasoningEffort = route.reasoningEffort ?? effectiveEffort;
     job.triggeredCapabilities = {
+      category: route.category || 'general',
+      categoryLabel: route.categoryLabel || null,
       intent: route.intent || 'general',
       specialty: route.specialty || null,
       webSearch: Boolean(route.enableWebSearch),
       canvas: Boolean(route.enableCanvas),
       imageGen: Boolean(route.enableImageGen),
+      imageGenerationModel: route.imageGenerationModel || null,
     };
     job.contextMode = 'minimal';
 
@@ -770,6 +803,9 @@ async function runJob(job) {
         result = await streamGenerationWithRefusalFallback({
           state,
           model: route.model,
+          fallbackChain: route.fallbackChain,
+          mistralFallbackChain: route.mistralFallbackChain,
+          maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
           approvedModel: job.approveModel || null,
           availableModels: ids,
           quotaBypass: Boolean(route.quotaBypass),
@@ -784,6 +820,9 @@ async function runJob(job) {
           enableWebSearch: Boolean(route.enableWebSearch),
           enableCanvas: Boolean(route.enableCanvas),
           enableImageGen: route.enableImageGen ? true : undefined,
+          imageGenerationModel: route.imageGenerationModel || undefined,
+          reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+          syncReasoning: true,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
           maxToolTurns: computeAdaptiveToolTurns({
             routingProfile: job.routingProfile,
@@ -826,7 +865,7 @@ async function runJob(job) {
             job.refusals = [...(job.refusals ?? []), { model: from, reason, retryModel: to }];
             job.model = to;
             job.routeReason = `${route.reason} · repli ${from} → ${to}`;
-            job.thoughts.push(`Repli (${attempt}/3) : ${from} → ${to}.`);
+            job.thoughts.push(`Repli (${attempt}/${Math.max(1, route.fallbackChain?.length || ids.length)}) : ${from} → ${to}.`);
             job.thoughts = job.thoughts.slice(-20);
           },
         });
@@ -837,6 +876,9 @@ async function runJob(job) {
           result = await streamGenerationWithRefusalFallback({
             state,
             model: route.model,
+            fallbackChain: route.fallbackChain,
+            mistralFallbackChain: route.mistralFallbackChain,
+            maxFallbackAttempts: Math.max(FULL_CASCADE_MAX_FALLBACK_MODELS, ids.length),
             approvedModel: job.approveModel || null,
             availableModels: ids,
             quotaBypass: Boolean(route.quotaBypass),
@@ -849,6 +891,10 @@ async function runJob(job) {
             clientTools: [],
             enableWebSearch: Boolean(route.enableWebSearch),
             enableCanvas: Boolean(route.enableCanvas),
+            enableImageGen: route.enableImageGen ? true : undefined,
+            imageGenerationModel: route.imageGenerationModel || undefined,
+            reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+            syncReasoning: true,
             executeToolCall: null,
             signal: ac.signal,
             onChatId: (cid) => { job.chatId = cid; },
@@ -954,9 +1000,10 @@ app.api('/api/state', async () => {
   if (credential.configured && (!quotaCache || Date.now() - quotaCache.at >= 20_000)) {
     await fetchQuota(true).catch(() => null);
   }
-  const [modelsBundle, rawCatalog] = await Promise.all([
+  const [modelsBundle, rawCatalog, imageBundle] = await Promise.all([
     fetchModels().catch(() => ({ ids: [], metaMap: new Map(), available: false, source: 'unavailable' })),
     fetchRawCatalog().catch(() => ({ models: [] })),
+    fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS, source: 'local-fallback', activeModel: null, imageToolEnabled: null })),
   ]);
   state = loadState();
   const { ids, metaMap } = modelsBundle;
@@ -967,6 +1014,10 @@ app.api('/api/state', async () => {
       cooldown: getModelCooldown(m.id),
     }))
     : [];
+  const routingMatrix = getRoutingSummaryMatrix(displayIds.length ? displayIds : null, state, {
+    metaMap,
+    imageModels: imageBundle?.models || DEFAULT_IMAGE_MODELS,
+  });
   const session = await panelSession('status').catch(() => ({ chatId: state.directChats?.panel ?? null, usagePercent: null }));
   const localActive = [...jobs.values()].map(publicView);
   const mcpActive = readLiveJobs().filter((m) => !jobs.has(m.jobId));
@@ -996,6 +1047,14 @@ app.api('/api/state', async () => {
     webSearchMode: normalizeTriggerMode(state.webSearchMode ?? (state.enableWebSearch === false ? 'off' : 'auto'), 'auto'),
     canvasMode: normalizeTriggerMode(state.canvasMode ?? 'auto', 'auto'),
     imageGenMode: normalizeTriggerMode(state.imageGenMode ?? 'auto', 'auto'),
+    imageModelPreference: String(state.imageModelPreference || 'auto'),
+    imageModels: Array.isArray(imageBundle?.models) ? imageBundle.models : [],
+    imageModelsMeta: {
+      source: imageBundle?.source || 'local-fallback',
+      activeModel: imageBundle?.activeModel || null,
+      imageToolEnabled: imageBundle?.imageToolEnabled ?? null,
+    },
+    routingMatrix,
     smartRouting: state.smartRouting !== false,
     quotaSaver: state.quotaSaver !== false,
     autoUpdate: state.autoUpdate !== false,
@@ -1082,17 +1141,29 @@ app.api('/api/refresh', async () => {
     return { quota: null, models: [], modelCatalog: [], credential, modelAvailability: { available: false, source: 'not-authenticated' } };
   }
   const quota = await fetchQuota(true);
-  const [modelsBundle, rawCatalog] = await Promise.all([
+  const [modelsBundle, rawCatalog, imageBundle] = await Promise.all([
     fetchModels(true).catch(() => ({ ids: [], metaMap: new Map(), available: false, source: 'unavailable' })),
     fetchRawCatalog(true).catch(() => ({ models: [] })),
+    fetchImageModelsCached(true).catch(() => ({ models: DEFAULT_IMAGE_MODELS, source: 'local-fallback', activeModel: null, imageToolEnabled: null })),
   ]);
   state = loadState();
   const displayIds = modelsBundle.available ? modelsBundle.ids : [];
   const modelCatalog = displayIds.length ? enrichModelsCatalog(displayIds, modelsBundle.metaMap, state, rawCatalog.models) : [];
+  const routingMatrix = getRoutingSummaryMatrix(displayIds.length ? displayIds : null, state, {
+    metaMap: modelsBundle.metaMap,
+    imageModels: imageBundle?.models || DEFAULT_IMAGE_MODELS,
+  });
   return {
     quota,
     models: displayIds,
     modelCatalog,
+    imageModels: Array.isArray(imageBundle?.models) ? imageBundle.models : [],
+    imageModelsMeta: {
+      source: imageBundle?.source || 'local-fallback',
+      activeModel: imageBundle?.activeModel || null,
+      imageToolEnabled: imageBundle?.imageToolEnabled ?? null,
+    },
+    routingMatrix,
     credential,
     modelAvailability: { available: Boolean(modelsBundle.available), source: modelsBundle.source ?? 'unavailable' },
   };
@@ -1201,6 +1272,9 @@ app.api('/api/settings', (data) => {
   }
   if (data.imageGenMode !== undefined) {
     state.imageGenMode = normalizeTriggerMode(data.imageGenMode, 'auto');
+  }
+  if (typeof data.imageModelPreference === 'string' && data.imageModelPreference.trim()) {
+    state.imageModelPreference = data.imageModelPreference.trim();
   }
   if (typeof data.smartRouting === 'boolean') {
     state.smartRouting = data.smartRouting;
@@ -1327,10 +1401,13 @@ app.api('/api/fs-personalization', async (data) => {
     if (['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(data.gptReasoning)) allowed.gptReasoning = data.gptReasoning;
     if (['open', 'filtered', 'disabled'].includes(data.webSearchMode)) allowed.webSearchMode = data.webSearchMode;
     if (['off', 'lite', 'standard', 'ultra'].includes(data.promptCompression)) allowed.promptCompression = data.promptCompression;
-    if (['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare'].includes(data.imageGenerationModel)) {
-      allowed.imageGenerationModel = data.imageGenerationModel;
+    if (typeof data.imageGenerationModel === 'string' && /^[a-z0-9][a-z0-9._-]{1,64}$/i.test(data.imageGenerationModel.trim())) {
+      allowed.imageGenerationModel = data.imageGenerationModel.trim();
     }
     const updated = await updateUserPersonalization(state, allowed);
+    if (allowed.imageGenerationModel || typeof allowed.imageGenerationToolEnabled === 'boolean') {
+      imageModelsCache = null;
+    }
     return { ok: true, personalization: updated };
   }
   const cur = await fetchUserPersonalization(state, { force: Boolean(data?.force) });
@@ -1576,11 +1653,14 @@ app.api('/api/delegate', async (data) => {
     const route = pickModel(delegation.rawTask, ids, st, data.model || undefined, {
       approvedModel: data.approveModel || null,
       metaMap,
+      imageModels: imageModelsCache?.models || DEFAULT_IMAGE_MODELS,
       workspaceRoot: wsRoot,
       useClientTools: preUseTools,
       webSearchMode: data.webSearch ?? null,
       canvasMode: data.canvas ?? null,
       imageGenMode: data.imageGen ?? null,
+      quotaRemainingPct: typeof quotaCache?.remainingPct === 'number' ? quotaCache.remainingPct : null,
+      cutoffPercent: st.cutoffPercent ?? 15,
     });
     if (route.needsApproval) {
       return {
@@ -1639,6 +1719,54 @@ app.api('/api/mcp-hub', async (data) => {
   return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
 });
 
+app.api('/api/routing-matrix', async () => {
+  state = loadState();
+  const [modelsBundle, imageBundle] = await Promise.all([
+    fetchModels().catch(() => ({ ids: [], metaMap: new Map(), available: false })),
+    fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS, source: 'local-fallback', activeModel: null })),
+  ]);
+  const ids = modelsBundle.available ? modelsBundle.ids : null;
+  return {
+    ok: true,
+    reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'standard'),
+    routingMatrix: getRoutingSummaryMatrix(ids, state, {
+      metaMap: modelsBundle.metaMap,
+      imageModels: imageBundle?.models || DEFAULT_IMAGE_MODELS,
+    }),
+    imageModels: imageBundle?.models || DEFAULT_IMAGE_MODELS,
+    imageModelPreference: state.imageModelPreference || 'auto',
+  };
+}, 'GET');
+
+app.api('/api/image-model', async (data) => {
+  state = loadState();
+  const model = String(data?.model || 'auto').trim();
+  state.imageModelPreference = model || 'auto';
+  saveState(state);
+  let synced = false;
+  if (model && model !== 'auto') {
+    const credential = await apiCredentialStatus(state);
+    if (credential.configured) {
+      try {
+        await updateUserPersonalization(state, {
+          imageGenerationModel: model,
+          ...(typeof data?.enableTool === 'boolean' ? { imageGenerationToolEnabled: data.enableTool } : {}),
+        });
+        synced = true;
+        imageModelsCache = null;
+      } catch { /* non-blocking if token lacks scope */ }
+    }
+  }
+  const fresh = await fetchImageModelsCached(synced).catch(() => ({ models: DEFAULT_IMAGE_MODELS, activeModel: model !== 'auto' ? model : null }));
+  return {
+    ok: true,
+    imageModelPreference: state.imageModelPreference,
+    syncedToAccount: synced,
+    imageModels: fresh.models,
+    activeModel: fresh.activeModel,
+  };
+});
+
 app.api('/api/models/test', () => ({ ok: true, modelTest: modelTestState }), 'GET');
 
 app.api('/api/models/test', async (data) => {
@@ -1662,12 +1790,21 @@ app.api('/api/models/test', async (data) => {
   const { ids, agentMap } = await fetchModels(true);
   const explicitModel = String(data?.model || '').trim();
   const includeDenied = Boolean(data?.includeDenied);
-  const targets = explicitModel
+  const testEffort = normalizeReasoningEffort(data?.reasoningEffort || state.reasoningEffort || 'auto', 'auto');
+  const testCategory = String(data?.category || 'general').trim() || 'general';
+  const rawTargets = explicitModel
     ? [explicitModel]
     : ids.filter((id) => includeDenied || getModelPolicy(id, state) !== 'deny');
-  if (!targets.length) {
+  if (!rawTargets.length) {
     throw new ApiError(400, 'NO_MODELS', 'Aucun modèle autorisé à tester.');
   }
+  const plan = orderModelsForAvailabilityTest(rawTargets, state, {
+    reasoningEffort: testEffort,
+    category: testCategory,
+    respectEffortOrder: !explicitModel,
+    includeDenied,
+  });
+  const orderedTargets = plan.ordered.length ? plan.ordered : rawTargets;
   const ac = new AbortController();
   modelTestController = ac;
   const resultsMap = {};
@@ -1675,9 +1812,12 @@ app.api('/api/models/test', async (data) => {
     running: true,
     startedAt: Date.now(),
     finishedAt: null,
-    currentModel: targets[0],
+    currentModel: orderedTargets[0] || null,
+    reasoningEffort: plan.reasoningEffort || testEffort,
+    orderLabel: plan.orderLabel,
+    orderedModels: orderedTargets,
     done: 0,
-    total: targets.length,
+    total: orderedTargets.length,
     availableCount: 0,
     unavailableCount: 0,
     chatsCreated: 0,
@@ -1689,9 +1829,13 @@ app.api('/api/models/test', async (data) => {
     try {
       const summary = await testModelsAvailability({
         state: loadState(),
-        models: targets,
+        models: rawTargets,
         agentMap,
         prompt: 'yo',
+        reasoningEffort: testEffort,
+        category: testCategory,
+        respectEffortOrder: !explicitModel,
+        includeDenied,
         cleanupChats: true,
         timeoutMs: 18_000,
         signal: ac.signal,
@@ -1716,6 +1860,9 @@ app.api('/api/models/test', async (data) => {
         startedAt: modelTestState.startedAt,
         finishedAt: summary.testedAt,
         currentModel: null,
+        reasoningEffort: summary.reasoningEffort || testEffort,
+        orderLabel: summary.orderLabel || plan.orderLabel,
+        orderedModels: summary.orderedModels || orderedTargets,
         done: summary.done,
         total: summary.total,
         availableCount: summary.availableCount,

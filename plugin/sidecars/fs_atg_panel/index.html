@@ -9,28 +9,30 @@
   <style>
     :root {
       color-scheme: dark;
-      --fs-bg: #0B0D12;
-      --fs-card: #12151E;
-      --fs-card-solid: #12151E;
-      --fs-card-elev: #191E2B;
-      --fs-recessed: #0E1118;
-      --fs-thumb: #232A3A;
-      --fs-input: #0D1017;
+      --fs-bg: #0A0B0E;
+      --fs-card: #111318;
+      --fs-card-solid: #111318;
+      --fs-card-elev: #171A21;
+      --fs-recessed: #0C0E12;
+      --fs-thumb: #232732;
+      --fs-input: #0C0E12;
       --fs-fg: #F3F4F6;
-      --fs-muted: #9499A8;
-      --fs-faint: #646A7A;
-      --fs-line: #1E2433;
-      --fs-line-soft: #181D29;
-      --fs-accent: #2F6FED;
-      --fs-accent-hover: #4A83F5;
-      --fs-blue-deep: #1D4ED8;
-      --fs-indigo: #6366F1;
+      --fs-muted: #9399A6;
+      --fs-faint: #5F6674;
+      --fs-line: #1F232D;
+      --fs-line-soft: #171A22;
+      --fs-accent: #3B82F6;
+      --fs-accent-hover: #5294FF;
+      --fs-blue-deep: #2563EB;
+      --fs-indigo: #94A3B8;
+      --fs-gold: #E5A93B;
+      --fs-teal: #14B8A6;
       --fs-cyan: #38BDF8;
-      --fs-ok: #30D158;
+      --fs-ok: #22C55E;
       --fs-warn: #F59E0B;
-      --fs-bad: #F87171;
-      --fs-r: 12px;
-      --fs-r-sm: 9px;
+      --fs-bad: #EF4444;
+      --fs-r: 11px;
+      --fs-r-sm: 8px;
       --fs-pill: 999px;
       --fs-ease: 150ms cubic-bezier(0.22, 1, 0.36, 1);
       --fs-font: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
@@ -118,9 +120,9 @@
       transition: color 240ms ease, transform 240ms cubic-bezier(0.34, 1.35, 0.64, 1);
       transform-origin: center;
     }
-    .tab-btn[data-tab="dash"].on .ico { color: #0A84FF; }
-    .tab-btn[data-tab="models"].on .ico { color: #30D158; }
-    .tab-btn[data-tab="settings"].on .ico { color: #FF453A; }
+    .tab-btn[data-tab="dash"].on .ico { color: var(--fs-accent); }
+    .tab-btn[data-tab="models"].on .ico { color: var(--fs-ok); }
+    .tab-btn[data-tab="settings"].on .ico { color: var(--fs-fg); }
     .tab-badge {
       font-size: 9.5px; font-weight: 600; padding: 0 5.5px; line-height: 15px;
       border-radius: var(--fs-pill); background: rgba(255, 255, 255, 0.10);
@@ -251,15 +253,16 @@
       }
     }
 
-    /* Clean Matte IDE Cards */
+    /* Clean Matte Architectural Cards (Linear / Zed inspired, zero AI glow) */
     .card {
       position: relative; z-index: 1;
       background: var(--fs-card);
       border: 1px solid var(--fs-line);
+      border-top-color: rgba(255, 255, 255, 0.06);
       border-radius: var(--fs-r);
       padding: 13px;
-      margin-bottom: 11px;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+      margin-bottom: 10px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
     }
     .card:has(.popover:not([hidden])),
     .card:has(.cmd-popover:not([hidden])) {
@@ -377,33 +380,37 @@
       font-variant-numeric: tabular-nums; color: #FFFFFF; letter-spacing: -0.03em;
     }
 
-    /* Sleek visionOS Frosted Capsule Gauge + Flush Cutoff Marker */
+    /* Precision Telemetry Gauge (Zero AI Gradient, Crisp Scale Ticks + Reserve Marker) */
     .gauge-wrap {
-      position: relative; padding: 6px 0 8px; cursor: pointer; touch-action: none; user-select: none; outline: none;
+      position: relative; padding: 7px 0 9px; cursor: pointer; touch-action: none; user-select: none; outline: none;
     }
-    .gauge-wrap:focus-visible .gauge { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(10, 132, 255, 0.45); }
+    .gauge-wrap:focus-visible .gauge { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(59, 130, 246, 0.45); }
     .gauge {
-      position: relative; height: 8px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.06);
-      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-      border-radius: var(--fs-pill); overflow: hidden;
+      position: relative; height: 9px;
+      background: #0D0F14;
+      border: 1px solid #222632;
+      border-radius: 5px; overflow: hidden;
+    }
+    .gauge::after {
+      content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+      background: repeating-linear-gradient(
+        90deg,
+        transparent 0 calc(25% - 1px),
+        rgba(255, 255, 255, 0.08) calc(25% - 1px) 25%
+      );
     }
     .gauge > #bar {
       position: relative; z-index: 1; height: 100%; width: 0;
-      background: linear-gradient(90deg, rgba(10, 132, 255, 0.92) 0%, rgba(94, 92, 230, 0.95) 65%, rgba(100, 210, 255, 0.92) 100%);
-      box-shadow: 0 0 10px rgba(10, 132, 255, 0.35);
-      border-radius: var(--fs-pill);
-      transition: width 340ms cubic-bezier(0.25, 1, 0.5, 1), background 220ms, box-shadow 220ms;
+      background: var(--fs-accent);
+      border-radius: 4px;
+      transition: width 320ms cubic-bezier(0.25, 1, 0.5, 1), background-color 220ms;
       pointer-events: none;
     }
     .gauge.low > #bar {
-      background: linear-gradient(90deg, #FF9F0A, #FF6B0A);
-      box-shadow: 0 0 10px rgba(255, 159, 10, 0.35);
+      background: var(--fs-warn);
     }
     .gauge.crit > #bar {
-      background: linear-gradient(90deg, #FF453A, #FF2D55);
-      box-shadow: 0 0 10px rgba(255, 69, 58, 0.4);
+      background: var(--fs-bad);
     }
     .cutoff-zone {
       position: absolute; left: 0; top: 0; bottom: 0; width: 15%; z-index: 2; pointer-events: none;
@@ -526,10 +533,12 @@
     #settingsAutoSeg button.on[data-auto="false"] { color: #FF9F0A; }
     #permSeg button.on[data-perm="acceptEdits"] .ico { color: var(--fs-ok); }
     #permSeg button.on[data-perm="full"] .ico { color: var(--fs-warn); }
-    #reasoningSeg button.on[data-effort="max"] { color: #C7C6FF; }
+    #reasoningSeg button.on[data-effort="max"] { color: var(--fs-gold); }
+    #reasoningSeg button.on[data-effort="deep"] { color: #7CB3FF; }
+    #reasoningSeg button.on[data-effort="auto"] { color: #E5E7EB; }
     .trig-seg button.on[data-val="on"] { color: var(--fs-ok); }
-    .trig-seg button.on[data-val="auto"] { color: #7CC0FF; }
-    .trig-seg button.on[data-val="off"] { color: #FF6961; }
+    .trig-seg button.on[data-val="auto"] { color: #7CB3FF; }
+    .trig-seg button.on[data-val="off"] { color: #F87171; }
     #logFilterSeg button.on[data-level="error"] { color: #FF6961; }
     .policy-btn.on.allow { background: var(--fs-thumb); color: var(--fs-ok); font-weight: 600; box-shadow: 0 2px 6px rgba(0,0,0,0.35); }
     .policy-btn.on.ask { background: var(--fs-thumb); color: var(--fs-warn); font-weight: 600; box-shadow: 0 2px 6px rgba(0,0,0,0.35); }
@@ -722,16 +731,16 @@
     }
 
     /* Compte France Student : 3 actions de même largeur (jamais 2 lignes asymétriques) */
-    .fs-native-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
-    .fs-native-actions .btn {
+    .actions.fs-native-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+    .actions.fs-native-actions .btn {
       width: 100%; min-width: 0; display: inline-flex; align-items: center; justify-content: center;
       text-align: center; white-space: normal; line-height: 1.2; min-height: 30px; padding: 4px 6px;
     }
-    .fs-native-actions .toast { grid-column: 1 / -1; }
-    .fs-native-actions .toast:empty { display: none; }
+    .actions.fs-native-actions .toast { grid-column: 1 / -1; }
+    .actions.fs-native-actions .toast:empty { display: none; }
     @media (max-width: 420px) {
-      .fs-native-actions { gap: 5px; }
-      .fs-native-actions .btn { font-size: 10px; padding: 4px 4px; }
+      .actions.fs-native-actions { gap: 5px; }
+      .actions.fs-native-actions .btn { font-size: 10px; padding: 4px 4px; }
     }
 
     /* Fondu bas dans Réglages : le contenu disparaît doucement derrière le dock flottant (CSS pur via :has) */
@@ -785,15 +794,45 @@
     .ws-editor-msg.err { color: #FCA5A5; }
     .ws-editor-msg.ok { color: var(--fs-ok); }
 
-    /* Triggers Grid (Web Search + Canvas) */
+    /* Triggers Grid (Web Search + Canvas + Images IA) */
     .triggers-grid {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px;
-      margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--fs-line-soft);
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
+      margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--fs-line-soft);
     }
     .trig-card { display: flex; flex-direction: column; gap: 5px; }
     .trig-head {
       display: flex; align-items: center; gap: 5px;
       font-size: 10px; font-weight: 600; color: var(--fs-muted); padding-left: 2px;
+    }
+
+    /* Live Routing Impact Strip (shows active models for the selected Reasoning Effort) */
+    .routing-preview {
+      margin-top: 8px; padding: 8px 9px; border-radius: var(--fs-r-sm);
+      background: var(--fs-recessed); border: 1px solid var(--fs-line-soft);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .routing-preview-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fs-faint);
+    }
+    .routing-preview-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+    }
+    .rp-tile {
+      background: var(--fs-card); border: 1px solid var(--fs-line); border-radius: 7px;
+      padding: 5px 7px; min-width: 0; display: flex; flex-direction: column; gap: 1.5px;
+    }
+    .rp-cat { font-size: 9px; color: var(--fs-faint); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rp-mod { font-size: 10.5px; font-weight: 600; color: var(--fs-fg); font-family: var(--fs-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rp-mod.is-gold { color: var(--fs-gold); }
+    .rp-mod.is-blue { color: #7CB3FF; }
+    .rp-mod.is-teal { color: #5EEAD4; }
+    .rp-mod.is-ok { color: #4ADE80; }
+    @media (max-width: 420px) {
+      .triggers-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .triggers-grid > .trig-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+      .routing-preview-grid { grid-template-columns: 1fr; gap: 4px; }
+      .rp-tile { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 4.5px 8px; }
     }
 
     /* Reasoning Strip */
@@ -847,8 +886,8 @@
     .model-pill { font-size: 9.5px; background: rgba(255, 255, 255, 0.07); border-radius: var(--fs-pill); padding: 2px 8px; color: var(--fs-muted); flex-shrink: 0; }
     .x { background: rgba(255, 255, 255, 0.06); border: 0; border-radius: 50%; width: 22px; height: 22px; color: var(--fs-muted); cursor: pointer; padding: 0; display: grid; place-items: center; transition: background var(--fs-ease), color var(--fs-ease); }
     .x:hover { color: #fff; background: rgba(255, 69, 58, 0.28); }
-    .pbar { height: 3.5px; background: rgba(255, 255, 255, 0.08); border-radius: var(--fs-pill); overflow: hidden; margin-bottom: 7px; }
-    .pbar > div { height: 100%; width: 45%; background: linear-gradient(90deg, #0A84FF, #5E5CE6); border-radius: var(--fs-pill); animation: indeterminate 1.3s ease-in-out infinite; }
+    .pbar { height: 3px; background: #1A1E28; border-radius: var(--fs-pill); overflow: hidden; margin-bottom: 7px; }
+    .pbar > div { height: 100%; width: 45%; background: var(--fs-accent); border-radius: var(--fs-pill); animation: indeterminate 1.3s ease-in-out infinite; }
     @keyframes indeterminate { 0% { transform: translateX(-100%); width: 35%; } 50% { width: 65%; } 100% { transform: translateX(270%); width: 35%; } }
     .job-meta { display: flex; justify-content: space-between; font-size: 10px; color: var(--fs-muted); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
     .term {
@@ -1172,7 +1211,7 @@
       background: rgba(10, 132, 255, 0.18); color: #64B5FF;
     }
     .cc-ico.green { background: rgba(48, 209, 88, 0.18); color: var(--fs-ok); }
-    .cc-ico.indigo { background: rgba(94, 92, 230, 0.22); color: #A5A3FF; }
+    .cc-ico.indigo { background: rgba(229, 169, 59, 0.16); color: var(--fs-gold); }
     .cc-ico.orange { background: rgba(255, 159, 10, 0.18); color: var(--fs-warn); }
     .cc-ico.cyan { background: rgba(100, 210, 255, 0.16); color: var(--fs-cyan); }
     .cc-txt { min-width: 0; display: flex; flex-direction: column; }
@@ -1278,24 +1317,20 @@
     }
     .ctx-gauge .ctx-bar > i {
       display: block; height: 100%; width: 0; border-radius: var(--fs-pill);
-      background: linear-gradient(90deg, #0A84FF 0%, #64D2FF 100%);
-      box-shadow: 0 0 8px rgba(10, 132, 255, 0.35);
-      transition: width 240ms cubic-bezier(0.25, 1, 0.5, 1), background 200ms;
+      background: var(--fs-accent);
+      transition: width 240ms cubic-bezier(0.25, 1, 0.5, 1), background-color 200ms;
     }
     .ctx-gauge.pending { color: var(--fs-faint); }
-    .ctx-gauge.pending .ctx-bar > i { width: 0 !important; box-shadow: none; }
+    .ctx-gauge.pending .ctx-bar > i { width: 0 !important; }
     .ctx-gauge.free .ctx-bar > i {
-      background: linear-gradient(90deg, #30D158, #63E686);
-      box-shadow: 0 0 8px rgba(48, 209, 88, 0.35);
+      background: var(--fs-ok);
     }
     .ctx-gauge.low .ctx-bar > i,
     .ctx-gauge.warn .ctx-bar > i {
-      background: linear-gradient(90deg, #FF9F0A, #FF6B0A);
-      box-shadow: 0 0 8px rgba(255, 159, 10, 0.35);
+      background: var(--fs-warn);
     }
     .ctx-gauge.crit .ctx-bar > i {
-      background: linear-gradient(90deg, #FF453A, #FF2D55);
-      box-shadow: 0 0 8px rgba(255, 69, 58, 0.4);
+      background: var(--fs-bad);
     }
     .mcp-srv-list { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
     .mcp-srv-row {
@@ -1374,6 +1409,10 @@
     .seg, .seg-3, .seg-4, .trig-seg, .policy-seg { max-width: 100%; }
     .canvas-modal { max-width: 960px; margin: 0 auto; }
 
+    @media (max-width: 440px) {
+      .studio-grid { grid-template-columns: 1fr; }
+    }
+
     @media (max-width: 400px) {
       .btn-send kbd { display: none; }
       .spotlight-bar .cmd-pill:not(.mic-btn) { padding: 3px 6px; font-size: 9.5px; }
@@ -1427,23 +1466,20 @@
       display: none !important;
     }
 
-    /* Optional Liquid Glass / Frosted Transparency Mode (toggleable in Settings, OFF by default) */
+    /* Optional Refined Smoked-Glass Surface Mode (Zero Neon Blobs, Clean Graphite Depth) */
     body.ui-liquid-glass {
-      --fs-bg: #0D0D0F;
-      --fs-card: rgba(28, 28, 30, 0.72);
-      --fs-card-elev: rgba(44, 44, 46, 0.84);
-      --fs-recessed: #1C1C1E;
-      --fs-thumb: #3A3A3C;
-      --fs-input: rgba(20, 20, 22, 0.88);
-      --fs-line: rgba(255, 255, 255, 0.08);
-      --fs-line-soft: rgba(255, 255, 255, 0.06);
-      --fs-accent: #0A84FF;
-      --fs-accent-hover: #409CFF;
+      --fs-bg: #0A0B0E;
+      --fs-card: rgba(18, 20, 26, 0.84);
+      --fs-card-elev: rgba(25, 28, 36, 0.90);
+      --fs-recessed: #0E1015;
+      --fs-thumb: #262A36;
+      --fs-input: rgba(12, 14, 18, 0.92);
+      --fs-line: rgba(255, 255, 255, 0.075);
+      --fs-line-soft: rgba(255, 255, 255, 0.05);
+      --fs-accent: #3B82F6;
+      --fs-accent-hover: #5294FF;
       padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
-      background:
-        radial-gradient(110% 220px at 50% -20px, rgba(10, 132, 255, 0.09), transparent 72%),
-        radial-gradient(80% 180px at 85% 15%, rgba(94, 92, 230, 0.05), transparent 65%),
-        var(--fs-bg) !important;
+      background: var(--fs-bg) !important;
     }
     body.ui-liquid-glass::after {
       content: "";
@@ -1454,49 +1490,41 @@
       height: 62px;
       pointer-events: none;
       z-index: 95;
-      background: linear-gradient(180deg, rgba(13, 13, 15, 0) 0%, rgba(13, 13, 15, 0.72) 55%, rgba(13, 13, 15, 0.96) 100%);
+      background: linear-gradient(180deg, rgba(10, 11, 14, 0) 0%, rgba(10, 11, 14, 0.78) 58%, rgba(10, 11, 14, 0.98) 100%);
     }
     body.ui-liquid-glass .tabs {
-      background: rgba(24, 24, 27, 0.84);
-      backdrop-filter: blur(28px) saturate(180%);
-      -webkit-backdrop-filter: blur(28px) saturate(180%);
-      border: 1px solid rgba(255, 255, 255, 0.09);
-      border-top-color: rgba(255, 255, 255, 0.16);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+      background: rgba(18, 20, 26, 0.92);
+      backdrop-filter: blur(22px) saturate(120%);
+      -webkit-backdrop-filter: blur(22px) saturate(120%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-top-color: rgba(255, 255, 255, 0.13);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
     }
     body.ui-liquid-glass .nav-pill-indicator {
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.25),
-        inset 0 0 16px var(--pill-tint, rgba(10, 132, 255, 0.15)),
-        0 4px 12px rgba(0, 0, 0, 0.4);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 0.5px solid var(--pill-border, rgba(255, 255, 255, 0.12));
+      background: var(--pill-bg, rgba(255, 255, 255, 0.08));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.34);
+      border: 1px solid var(--pill-border, rgba(255, 255, 255, 0.11));
       transition:
-        transform 380ms cubic-bezier(0.34, 1.35, 0.64, 1),
-        width 320ms cubic-bezier(0.34, 1.35, 0.64, 1),
-        height 320ms cubic-bezier(0.34, 1.35, 0.64, 1),
-        box-shadow 300ms ease,
-        border-color 300ms ease,
-        opacity 180ms ease;
+        transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 180ms ease,
+        border-color 180ms ease,
+        opacity 150ms ease;
     }
     body.ui-liquid-glass .nav-pill-indicator.compact-pill {
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.25),
-        inset 0 0 12px var(--pill-tint, rgba(10, 132, 255, 0.16)),
-        0 3px 9px rgba(0, 0, 0, 0.36);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 1px 4px rgba(0, 0, 0, 0.28);
     }
     body.ui-liquid-glass .card,
     body.ui-liquid-glass .job-card,
     body.ui-liquid-glass .hist-list,
     body.ui-liquid-glass .model-card {
       background: var(--fs-card);
-      backdrop-filter: blur(20px) saturate(140%);
-      -webkit-backdrop-filter: blur(20px) saturate(140%);
-      border: 1px solid rgba(255, 255, 255, 0.045);
-      border-top-color: rgba(255, 255, 255, 0.085);
-      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.065);
+      border-top-color: rgba(255, 255, 255, 0.10);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
     }
     body.ui-liquid-glass .warnbox {
       background: rgba(255, 159, 10, 0.10);
@@ -1565,20 +1593,153 @@
       border-color: rgba(255, 255, 255, 0.06);
     }
     .model-card.is-exempt {
-      border-color: rgba(48, 209, 88, 0.36);
-      background: linear-gradient(145deg, rgba(16, 48, 38, 0.42), rgba(20, 26, 36, 0.72));
+      border-color: rgba(34, 197, 94, 0.26);
+      border-left: 3px solid var(--fs-ok);
+      background: var(--fs-card);
     }
     .models-group-head {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      margin: 10px 2px 6px; padding: 6px 10px; border-radius: 10px;
-      font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em;
-      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--fs-line-soft);
+      margin: 12px 1px 6px; padding: 6px 10px; border-radius: var(--fs-r-sm);
+      font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line);
       color: var(--fs-muted);
     }
     .models-group-head.exempt {
-      background: linear-gradient(90deg, rgba(48, 209, 88, 0.14), rgba(100, 210, 255, 0.10));
-      border-color: rgba(48, 209, 88, 0.28);
-      color: #8CE99A;
+      border-color: rgba(34, 197, 94, 0.26);
+      border-left: 3px solid var(--fs-ok);
+      color: #4ADE80;
+    }
+    .models-group-head.images {
+      border-color: rgba(20, 184, 166, 0.28);
+      border-left: 3px solid var(--fs-teal);
+      color: #5EEAD4;
+    }
+    .models-subseg { margin-bottom: 10px; }
+    .spec-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .spec-chip {
+      font-size: 9.5px; font-weight: 500; padding: 1.5px 6.5px; border-radius: 5px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line); color: var(--fs-muted);
+    }
+    .cost-pill {
+      font-family: var(--fs-mono); font-size: 9.5px; font-weight: 500;
+      padding: 1.5px 6px; border-radius: 5px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line); color: var(--fs-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .cost-pill.free { color: #4ADE80; border-color: rgba(34, 197, 94, 0.28); }
+    .img-models-section { margin-top: 12px; padding-bottom: 24px; }
+    .img-auto-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border-radius: var(--fs-r-sm); margin-bottom: 8px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line); font-size: 10.5px; color: var(--fs-muted);
+    }
+    .img-models-grid { display: flex; flex-direction: column; gap: 7px; }
+    .img-model-card {
+      background: var(--fs-card); border: 1px solid var(--fs-line); border-radius: var(--fs-r);
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+      transition: border-color var(--fs-ease);
+    }
+    .img-model-card.is-selected {
+      border-color: rgba(20, 184, 166, 0.45);
+      border-left: 3px solid var(--fs-teal);
+    }
+    .img-cap-pill {
+      font-size: 9px; font-weight: 600; padding: 1.5px 6px; border-radius: 5px;
+      background: rgba(20, 184, 166, 0.11); color: #5EEAD4; border: 1px solid rgba(20, 184, 166, 0.22);
+    }
+
+    /* Interactive 12-Category Routing Matrix (Summary Table) */
+    .matrix-head-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 9px;
+    }
+    .matrix-effort-seg { margin-bottom: 10px; }
+    .matrix-table-wrap {
+      background: var(--fs-card); border: 1px solid var(--fs-line); border-radius: var(--fs-r);
+      overflow: hidden; margin-bottom: 10px;
+    }
+    .matrix-table {
+      width: 100%; border-collapse: collapse; font-size: 10.5px;
+    }
+    .matrix-table th {
+      text-align: left; padding: 8px 8px; font-size: 9.5px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.05em; color: var(--fs-faint);
+      background: var(--fs-recessed); border-bottom: 1px solid var(--fs-line);
+      white-space: nowrap;
+    }
+    .matrix-table td {
+      padding: 8px 8px; border-bottom: 1px solid var(--fs-line-soft); vertical-align: middle;
+    }
+    .matrix-row { cursor: pointer; transition: background var(--fs-ease); }
+    .matrix-row:hover { background: rgba(255, 255, 255, 0.025); }
+    .matrix-row.is-open { background: rgba(255, 255, 255, 0.03); }
+    .matrix-cat-name { font-weight: 600; color: var(--fs-fg); font-size: 11px; display: block; }
+    .matrix-cat-sub { font-size: 9.5px; color: var(--fs-faint); display: block; margin-top: 1px; }
+    .matrix-mod-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-family: var(--fs-mono); font-size: 9.5px; font-weight: 500;
+      padding: 2px 6px; border-radius: 5px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line); color: var(--fs-fg);
+      white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+    }
+    .matrix-mod-pill.is-max { border-color: rgba(229, 169, 59, 0.35); color: #F5CA6B; }
+    .matrix-mod-pill.is-deep { border-color: rgba(59, 130, 246, 0.32); color: #82B8FF; }
+    .matrix-mod-pill.is-std { border-color: var(--fs-line); color: var(--fs-muted); }
+    .matrix-mod-pill.is-exempt { border-color: rgba(34, 197, 94, 0.35); color: #4ADE80; }
+    .matrix-mod-pill.is-img { border-color: rgba(20, 184, 166, 0.35); color: #5EEAD4; }
+    .matrix-detail-row td {
+      background: var(--fs-recessed); padding: 9px 10px; border-bottom: 1px solid var(--fs-line);
+    }
+    .matrix-cascade { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+    .cascade-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-family: var(--fs-mono); font-size: 9.5px; padding: 2px 6px; border-radius: 5px;
+      background: var(--fs-card); border: 1px solid var(--fs-line); color: var(--fs-muted);
+    }
+    .cascade-pill.first { color: var(--fs-fg); border-color: rgba(59, 130, 246, 0.4); font-weight: 600; }
+    .cascade-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+    .cascade-dot.ok { background: var(--fs-ok); }
+    .cascade-dot.ko { background: var(--fs-bad); }
+    .cascade-arrow { font-size: 9px; color: var(--fs-faint); }
+    .matrix-cards-grid { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+    .matrix-card {
+      background: var(--fs-card); border: 1px solid var(--fs-line); border-radius: var(--fs-r);
+      padding: 10px 12px;
+    }
+    .matrix-compact-list { display: none; flex-direction: column; gap: 7px; margin-bottom: 10px; }
+    .matrix-compact-card {
+      background: var(--fs-card); border: 1px solid var(--fs-line); border-radius: var(--fs-r);
+      padding: 9px 10px; cursor: pointer; transition: border-color var(--fs-ease), background var(--fs-ease);
+    }
+    .matrix-compact-card:hover { background: var(--fs-card-elev); }
+    .matrix-compact-card.is-open { border-color: rgba(59, 130, 246, 0.34); }
+    .matrix-compact-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 7px;
+    }
+    .matrix-quad {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px;
+    }
+    .matrix-quad-cell {
+      background: var(--fs-recessed); border: 1px solid var(--fs-line-soft); border-radius: 6px;
+      padding: 4px 6px; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+    }
+    .matrix-quad-lbl {
+      font-size: 8.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fs-faint);
+    }
+    .matrix-quad-cell .matrix-mod-pill {
+      padding: 0; border: 0; background: transparent; font-size: 10px;
+    }
+    .matrix-compact-detail {
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--fs-line-soft); cursor: default;
+    }
+    .matrix-mistral-card {
+      background: var(--fs-card); border: 1px solid rgba(34, 197, 94, 0.28);
+      border-left: 3px solid var(--fs-ok); border-radius: var(--fs-r);
+      padding: 10px 12px; margin-bottom: 24px;
+    }
+    @media (max-width: 579px) {
+      .matrix-desktop-table { display: none; }
+      .matrix-compact-list { display: flex; }
     }
   </style>
 </head>
@@ -1616,13 +1777,13 @@
       <button class="btn ghost sm" id="clearCooldownBtn">Réessayer</button>
     </div>
 
-    <div id="updateBanner" class="warnbox" style="background:rgba(10,132,255,0.12);border-color:rgba(10,132,255,0.34)" hidden>
+    <div id="updateBanner" class="warnbox" style="background:rgba(59,130,246,0.10);border-color:rgba(59,130,246,0.30)" hidden>
       <div class="warn-left">
-        <div class="warn-ico" style="background:rgba(10,132,255,0.22);color:#64B5FF">
+        <div class="warn-ico" style="background:rgba(59,130,246,0.18);color:#7CB3FF">
           <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </div>
         <div>
-          <div class="warn-title" id="updateBannerTitle" style="color:#7CC0FF">Mise à jour disponible</div>
+          <div class="warn-title" id="updateBannerTitle" style="color:#93C5FD">Mise à jour disponible</div>
           <div class="warn-sub" id="updateBannerSub">Une nouvelle version est prête sur GitHub.</div>
         </div>
       </div>
@@ -1634,7 +1795,7 @@
         <div class="brand">
           <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.9.4</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.10.0</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -1681,8 +1842,8 @@
       <div class="hero-sub-row">
         <span style="font-size:10.5px;font-weight:500">Routage</span>
         <div class="seg-3 seg-compact-inline" id="heroProfileSeg" title="Choisir le mode de sélection du modèle">
-          <button type="button" data-profile="quality" class="on">Fort</button>
-          <button type="button" data-profile="auto">Auto</button>
+          <button type="button" data-profile="quality">Fort</button>
+          <button type="button" data-profile="auto" class="on">Auto</button>
           <button type="button" data-profile="eco">Éco</button>
         </div>
       </div>
@@ -1796,6 +1957,19 @@
             <button type="button" data-val="off">Non</button>
           </div>
         </div>
+        <div class="trig-card">
+          <div class="trig-head">
+            <span style="display:inline-flex;align-items:center;gap:4px">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              Images IA
+            </span>
+          </div>
+          <div class="trig-seg" id="imageGenSeg" title="Auto : active la génération d’images officielle France Student (gpt-image-2.6) sur les demandes visuelles">
+            <button type="button" data-val="auto" class="on">Auto</button>
+            <button type="button" data-val="on">Oui</button>
+            <button type="button" data-val="off">Non</button>
+          </div>
+        </div>
       </div>
       <div class="reasoning-box">
         <div class="perm-top">
@@ -1803,18 +1977,25 @@
           <span id="reasoningTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Approfondi</span>
         </div>
         <div class="seg-4" id="reasoningSeg">
-          <button type="button" data-effort="auto" title="Adapte automatiquement l’effort de raisonnement à la complexité de la tâche">
+          <button type="button" data-effort="auto" title="Auto : choisit le palier et le meilleur modèle selon la catégorie de la tâche">
             <span>Auto</span>
           </button>
-          <button type="button" data-effort="standard">
+          <button type="button" data-effort="standard" title="Standard : démarre au meilleur modèle Léger / Mistral 0% puis cascade">
             <span class="depth-bars"><i></i></span><span>Standard</span>
           </button>
-          <button type="button" data-effort="deep" class="on">
+          <button type="button" data-effort="deep" class="on" title="Approfondi : démarre au meilleur modèle Équilibré économe puis cascade">
             <span class="depth-bars"><i></i><i></i></span><span>Approfondi</span>
           </button>
-          <button type="button" data-effort="max">
+          <button type="button" data-effort="max" title="Maximum : démarre toujours au #1 meilleur modèle de la catégorie jusqu’aux ~15 modèles">
             <span class="depth-bars"><i></i><i></i><i></i></span><span>Maximum</span>
           </button>
+        </div>
+        <div class="routing-preview" id="routingPreviewStrip">
+          <div class="routing-preview-head">
+            <span id="routingPreviewTitle">Routage actif · Approfondi</span>
+            <button type="button" class="link-btn" id="openMatrixQuickBtn" style="font-size:9.5px">Matrice (12 cat.) →</button>
+          </div>
+          <div class="routing-preview-grid" id="routingPreviewGrid"></div>
         </div>
       </div>
       <div id="approvalBox" class="approval-box" hidden></div>
@@ -1846,18 +2027,40 @@
 
   <!-- TAB 2: MODÈLES -->
   <div id="tab-models" class="view" role="tabpanel" aria-labelledby="tabbtn-models" hidden>
-    <div class="toolbar">
-      <input type="text" id="modelSearch" placeholder="Filtrer par nom, ID ou fournisseur…" />
-      <button type="button" class="btn sm" id="testModelsBtn" title="Envoie « yo » aux IA autorisées dans 1 seule conversation (nettoyée ensuite)">Test IA</button>
-      <button class="btn ghost sm" id="refreshModelsBtn" title="Actualiser le catalogue">Actualiser</button>
+    <div class="seg models-subseg" id="modelsSubSeg" role="tablist" aria-label="Vue des modèles">
+      <button type="button" role="tab" id="subtab-models-catalog" aria-controls="models-sub-catalog" aria-selected="true" data-msub="catalog" class="on">Catalogue &amp; Images</button>
+      <button type="button" role="tab" id="subtab-models-matrix" aria-controls="models-sub-matrix" aria-selected="false" data-msub="matrix">Matrice (12 cat.)</button>
     </div>
-    <div class="model-test-bar" id="modelTestBar" hidden></div>
-    <div class="sec-head" style="margin-top:4px">
-      <div class="sec-title">Modèles <span class="cnt" id="modelsTotalCnt">0</span> <span class="hchip" style="text-transform:none;letter-spacing:0;white-space:nowrap" title="Tri automatique du plus puissant au plus léger, y compris pour les nouveaux modèles">Tri : fort → faible</span></div>
-      <span style="font-size:10px;color:var(--fs-faint)" id="modelsNewCnt"></span>
+
+    <div id="models-sub-catalog" class="sub-view" role="tabpanel" aria-labelledby="subtab-models-catalog">
+      <div class="toolbar">
+        <input type="text" id="modelSearch" placeholder="Filtrer par nom, ID ou fournisseur…" />
+        <button type="button" class="btn sm" id="testModelsBtn" title="Teste la disponibilité dans l’ordre du mode de raisonnement actif (1 seule conv nettoyée ensuite)">Test IA</button>
+        <button class="btn ghost sm" id="refreshModelsBtn" title="Actualiser le catalogue et les modèles d’images">Actualiser</button>
+      </div>
+      <div class="model-test-bar" id="modelTestBar" hidden></div>
+      <div class="sec-head" style="margin-top:4px">
+        <div class="sec-title">Modèles <span class="cnt" id="modelsTotalCnt">0</span> <span class="hchip" style="text-transform:none;letter-spacing:0;white-space:nowrap" title="Tri automatique du plus puissant au plus léger, Mistral hors-quota séparé">Tri : fort → faible</span></div>
+        <span style="font-size:10px;color:var(--fs-faint)" id="modelsNewCnt"></span>
+      </div>
+      <div class="toast" id="modelsToast" style="margin:2px 0 4px"></div>
+      <div id="modelList" class="model-list"></div>
+      <div id="imageModelsSection" class="img-models-section"></div>
     </div>
-    <div class="toast" id="modelsToast" style="margin:2px 0 4px"></div>
-    <div id="modelList" class="model-list"></div>
+
+    <div id="models-sub-matrix" class="sub-view" role="tabpanel" aria-labelledby="subtab-models-matrix" hidden>
+      <div class="matrix-head-bar">
+        <div class="sec-title">Tableau récapitulatif · 12 catégories <span class="hchip" id="matrixActiveEffortChip">Raisonnement : Approfondi</span></div>
+      </div>
+      <div class="chip-seg matrix-effort-seg" id="matrixEffortSeg" aria-label="Filtrer par mode de raisonnement">
+        <button type="button" data-meff="all" class="on">Tableau complet</button>
+        <button type="button" data-meff="max">Maximum (#1)</button>
+        <button type="button" data-meff="deep">Approfondi</button>
+        <button type="button" data-meff="standard">Standard</button>
+        <button type="button" data-meff="auto">Auto</button>
+      </div>
+      <div id="routingMatrixBody"></div>
+    </div>
   </div>
 
   <!-- TAB 3: RÉGLAGES -->
@@ -1929,8 +2132,8 @@
         <div class="field">
           <label>Choix automatique du modèle</label>
           <div class="seg-3" id="settingsProfileSeg">
-            <button type="button" data-profile="quality" class="on">Priorité Fort</button>
-            <button type="button" data-profile="auto">Automatique</button>
+            <button type="button" data-profile="quality">Priorité Fort</button>
+            <button type="button" data-profile="auto" class="on">Automatique</button>
             <button type="button" data-profile="eco">Éco</button>
           </div>
         </div>
@@ -1974,7 +2177,7 @@
             <label class="switch"><input type="checkbox" id="useClientToolsInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
-            <span>Routage intelligent par spécialité (recherche/texte → léger, backend → GPT, UI → Claude, même en Max)</span>
+            <span>Routage intelligent par spécialité (12 catégories · respecte Standard / Approfondi / Max)</span>
             <label class="switch"><input type="checkbox" id="smartRoutingInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
@@ -2032,6 +2235,16 @@
               <button type="button" data-val="lite">Légère</button>
               <button type="button" data-val="standard">Standard</button>
               <button type="button" data-val="ultra">Ultra</button>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:9px">
+            <label>Modèle d’images IA du compte (API officielle)</label>
+            <div class="chip-seg" id="fsImageModelSeg">
+              <button type="button" data-val="gpt-image-2.6-sunburst">2.6 Sunburst</button>
+              <button type="button" data-val="gpt-image-2.6-flare">2.6 Flare</button>
+              <button type="button" data-val="gpt-image-2.5-sunburst">2.5 Sunburst</button>
+              <button type="button" data-val="gpt-image-2.5-flare">2.5 Flare</button>
+              <button type="button" data-val="gpt-image-2" class="on">Image 2</button>
             </div>
           </div>
           <div class="mac-group">
@@ -2156,7 +2369,7 @@
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.9.4</span>
+          <span class="hchip" id="updateVerTag">v2.10.0</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
@@ -2366,6 +2579,11 @@
       history: null,
       models: [],
       modelCatalog: [],
+      imageModels: [],
+      imageModelsMeta: {},
+      imageModelPreference: 'auto',
+      imageGenMode: 'auto',
+      routingMatrix: null,
       tierModels: { light: [], medium: [], heavy: [] },
       tiers: { light: [], medium: [], heavy: [] },
       modelPolicies: loadLocalPolicies(),
@@ -2388,6 +2606,9 @@
     let hoverTimer = null;
     let popHideTimer = null;
     let activeTab = 'dash';
+    let modelsSubTab = 'catalog';
+    let matrixEffortFilter = 'all';
+    const expandedMatrixCats = new Set();
     let settingsSubTab = 'essential';
     let logFilter = 'all';
     let logEntries = [];
@@ -2423,7 +2644,7 @@
     /* =====================================================================
      * Dynamic Island / visionOS Liquid Spring Pill & Crossfade Engine
      * ===================================================================== */
-    const LIQUID_PILL_SELECTOR = '.tabs, #heroProfileSeg, #settingsProfileSeg, #fsGptReasoningSeg, #fsPromptCompSeg, #screenPickerSeg, #autoDelegateSeg, #settingsAutoSeg, #permSeg, #reasoningSeg, #webSearchSeg, #canvasSeg, #cutoffPresets, #tierRow, #settingsSubSeg, #mode, #logFilterSeg, .policy-seg';
+    const LIQUID_PILL_SELECTOR = '.tabs, #heroProfileSeg, #settingsProfileSeg, #fsGptReasoningSeg, #fsPromptCompSeg, #fsImageModelSeg, #screenPickerSeg, #autoDelegateSeg, #settingsAutoSeg, #permSeg, #reasoningSeg, #webSearchSeg, #canvasSeg, #imageGenSeg, #modelsSubSeg, #matrixEffortSeg, #cutoffPresets, #tierRow, #settingsSubSeg, #mode, #logFilterSeg, .policy-seg';
     const pillTimers = new WeakMap();
     const pillLastRect = new WeakMap();
 
@@ -2432,38 +2653,53 @@
       const tone = (kind) => {
         if (isLiquid) {
           switch (kind) {
-            case 'ok': return { bg: 'rgba(48, 209, 88, 0.18)', tint: 'rgba(48, 209, 88, 0.18)', border: 'rgba(48, 209, 88, 0.26)' };
-            case 'warn': return { bg: 'rgba(255, 159, 10, 0.18)', tint: 'rgba(255, 159, 10, 0.18)', border: 'rgba(255, 159, 10, 0.26)' };
-            case 'bad': return { bg: 'rgba(255, 69, 58, 0.17)', tint: 'rgba(255, 69, 58, 0.17)', border: 'rgba(255, 69, 58, 0.25)' };
-            case 'indigo': return { bg: 'rgba(94, 92, 230, 0.20)', tint: 'rgba(94, 92, 230, 0.20)', border: 'rgba(130, 128, 255, 0.28)' };
-            case 'muted': return { bg: 'rgba(142, 142, 147, 0.16)', tint: 'rgba(142, 142, 147, 0.16)', border: 'rgba(255, 255, 255, 0.16)' };
-            default: return { bg: 'rgba(10, 132, 255, 0.16)', tint: 'rgba(10, 132, 255, 0.16)', border: 'rgba(10, 132, 255, 0.25)' };
+            case 'ok': return { bg: 'rgba(34, 197, 94, 0.14)', tint: 'rgba(34, 197, 94, 0.14)', border: 'rgba(34, 197, 94, 0.28)' };
+            case 'warn': return { bg: 'rgba(245, 158, 11, 0.14)', tint: 'rgba(245, 158, 11, 0.14)', border: 'rgba(245, 158, 11, 0.28)' };
+            case 'gold': return { bg: 'rgba(229, 169, 59, 0.16)', tint: 'rgba(229, 169, 59, 0.16)', border: 'rgba(229, 169, 59, 0.32)' };
+            case 'teal': return { bg: 'rgba(20, 184, 166, 0.15)', tint: 'rgba(20, 184, 166, 0.15)', border: 'rgba(20, 184, 166, 0.30)' };
+            case 'bad': return { bg: 'rgba(239, 68, 68, 0.14)', tint: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.26)' };
+            case 'muted': return { bg: 'rgba(148, 163, 184, 0.13)', tint: 'rgba(148, 163, 184, 0.13)', border: 'rgba(255, 255, 255, 0.12)' };
+            default: return { bg: 'rgba(59, 130, 246, 0.15)', tint: 'rgba(59, 130, 246, 0.15)', border: 'rgba(59, 130, 246, 0.28)' };
           }
         }
         switch (kind) {
-          case 'ok': return { bg: '#152720', tint: 'rgba(48, 209, 88, 0.18)', border: '#234937' };
-          case 'warn': return { bg: '#292012', tint: 'rgba(255, 159, 10, 0.18)', border: '#4D3A1A' };
-          case 'bad': return { bg: '#29171B', tint: 'rgba(255, 69, 58, 0.17)', border: '#4B242B' };
-          case 'indigo': return { bg: '#1E1F3B', tint: 'rgba(94, 92, 230, 0.20)', border: '#35376B' };
-          case 'muted': return { bg: '#1E2330', tint: 'rgba(142, 142, 147, 0.16)', border: '#2E364A' };
-          default: return { bg: '#18243D', tint: 'rgba(10, 132, 255, 0.16)', border: '#294270' };
+          case 'ok': return { bg: '#13241B', tint: 'rgba(34, 197, 94, 0.14)', border: '#214531' };
+          case 'warn': return { bg: '#261E11', tint: 'rgba(245, 158, 11, 0.14)', border: '#473617' };
+          case 'gold': return { bg: '#262013', tint: 'rgba(229, 169, 59, 0.16)', border: '#4A3B1B' };
+          case 'teal': return { bg: '#122625', tint: 'rgba(20, 184, 166, 0.15)', border: '#1F4946' };
+          case 'bad': return { bg: '#261518', tint: 'rgba(239, 68, 68, 0.14)', border: '#462127' };
+          case 'muted': return { bg: '#1B1F2A', tint: 'rgba(148, 163, 184, 0.13)', border: '#2B3142' };
+          default: return { bg: '#162135', tint: 'rgba(59, 130, 246, 0.15)', border: '#263B63' };
         }
       };
-      if (!btn) return isLiquid ? { bg: 'rgba(10, 132, 255, 0.15)', tint: 'rgba(10, 132, 255, 0.15)', border: 'rgba(255, 255, 255, 0.14)' } : { bg: '#212838', tint: 'rgba(10, 132, 255, 0.15)', border: '#2D364D' };
+      if (!btn) return isLiquid ? { bg: 'rgba(59, 130, 246, 0.14)', tint: 'rgba(59, 130, 246, 0.14)', border: 'rgba(255, 255, 255, 0.12)' } : { bg: '#1C2230', tint: 'rgba(59, 130, 246, 0.14)', border: '#2A3144' };
       if (container.classList.contains('tabs')) {
         const tab = btn.dataset.tab;
         if (tab === 'models') return tone('ok');
-        if (tab === 'settings') return tone('bad');
+        if (tab === 'settings') return tone('muted');
         return tone('accent');
       }
       if (container.id === 'heroProfileSeg' || container.id === 'settingsProfileSeg') {
         const p = btn.dataset.profile;
         if (p === 'eco') return tone('ok');
         if (p === 'auto') return tone('accent');
-        return tone('indigo');
+        return tone('gold');
+      }
+      if (container.id === 'fsImageModelSeg') {
+        return tone('teal');
       }
       if (container.id === 'fsGptReasoningSeg' || container.id === 'fsPromptCompSeg' || container.id === 'screenPickerSeg') {
         return tone('accent');
+      }
+      if (container.id === 'modelsSubSeg') {
+        return btn.dataset.msub === 'matrix' ? tone('gold') : tone('accent');
+      }
+      if (container.id === 'matrixEffortSeg') {
+        const eff = btn.dataset.meff;
+        if (eff === 'max') return tone('gold');
+        if (eff === 'deep') return tone('accent');
+        if (eff === 'standard') return tone('ok');
+        return tone('muted');
       }
       if (container.classList.contains('policy-seg')) {
         const v = btn.dataset.policyVal;
@@ -2482,20 +2718,20 @@
       }
       if (container.id === 'reasoningSeg') {
         const eff = btn.dataset.effort;
-        if (eff === 'max') return tone('indigo');
+        if (eff === 'max') return tone('gold');
         if (eff === 'standard') return tone('muted');
         return tone('accent');
       }
-      if (container.id === 'webSearchSeg' || container.id === 'canvasSeg') {
+      if (container.id === 'webSearchSeg' || container.id === 'canvasSeg' || container.id === 'imageGenSeg') {
         const v = btn.dataset.val;
-        if (v === 'on') return tone('ok');
+        if (v === 'on') return container.id === 'imageGenSeg' ? tone('teal') : tone('ok');
         if (v === 'off') return tone('bad');
         return tone('accent');
       }
       if (container.id === 'settingsSubSeg') {
         const sub = btn.dataset.sub;
-        if (sub === 'memory') return tone('indigo');
-        if (sub === 'advanced') return tone('bad');
+        if (sub === 'memory') return tone('teal');
+        if (sub === 'advanced') return tone('muted');
         return tone('accent');
       }
       if (container.id === 'mode') {
@@ -2506,10 +2742,10 @@
       }
       if (container.id === 'tierRow') {
         const t = btn.dataset.tier;
-        if (t === 'heavy') return tone('accent');
-        if (t === 'medium') return tone('indigo');
+        if (t === 'heavy') return tone('gold');
+        if (t === 'medium') return tone('accent');
         if (t === 'light') return tone('ok');
-        return tone('accent');
+        return tone('muted');
       }
       return tone('accent');
     }
@@ -2531,7 +2767,7 @@
         pill = document.createElement('span');
         pill.className = 'nav-pill-indicator';
         pill.setAttribute('aria-hidden', 'true');
-        if (container.id === 'tierRow' || container.id === 'fsGptReasoningSeg' || container.id === 'screenPickerSeg') pill.classList.add('multi-row');
+        if (container.id === 'tierRow' || container.id === 'fsGptReasoningSeg' || container.id === 'fsImageModelSeg' || container.id === 'matrixEffortSeg' || container.id === 'screenPickerSeg') pill.classList.add('multi-row');
         if (container.id === 'cutoffPresets' || container.id === 'heroProfileSeg' || container.classList.contains('policy-seg') || container.classList.contains('trig-seg')) {
           pill.classList.add('compact-pill');
         }
@@ -2874,7 +3110,10 @@
               if (settingsSubTab === 'essential') void loadFsMcpServers();
               if (settingsSubTab === 'advanced') void loadLogs();
             }
-            if (tab === 'models') renderModelsTab(true);
+            if (tab === 'models') {
+              renderModelsTab(true);
+              if (modelsSubTab === 'matrix') renderRoutingMatrix();
+            }
             if (tab === 'dash') fitCanvasStages();
           },
         }
@@ -3242,11 +3481,253 @@
         mtRunning: Boolean(mt.running),
         mtCurrent: mt.currentModel || '',
         mtDone: mt.done || 0,
+        imgPref: S.imageModelPreference || 'auto',
+        imgCnt: Array.isArray(S.imageModels) ? S.imageModels.length : 0,
+        imgAct: S.imageModelsMeta?.activeModel || '',
         rows: list.map((m) => {
           const tr = mt.results?.[m.id];
           return [m.id, policyOf(m), m.powerRank, m.isNew, Boolean(m.quotaExempt), m.cooldown?.remainingSec || 0, m.telemetry?.samples || 0, m.telemetry?.successRate ?? null, tr ? (tr.ok ? `ok:${tr.latencyMs}` : `ko:${tr.status || 0}`) : ''];
         }),
       });
+    }
+    function formatCostPill(m) {
+      if (m.quotaExempt) return '';
+      const c = m.cost;
+      if (!c || (c.input == null && c.output == null)) return '';
+      const fmt = (v) => (v >= 1 ? `$${Number(v).toFixed(v % 1 ? 1 : 0)}` : `$${Number(v).toFixed(2)}`);
+      return `<span class="cost-pill" title="Tarif API référence (entrée / sortie par 1M tokens)">${esc(fmt(c.input ?? 0))}/${esc(fmt(c.output ?? 0))}</span>`;
+    }
+    function compactMatrixModelLabel(raw) {
+      const s = shortModel(raw);
+      if (s.includes(' / ')) {
+        return s.split(' / ').map((p) => p.replace(/^gpt-image-/i, '')).join(' / ');
+      }
+      return s;
+    }
+    function renderRoutingPreview() {
+      const grid = $('routingPreviewGrid');
+      const title = $('routingPreviewTitle');
+      if (!grid) return;
+      const effort = S.reasoningEffort || 'deep';
+      const effTitles = {
+        max: 'Routage actif · Maximum (#1 meilleur → cascade)',
+        deep: 'Routage actif · Approfondi (équilibré économe)',
+        standard: 'Routage actif · Standard (léger / Mistral 0%)',
+        auto: 'Routage actif · Auto (selon catégorie)',
+      };
+      if (title) title.textContent = effTitles[effort] || effTitles.deep;
+      const cats = Array.isArray(S.routingMatrix?.categories) ? S.routingMatrix.categories : [];
+      const findCat = (id) => cats.find((c) => c.id === id);
+      const codeCat = findCat('code_arch');
+      const webCat = findCat('web_research');
+      const imgCat = findCat('image_generation');
+      const prefImg = S.imageModelPreference && S.imageModelPreference !== 'auto' ? S.imageModelPreference : '';
+      const codeMod = codeCat?.primary?.[effort] || (effort === 'max' ? 'claude-opus-5-5' : (effort === 'standard' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5'));
+      const webMod = webCat?.primary?.[effort] || (effort === 'max' ? 'gpt-6.2-astra' : (effort === 'standard' ? 'ministral-14b-latest' : 'gpt-6.2-sol'));
+      const imgMod = prefImg || imgCat?.imageModels?.[effort] || (effort === 'max' ? 'gpt-image-2.6-sunburst' : (effort === 'standard' ? 'gpt-image-2.5-flare' : 'gpt-image-2.6-flare'));
+      const clsFor = (mod, isImg = false) => {
+        if (isImg) return 'is-teal';
+        if (/ministral/i.test(mod)) return 'is-ok';
+        if (effort === 'max') return 'is-gold';
+        if (effort === 'deep' || effort === 'auto') return 'is-blue';
+        return '';
+      };
+      const items = [
+        { lbl: 'Code & Archi', mod: shortModel(codeMod), cls: clsFor(codeMod) },
+        { lbl: 'Recherche Web', mod: shortModel(webMod), cls: clsFor(webMod) },
+        { lbl: prefImg ? 'Images IA (fixé)' : 'Images IA', mod: shortModel(imgMod), cls: clsFor(imgMod, true) },
+      ];
+      grid.innerHTML = items.map((it) => `<div class="rp-tile" title="${esc(it.lbl)} : ${esc(it.mod)}"><span class="rp-cat">${esc(it.lbl)}</span><span class="rp-mod ${it.cls}">${esc(it.mod)}</span></div>`).join('');
+    }
+    function renderImageModelsSection() {
+      const box = $('imageModelsSection');
+      if (!box) return;
+      const list = Array.isArray(S.imageModels) ? S.imageModels : [];
+      if (!list.length) {
+        box.innerHTML = '';
+        return;
+      }
+      const pref = String(S.imageModelPreference || 'auto');
+      const meta = S.imageModelsMeta || {};
+      const srcLabel = meta.source === 'swagger-openapi' ? 'API Swagger Live' : 'Catalogue officiel';
+      const tierLabels = { heavy: 'Fort · 4K', medium: 'Équilibré', light: 'Léger · Rapide' };
+      box.innerHTML = `
+        <div class="models-group-head images">
+          <span>Génération d’images IA — France Student (${esc(srcLabel)})</span>
+          <span>${list.length}</span>
+        </div>
+        <div class="img-auto-bar">
+          <span>Sélection active : <strong style="color:var(--fs-fg)">${pref === 'auto' ? 'Auto (selon Raisonnement : 2.6 Sunburst en Max, 2.6 Flare en Approfondi)' : esc(pref)}</strong></span>
+          <button type="button" class="btn ${pref === 'auto' ? '' : 'ghost'} sm" data-pick-img-model="auto">Auto (effort)</button>
+        </div>
+        <div class="img-models-grid">
+          ${list.map((m, idx) => {
+            const isSel = pref === m.id;
+            const isAccountActive = meta.activeModel && meta.activeModel === m.id;
+            const caps = Array.isArray(m.capabilities) ? m.capabilities.slice(0, 4) : [];
+            return `<div class="img-model-card ${isSel ? 'is-selected' : ''}">
+              <div class="mc-top">
+                <span class="rank-pill">#${idx + 1}</span>
+                <span class="mc-name">${esc(m.name || m.id)}</span>
+                <span class="tier-badge ${esc(m.tier || 'medium')}"><span class="tier-dot ${esc(m.tier || 'medium')}"></span>${esc(tierLabels[m.tier] || m.tier || 'Image')}</span>
+                ${m.speedLabel ? `<span class="cost-pill">${esc(m.speedLabel)}</span>` : ''}
+                ${isAccountActive ? '<span class="new-badge" title="Modèle configuré sur ton compte France Student (/user/instructions)">Compte FS</span>' : ''}
+                ${isSel ? '<span class="img-cap-pill">Sélectionné</span>' : ''}
+              </div>
+              <div class="mc-id-row">
+                <span class="mc-id" title="${esc(m.id)}">${esc(m.id)}</span>
+                <div style="display:flex;gap:4px">
+                  <button type="button" class="btn ghost sm" data-copy-id="${esc(m.id)}">Copier ID</button>
+                  <button type="button" class="btn ${isSel ? 'ghost ' : ''}sm" data-pick-img-model="${esc(m.id)}">${isSel ? 'Actif' : 'Choisir'}</button>
+                </div>
+              </div>
+              ${(m.bestFor || m.summary) ? `<div style="font-size:10.5px;color:var(--fs-muted);line-height:1.4">${esc(m.bestFor || m.summary)}</div>` : ''}
+              ${caps.length ? `<div class="spec-row">${caps.map((c) => `<span class="img-cap-pill">${esc(c)}</span>`).join('')}</div>` : ''}
+            </div>`;
+          }).join('')}
+        </div>`;
+    }
+    function switchModelsSubTab(sub) {
+      const changed = modelsSubTab !== sub;
+      modelsSubTab = sub;
+      document.querySelectorAll('#modelsSubSeg button').forEach((b) => {
+        const isOn = b.dataset.msub === sub;
+        b.classList.toggle('on', isOn);
+        b.setAttribute('aria-selected', isOn ? 'true' : 'false');
+        b.tabIndex = isOn ? 0 : -1;
+      });
+      syncLiquidPill($('modelsSubSeg'), { animate: changed, popIcon: changed });
+      animateViewSwap(
+        { catalog: $('models-sub-catalog'), matrix: $('models-sub-matrix') },
+        sub,
+        {
+          onReveal: () => {
+            if (sub === 'matrix') renderRoutingMatrix();
+            else renderModelsTab(true);
+          },
+        }
+      );
+    }
+    function renderRoutingMatrix() {
+      const box = $('routingMatrixBody');
+      if (!box) return;
+      const chip = $('matrixActiveEffortChip');
+      const curEff = S.reasoningEffort || 'deep';
+      const effName = { max: 'Maximum', deep: 'Approfondi', standard: 'Standard', auto: 'Auto' }[curEff] || 'Approfondi';
+      if (chip) chip.textContent = `Raisonnement : ${effName}`;
+      const mx = S.routingMatrix;
+      if (!mx || !Array.isArray(mx.categories) || !mx.categories.length) {
+        box.innerHTML = '<div class="empty-txt">Matrice de routage en cours de chargement…</div>';
+        return;
+      }
+      const pillClass = (mod, effKey, isImg = false) => {
+        if (isImg) return 'is-img';
+        if (/ministral/i.test(String(mod || ''))) return 'is-exempt';
+        if (effKey === 'max') return 'is-max';
+        if (effKey === 'deep') return 'is-deep';
+        return 'is-std';
+      };
+      const renderCascade = (list) => {
+        if (!Array.isArray(list) || !list.length) return '<span style="color:var(--fs-faint)">—</span>';
+        const mtResMap = S.modelTest?.results || {};
+        return list.map((id, i) => {
+          const tr = mtResMap[id];
+          const dot = tr ? `<span class="cascade-dot ${tr.ok ? 'ok' : 'ko'}" title="${tr.ok ? 'Disponible' : esc(tr.error || 'Indisponible')}"></span>` : '';
+          return `${i > 0 ? '<span class="cascade-arrow">→</span>' : ''}<span class="cascade-pill ${i === 0 ? 'first' : ''}">${dot}#${i + 1} ${esc(shortModel(id))}</span>`;
+        }).join('');
+      };
+      const mistralList = Array.isArray(mx.mistralSeparated) ? mx.mistralSeparated : [];
+      const mistralCard = `
+        <div class="matrix-mistral-card">
+          <div class="mc-top" style="margin-bottom:5px">
+            <span class="exempt-badge">Voie séparée · 0 % quota</span>
+            <span class="mc-name">Mistral Hors-Quota</span>
+          </div>
+          <div style="font-size:10.5px;color:var(--fs-muted);line-height:1.45;margin-bottom:6px">
+            Toujours séparé des modèles à quota payant. Utilisé en <strong>Standard</strong> sur les tâches simples (Recherche web, Texte, Recherche code, Général) et en repli automatique si le budget chat atteint 0 %.
+          </div>
+          <div class="matrix-cascade">${mistralList.length ? mistralList.map((id, i) => `<span class="cascade-pill ${i === 0 ? 'first' : ''}" style="border-color:rgba(34,197,94,0.35);color:#4ADE80">${esc(shortModel(id))}</span>`).join('<span class="cascade-arrow">→</span>') : '<span class="cascade-pill">ministral-14b-latest</span>'}</div>
+        </div>`;
+
+      const detailContentFor = (cat, isImg) => `
+        <div style="font-size:10.5px;color:var(--fs-muted);margin-bottom:6px"><strong>${esc(cat.label)}</strong> — ${esc(cat.benchmarkNote || cat.description || '')}</div>
+        ${isImg ? `<div style="font-size:9.5px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:4px">Cascade Images IA — Max / Approfondi / Standard (API Swagger)</div>
+        <div class="matrix-cascade">${renderCascade(cat.imageChains?.max || (Array.isArray(mx.imageModels) ? mx.imageModels.map((im) => im.id) : []))}</div>` : ''}
+        <div style="font-size:9.5px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:6px">Cascade Maximum (#1 → tous les modèles)</div>
+        <div class="matrix-cascade">${renderCascade(cat.chains?.max)}</div>
+        <div style="font-size:9.5px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:6px">Cascade Approfondi (meilleur équilibré → léger)</div>
+        <div class="matrix-cascade">${renderCascade(cat.chains?.deep)}</div>
+        <div style="font-size:9.5px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:6px">Cascade Standard (léger → éco)</div>
+        <div class="matrix-cascade">${renderCascade(cat.chains?.standard)}</div>`;
+
+      if (matrixEffortFilter === 'all') {
+        const rowsHtml = mx.categories.map((cat) => {
+          const isOpen = expandedMatrixCats.has(cat.id);
+          const isImg = cat.id === 'image_generation';
+          const showMod = (eff) => {
+            const raw = isImg && cat.imageModels?.[eff] ? cat.imageModels[eff] : (cat.primary?.[eff] || '—');
+            return `<span class="matrix-mod-pill ${pillClass(raw, eff, isImg)}" title="${esc(raw)}">${esc(compactMatrixModelLabel(raw))}</span>`;
+          };
+          const detailRow = isOpen ? `<tr class="matrix-detail-row"><td colspan="5">${detailContentFor(cat, isImg)}</td></tr>` : '';
+          return `<tr class="matrix-row ${isOpen ? 'is-open' : ''}" data-matrix-cat="${esc(cat.id)}">
+            <td><span class="matrix-cat-name">${esc(cat.shortLabel || cat.label)}</span><span class="matrix-cat-sub">${isOpen ? 'Masquer cascade ▲' : 'Voir cascade ▾'}</span></td>
+            <td>${showMod('max')}</td>
+            <td>${showMod('deep')}</td>
+            <td>${showMod('standard')}</td>
+            <td>${showMod('auto')}</td>
+          </tr>${detailRow}`;
+        }).join('');
+
+        const compactCardsHtml = mx.categories.map((cat) => {
+          const isOpen = expandedMatrixCats.has(cat.id);
+          const isImg = cat.id === 'image_generation';
+          const quadCell = (lbl, eff) => {
+            const raw = isImg && cat.imageModels?.[eff] ? cat.imageModels[eff] : (cat.primary?.[eff] || '—');
+            return `<div class="matrix-quad-cell" title="${esc(lbl)} : ${esc(raw)}">
+              <span class="matrix-quad-lbl">${esc(lbl)}</span>
+              <span class="matrix-mod-pill ${pillClass(raw, eff, isImg)}">${esc(compactMatrixModelLabel(raw))}</span>
+            </div>`;
+          };
+          return `<div class="matrix-compact-card ${isOpen ? 'is-open' : ''}" data-matrix-cat="${esc(cat.id)}">
+            <div class="matrix-compact-head">
+              <span class="matrix-cat-name">${esc(cat.label)}</span>
+              <span class="matrix-cat-sub" style="margin:0;flex-shrink:0">${isOpen ? 'Masquer ▲' : 'Cascade ▾'}</span>
+            </div>
+            <div class="matrix-quad">
+              ${quadCell('Maximum', 'max')}
+              ${quadCell('Approfondi', 'deep')}
+              ${quadCell('Standard', 'standard')}
+              ${quadCell('Auto', 'auto')}
+            </div>
+            ${isOpen ? `<div class="matrix-compact-detail">${detailContentFor(cat, isImg)}</div>` : ''}
+          </div>`;
+        }).join('');
+
+        box.innerHTML = `<div class="matrix-table-wrap matrix-desktop-table"><table class="matrix-table">
+          <thead><tr><th>Catégorie</th><th>Maximum</th><th>Approfondi</th><th>Standard</th><th>Auto</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table></div><div class="matrix-compact-list">${compactCardsHtml}</div>${mistralCard}`;
+        return;
+      }
+
+      const eff = matrixEffortFilter;
+      const effLabelFr = { max: 'Maximum', deep: 'Approfondi', standard: 'Standard', auto: 'Auto' }[eff] || eff;
+      const cardsHtml = mx.categories.map((cat) => {
+        const isImg = cat.id === 'image_generation';
+        const lead = isImg && cat.imageModels?.[eff] ? cat.imageModels[eff] : (cat.primary?.[eff] || '—');
+        const imgChain = isImg ? (cat.imageChains?.[eff] || (Array.isArray(mx.imageModels) ? mx.imageModels.map((im) => im.id) : [])) : [];
+        const textChain = cat.chains?.[eff] || [];
+        return `<div class="matrix-card">
+          <div class="mc-top" style="margin-bottom:4px">
+            <span class="mc-name">${esc(cat.label)}</span>
+            <span class="spacer"></span>
+            <span class="matrix-mod-pill ${pillClass(lead, eff, isImg)}" title="${esc(lead)}">${esc(compactMatrixModelLabel(lead))}</span>
+          </div>
+          <div style="font-size:10px;color:var(--fs-muted);line-height:1.4;margin-bottom:5px">${esc(cat.benchmarkNote || cat.description || '')}</div>
+          ${isImg ? `<div style="font-size:9px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:4px">Modèles Images IA (${esc(effLabelFr)})</div><div class="matrix-cascade">${renderCascade(imgChain)}</div><div style="font-size:9px;color:var(--fs-faint);text-transform:uppercase;letter-spacing:0.05em;margin-top:6px">Pilote chat (${esc(effLabelFr)})</div><div class="matrix-cascade">${renderCascade(textChain)}</div>` : `<div class="matrix-cascade">${renderCascade(textChain)}</div>`}
+        </div>`;
+      }).join('');
+      box.innerHTML = `<div class="matrix-cards-grid">${cardsHtml}</div>${mistralCard}`;
     }
     function updateModelsHeaderStats() {
       const catalog = Array.isArray(S.modelCatalog) ? S.modelCatalog : [];
@@ -3309,12 +3790,14 @@
               ? `<span class="test-badge ok" title="Réponse « yo » : ${esc(mtRes.replyPreview || 'OK')}">Dispo · ${(mtRes.latencyMs / 1000).toFixed(1)}s</span>`
               : `<span class="test-badge ko" title="${esc(mtRes.error || 'Indisponible')}">Indispo</span>`)
             : '');
+        const specs = Array.isArray(m.bestCategories) ? m.bestCategories.slice(0, 3) : [];
         return `<div class="model-card ${m.isNew ? 'is-new' : ''} ${m.quotaExempt ? 'is-exempt' : ''} policy-${esc(policy)}" data-model-card="${esc(m.id)}">
           <div class="mc-top">
             ${!m.quotaExempt && m.powerRank ? `<span class="rank-pill" title="Rang de puissance automatique (score ${esc(m.powerScore ?? '')})">#${esc(m.powerRank)}</span>` : ''}
             <span class="mc-name">${esc(m.name)}</span>
-     <span class="policy-badge ${esc(policy)}" ${policy === 'allow' ? 'hidden' : ''}>${policy === 'deny' ? 'Jamais utilisé' : 'Confirmation requise'}</span>
-            ${m.quotaExempt ? '<span class="exempt-badge" title="Compté séparément — 0 % de quota France Student (illimité)">Hors quota · 0 %</span>' : `<span class="tier-badge ${esc(m.tier)}"><span class="tier-dot ${esc(m.tier)}"></span>${tierLabels[m.tier] || m.tier}</span>`}
+            <span class="policy-badge ${esc(policy)}" ${policy === 'allow' ? 'hidden' : ''}>${policy === 'deny' ? 'Jamais utilisé' : 'Confirmation requise'}</span>
+            ${m.quotaExempt ? '<span class="exempt-badge" title="Voie séparée — 0 % de quota France Student (illimité)">Hors quota · 0 %</span>' : `<span class="tier-badge ${esc(m.tier)}"><span class="tier-dot ${esc(m.tier)}"></span>${tierLabels[m.tier] || m.tier}</span>`}
+            ${formatCostPill(m)}
             ${mtBadge}
             ${m.isNew ? '<span class="new-badge">Nouveau</span>' : ''}
             ${unstable ? `<span class="unstable-badge" title="${esc(unstableTip)}">Instable</span>` : ''}
@@ -3322,6 +3805,7 @@
             <span class="spacer"></span>
             <span style="font-size:10px;color:var(--fs-faint);font-variant-numeric:tabular-nums"><span style="text-transform:capitalize">${esc(String(m.provider || '').toLowerCase() === 'openai' ? 'OpenAI' : m.provider)}</span>${ctx ? ' · ' + ctx : ''}</span>
           </div>
+          ${specs.length ? `<div class="spec-row">${specs.map((s) => `<span class="spec-chip">${esc(s)}</span>`).join('')}</div>` : ''}
           <div class="mc-id-row">
             <span class="mc-id" title="${esc(m.id)}">${esc(m.id)}</span>
             <div style="display:flex;gap:4px">
@@ -3345,17 +3829,16 @@
       const exemptModels = filtered.filter((m) => m.quotaExempt);
       const quotaModels = filtered.filter((m) => !m.quotaExempt);
       const sections = [];
-      if (exemptModels.length) {
-        sections.push(`<div class="models-group-head exempt"><span>Hors Quota — Mistral (Illimité · 0 % budget)</span><span>${exemptModels.length}</span></div>`);
-        sections.push(exemptModels.map(renderCard).join(''));
-      }
       if (quotaModels.length) {
-        if (exemptModels.length) {
-          sections.push(`<div class="models-group-head"><span>Modèles à quota (Fort → Léger)</span><span>${quotaModels.length}</span></div>`);
-        }
+        sections.push(`<div class="models-group-head"><span>Modèles à quota (Fort → Léger · cascade ordonnée)</span><span>${quotaModels.length}</span></div>`);
         sections.push(quotaModels.map(renderCard).join(''));
       }
+      if (exemptModels.length) {
+        sections.push(`<div class="models-group-head exempt"><span>Voie séparée — Mistral Hors-Quota (0 % budget · illimité)</span><span>${exemptModels.length}</span></div>`);
+        sections.push(exemptModels.map(renderCard).join(''));
+      }
       $('modelList').innerHTML = sections.join('');
+      renderImageModelsSection();
       refreshAllLiquidPills($('modelList'), false);
       requestAnimationFrame(() => refreshAllLiquidPills($('modelList'), false));
     }
@@ -3642,10 +4125,15 @@
       $('reasoningTag').textContent = reasoningLabel(effort);
       const wsMode = S.webSearchMode || 'auto';
       const cvMode = S.canvasMode || 'on';
+      const igMode = S.imageGenMode || 'auto';
       document.querySelectorAll('#webSearchSeg button').forEach((b) => b.classList.toggle('on', b.dataset.val === wsMode));
       document.querySelectorAll('#canvasSeg button').forEach((b) => b.classList.toggle('on', b.dataset.val === cvMode));
+      document.querySelectorAll('#imageGenSeg button').forEach((b) => b.classList.toggle('on', b.dataset.val === igMode));
       syncLiquidPill($('webSearchSeg'), { animate: false });
       syncLiquidPill($('canvasSeg'), { animate: false });
+      syncLiquidPill($('imageGenSeg'), { animate: false });
+      renderRoutingPreview();
+      renderFsImageModelSeg(S.imageModelsMeta?.activeModel || null);
       const undoList = Array.isArray(S.undoEntries) ? S.undoEntries : [];
       $('undoWrap').hidden = undoList.length === 0;
       $('undoQuickBtn').hidden = undoList.length === 0;
@@ -3669,7 +4157,10 @@
       const catalog = Array.isArray(S.modelCatalog) ? S.modelCatalog : [];
       $('tabModelsCnt').textContent = catalog.length ? String(catalog.length) : '—';
       $('tabModelsNew').hidden = !catalog.some((m) => m.isNew);
-      if (activeTab === 'models') renderModelsTab();
+      if (activeTab === 'models') {
+        renderModelsTab();
+        if (modelsSubTab === 'matrix') renderRoutingMatrix();
+      }
       renderModelTestUi();
       if (activeTab === 'settings' && settingsSubTab === 'advanced') void loadLogs();
       if (!settingsLoaded) { syncSettingsForm(); settingsLoaded = true; } renderWorkspaceTarget();
@@ -4304,22 +4795,28 @@
       bar.hidden = false;
       if (mt.running) {
         const cur = mt.currentModel ? shortModel(mt.currentModel) : '…';
-        bar.innerHTML = `<span><strong>Test IA (« yo »)</strong> · ${mt.done || 0}/${mt.total || 0} · En cours : <strong>${esc(cur)}</strong></span><span>${mt.availableCount || 0} dispo · ${mt.chatsCreated || 0} conv</span>`;
+        const ord = mt.orderLabel ? ` · ${esc(mt.orderLabel)}` : '';
+        bar.innerHTML = `<span><strong>Test IA (« yo »)</strong>${ord} · ${mt.done || 0}/${mt.total || 0} · En cours : <strong>${esc(cur)}</strong></span><span>${mt.availableCount || 0} dispo · ${mt.chatsCreated || 0} conv</span>`;
       } else if (mt.error) {
         bar.innerHTML = `<span style="color:#FF6961"><strong>Test IA :</strong> ${esc(mt.error)}</span>`;
       } else {
         const convTxt = mt.chatsCreated ? `${mt.chatsCreated} conv utilisée puis supprimée` : '0 conv résiduelle';
-        bar.innerHTML = `<span><strong>Test IA terminé :</strong> ${mt.availableCount || 0}/${mt.total || 0} dispo${mt.unavailableCount ? ` · ${mt.unavailableCount} indispo` : ''}</span><span>${esc(convTxt)}</span>`;
+        const ord = mt.orderLabel ? ` (${esc(mt.orderLabel)})` : '';
+        bar.innerHTML = `<span><strong>Test IA terminé${ord} :</strong> ${mt.availableCount || 0}/${mt.total || 0} dispo${mt.unavailableCount ? ` · ${mt.unavailableCount} indispo` : ''}</span><span>${esc(convTxt)}</span>`;
       }
     }
     async function triggerModelTest(goToModels = false) {
       const isRunning = Boolean(S.modelTest?.running);
       if (goToModels) switchTab('models');
       try {
-        const res = await api('/api/models/test', { action: isRunning ? 'cancel' : 'start' });
+        const res = await api('/api/models/test', {
+          action: isRunning ? 'cancel' : 'start',
+          reasoningEffort: S.reasoningEffort || 'auto',
+        });
         if (res?.modelTest) S.modelTest = res.modelTest;
         renderModelTestUi();
         renderModelsTab(true);
+        if (modelsSubTab === 'matrix') renderRoutingMatrix();
         flash(isRunning ? 'Test IA annulé' : 'Test IA lancé (« yo » dans 1 seule conv)', goToModels || activeTab === 'models' ? 'modelsToast' : 'toast');
         schedulePoll();
       } catch (e) {
@@ -4336,8 +4833,13 @@
         const res = await api('/api/refresh', {});
         if (res.modelCatalog) S.modelCatalog = res.modelCatalog;
         if (res.models) S.models = res.models;
-        renderModelsTab();
-        flash('Catalogue actualisé', 'modelsToast');
+        if (res.imageModels) S.imageModels = res.imageModels;
+        if (res.imageModelsMeta) S.imageModelsMeta = res.imageModelsMeta;
+        if (res.routingMatrix) S.routingMatrix = res.routingMatrix;
+        renderModelsTab(true);
+        renderRoutingPreview();
+        if (modelsSubTab === 'matrix') renderRoutingMatrix();
+        flash('Catalogue & modèles d’images actualisés', 'modelsToast');
       } catch (e) { flash(e.message, 'modelsToast', true); }
       finally { btn.disabled = false; btn.textContent = 'Actualiser'; }
     };
@@ -4370,7 +4872,25 @@
       });
     }
     bindTablistKeys($('mainTabs'), (b) => switchTab(b.dataset.tab));
+    bindTablistKeys($('modelsSubSeg'), (b) => switchModelsSubTab(b.dataset.msub));
     bindTablistKeys($('settingsSubSeg'), (b) => switchSettingsSubTab(b.dataset.sub));
+    document.querySelectorAll('#modelsSubSeg button').forEach((b) => {
+      b.onclick = () => switchModelsSubTab(b.dataset.msub);
+    });
+    document.querySelectorAll('#matrixEffortSeg button').forEach((b) => {
+      b.onclick = () => {
+        matrixEffortFilter = b.dataset.meff || 'all';
+        document.querySelectorAll('#matrixEffortSeg button').forEach((x) => x.classList.toggle('on', x === b));
+        syncLiquidPill($('matrixEffortSeg'), { animate: true, popIcon: true });
+        renderRoutingMatrix();
+      };
+    });
+    if ($('openMatrixQuickBtn')) {
+      $('openMatrixQuickBtn').onclick = () => {
+        switchTab('models');
+        switchModelsSubTab('matrix');
+      };
+    }
 
     function switchSettingsSubTab(sub) {
       const changed = settingsSubTab !== sub;
@@ -4411,10 +4931,10 @@
       $('sendKbdHint').textContent = isMac ? '⌘ ↵' : 'Ctrl ↵';
     }
     function reasoningLabel(effort) {
-      if (effort === 'auto') return 'Automatique (selon la tâche)';
-      if (effort === 'max') return 'Maximum · Adaptatif (Opus réservé)';
-      if (effort === 'standard') return 'Standard';
-      return 'Approfondi';
+      if (effort === 'auto') return 'Auto · Adaptatif par catégorie';
+      if (effort === 'max') return 'Maximum · #1 Meilleur → moins bon';
+      if (effort === 'standard') return 'Standard · Léger / Mistral 0%';
+      return 'Approfondi · Équilibré économe → léger';
     }
     function syncCmdPills() {
       if (!$('task')) return;
@@ -4515,10 +5035,13 @@
     bindOptimisticSeg('#reasoningSeg', 'effort', 'reasoningEffort', 'reasoningEffort', 'Raisonnement', (b) => {
       const eff = b.dataset.effort;
       $('reasoningTag').textContent = reasoningLabel(eff);
+      renderRoutingPreview();
+      if (activeTab === 'models' && modelsSubTab === 'matrix') renderRoutingMatrix();
       updateCtxGauge();
     });
     bindOptimisticSeg('#webSearchSeg', 'val', 'webSearchMode', 'webSearchMode', 'Web Search');
     bindOptimisticSeg('#canvasSeg', 'val', 'canvasMode', 'canvasMode', 'Canvas');
+    bindOptimisticSeg('#imageGenSeg', 'val', 'imageGenMode', 'imageGenMode', 'Images IA');
     $('clearCooldownBtn').onclick = async () => {
       try {
         await api('/api/refresh', {});
@@ -4729,6 +5252,34 @@
     document.querySelectorAll('#fsPromptCompSeg button').forEach((b) => {
       b.onclick = () => syncSegVal('fsPromptCompSeg', b.dataset.val, true);
     });
+    function formatImageSegLabel(id) {
+      const s = String(id || '').replace(/^gpt-image-/i, '').replace(/[-_]+/g, ' ').trim();
+      if (!s) return id;
+      if (/^\d+$/.test(s)) return `Image ${s}`;
+      return s.replace(/\b([a-z])/g, (m) => m.toUpperCase());
+    }
+    let lastFsImageSegSig = '';
+    function renderFsImageModelSeg(preferredActive = null) {
+      const seg = $('fsImageModelSeg');
+      if (!seg) return;
+      const list = Array.isArray(S.imageModels) && S.imageModels.length ? S.imageModels.map((m) => m.id) : [];
+      if (!list.length) return;
+      const curSelected = preferredActive || activeSegVal('fsImageModelSeg', '') || S.imageModelsMeta?.activeModel || list[0];
+      const allIds = curSelected && !list.includes(curSelected) ? [curSelected, ...list] : list;
+      const sig = allIds.join('|');
+      if (sig !== lastFsImageSegSig) {
+        lastFsImageSegSig = sig;
+        seg.innerHTML = allIds.map((id) => `<button type="button" data-val="${esc(id)}" class="${id === curSelected ? 'on' : ''}">${esc(formatImageSegLabel(id))}</button>`).join('');
+        seg.querySelectorAll('button').forEach((b) => {
+          b.onclick = () => syncSegVal('fsImageModelSeg', b.dataset.val, true);
+        });
+      }
+      if (preferredActive) syncSegVal('fsImageModelSeg', preferredActive, false);
+      else syncLiquidPill(seg, { animate: false });
+    }
+    document.querySelectorAll('#fsImageModelSeg button').forEach((b) => {
+      b.onclick = () => syncSegVal('fsImageModelSeg', b.dataset.val, true);
+    });
     async function loadFsPersonalization(force = false) {
       if (!S.hasKey) return;
       try {
@@ -4736,6 +5287,10 @@
         const p = res.personalization || {};
         if (p.gptReasoning) syncSegVal('fsGptReasoningSeg', p.gptReasoning, false);
         if (p.promptCompression) syncSegVal('fsPromptCompSeg', p.promptCompression, false);
+        if (p.imageGenerationModel) {
+          renderFsImageModelSeg(p.imageGenerationModel);
+          syncSegVal('fsImageModelSeg', p.imageGenerationModel, false);
+        }
         if ($('fsDocToolsInput')) $('fsDocToolsInput').checked = p.documentToolsEnabled !== false;
         if ($('fsImgToolsInput')) $('fsImgToolsInput').checked = p.imageGenerationToolEnabled !== false;
         fsNativeLoaded = true;
@@ -4752,14 +5307,19 @@
     if ($('syncFsNativeBtn')) {
       $('syncFsNativeBtn').onclick = async () => {
         try {
+          const chosenImg = activeSegVal('fsImageModelSeg', 'gpt-image-2.6-sunburst');
           await api('/api/fs-personalization', {
             action: 'update',
             gptReasoning: activeSegVal('fsGptReasoningSeg', 'medium'),
             promptCompression: activeSegVal('fsPromptCompSeg', 'off'),
+            imageGenerationModel: chosenImg,
             documentToolsEnabled: Boolean($('fsDocToolsInput')?.checked),
             imageGenerationToolEnabled: Boolean($('fsImgToolsInput')?.checked),
           });
+          S.imageModelsMeta = { ...(S.imageModelsMeta || {}), activeModel: chosenImg };
+          renderImageModelsSection();
           flash('Compte France Student synchronisé', 'fsNativeToast');
+          void poll();
         } catch (e) { flash(e.message, 'fsNativeToast', true); }
       };
     }
@@ -5018,9 +5578,9 @@
           const res = await api('/api/canvas', {
             action: 'create',
             id: 'demo-canvas',
-            title: 'Artifact France Student v2.6',
+            title: 'Artifact France Student v2.10',
             type: 'html',
-            content: '<div style="font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:12px;background:#0D0D0F;color:#F5F5F7;box-sizing:border-box;width:100%"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong style="font-size:13px;color:#0A84FF">Live Canvas v2.6.0</strong><span style="font-size:10px;padding:2px 8px;border-radius:99px;background:rgba(48,209,88,.18);color:#30D158">EN LIGNE</span></div><p style="margin:0 0 10px;font-size:11px;line-height:1.4;color:#8E8E93">Aperçu local HTML, SVG &amp; Mermaid.</p><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px"><div style="background:#1C1C1E;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#0A84FF">Web</div><div style="font-size:9.5px;color:#8E8E93">Search</div></div><div style="background:#1C1C1E;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#30D158">PC</div><div style="font-size:9.5px;color:#8E8E93">Computer</div></div><div style="background:#1C1C1E;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#A5A3FF">Deep</div><div style="font-size:9.5px;color:#8E8E93">Thinking</div></div></div></div>',
+            content: '<div style="font-family:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif;padding:12px;background:#0A0B0E;color:#F3F4F6;box-sizing:border-box;width:100%"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><strong style="font-size:13px;color:#3B82F6">Live Canvas v2.10.0</strong><span style="font-size:10px;padding:2px 8px;border-radius:99px;background:rgba(34,197,94,.16);color:#22C55E">EN LIGNE</span></div><p style="margin:0 0 10px;font-size:11px;line-height:1.4;color:#9399A6">Aperçu local HTML, SVG &amp; Mermaid.</p><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px"><div style="background:#111318;border:1px solid #1F232D;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#3B82F6">Web</div><div style="font-size:9.5px;color:#9399A6">Search</div></div><div style="background:#111318;border:1px solid #1F232D;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#22C55E">PC</div><div style="font-size:9.5px;color:#9399A6">Computer</div></div><div style="background:#111318;border:1px solid #1F232D;padding:7px;border-radius:8px;text-align:center"><div style="font-size:13px;font-weight:700;color:#E5A93B">Max</div><div style="font-size:9.5px;color:#9399A6">Routing</div></div></div></div>',
           });
           showVisualStage(`
             <div class="stage-head">
@@ -5669,6 +6229,41 @@
         }
         return;
       }
+
+      const pickImgBtn = e.target.closest('[data-pick-img-model]');
+      if (pickImgBtn) {
+        const prevPref = S.imageModelPreference || 'auto';
+        const model = pickImgBtn.dataset.pickImgModel || 'auto';
+        S.imageModelPreference = model;
+        renderImageModelsSection();
+        renderRoutingPreview();
+        try {
+          const res = assertOk(await api('/api/image-model', { model }), 'Sélection refusée');
+          if (res?.imageModels) S.imageModels = res.imageModels;
+          if (res?.activeModel) {
+            S.imageModelsMeta = { ...(S.imageModelsMeta || {}), activeModel: res.activeModel };
+            renderFsImageModelSeg(res.activeModel);
+          }
+          renderImageModelsSection();
+          renderRoutingPreview();
+          flash(model === 'auto' ? 'Modèle d’images IA : Auto (par effort)' : `Modèle d’images IA : ${model}${res?.syncedToAccount ? ' (synchro compte FS)' : ''}`, 'modelsToast');
+          void poll();
+        } catch (err) {
+          S.imageModelPreference = prevPref;
+          renderImageModelsSection();
+          renderRoutingPreview();
+          flash(err.message, 'modelsToast', true);
+        }
+        return;
+      }
+
+      const mxRow = e.target.closest('[data-matrix-cat]');
+      if (mxRow && !e.target.closest('.matrix-compact-detail, .matrix-detail-row')) {
+        const cid = mxRow.dataset.matrixCat;
+        if (expandedMatrixCats.has(cid)) expandedMatrixCats.delete(cid); else expandedMatrixCats.add(cid);
+        renderRoutingMatrix();
+        return;
+      }
     });
 
     function renderUpdateAndChats() {
@@ -5684,12 +6279,12 @@
         }
       }
       if ($('updateVerTag')) {
-        $('updateVerTag').textContent = `v${upd?.localVersion || '2.6.0'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
+        $('updateVerTag').textContent = `v${upd?.localVersion || '2.10.0'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
       }
       if ($('updateStatusLine') && upd) {
         $('updateStatusLine').textContent = avail
           ? `Nouvelle version prête sur GitHub (${upd.remoteSha || 'main'}) : ${upd.commitMessage || 'clique sur Mettre à jour'}.`
-          : (upd.ok ? `À jour (v${upd.localVersion || '2.6.0'}${upd.remoteSha ? ' · ' + upd.remoteSha : ''}) — vérification auto toutes les heures.` : `Dernière vérification impossible : ${upd.error || 'hors ligne'}`);
+          : (upd.ok ? `À jour (v${upd.localVersion || '2.10.0'}${upd.remoteSha ? ' · ' + upd.remoteSha : ''}) — vérification auto toutes les heures.` : `Dernière vérification impossible : ${upd.error || 'hors ligne'}`);
       }
       const listEl = $('directChatsList');
       if (listEl) {

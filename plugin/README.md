@@ -1,4 +1,4 @@
-# France Student [ATG] (`fs-atg` v2.9.4)
+# France Student [ATG] (`fs-atg` v2.10.0)
 
 Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js à rendu *Liquid Glass* par défaut, avec option mat épuré, **Auto-Updater GitHub** intégré et **Computer Use autonome**).
 
@@ -11,6 +11,13 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
 </div>
 
 ---
+
+## Nouveautés v2.10.0
+
+- **Routage 12 catégories piloté par l’effort de raisonnement (`Auto` / `Standard` / `Approfondi` / `Maximum`)** : `Maximum` démarre toujours au **#1 meilleur modèle** de la catégorie et cascade du meilleur au moins bon (jusqu’à 15 modèles) ; `Approfondi` démarre au meilleur modèle équilibré économe ; `Standard` démarre sur les modèles légers / Mistral 0 % ; `Auto` choisit l’effort selon la demande et applique le même classement.
+- **Test IA aligné sur l’effort actif** : l’analyse de disponibilité suit exactement l’ordre du mode sélectionné (`Fort → Léger` en Max/Auto, `Équilibré → Léger` en Approfondi, `Léger → Éco` en Standard) avec **Mistral 0 % strictement séparé**.
+- **Modèles officiels de génération d’images IA (Swagger live)** : découverte automatique via `GET /v3/api-docs` (`gpt-image-2.6-sunburst`, `gpt-image-2.6-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare`, `gpt-image-2`), routage par effort et synchronisation `/user/instructions`.
+- **Refonte visuelle sans dégradés « IA »** : palette sombre haute précision, aperçu live du routage sous le sélecteur de raisonnement, déclencheur **Images IA**, tarifs/spécialités sur les cartes modèles et **Matrice de routage interactive (12 catégories)** intégrée à l’onglet **Modèles**.
 
 ## Nouveautés majeures (v2.6.0)
 
