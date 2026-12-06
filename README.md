@@ -6,18 +6,18 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.8.0)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.9.2)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
-  Mises à jour GitHub automatiques, Mistral hors-quota (0 % budget) séparé pour les tâches simples &amp; recherches, économie de quota poussée (compaction 45 %, outils compacts), Computer Use autonome et panneau <em>Liquid Glass</em>.
+  Mises à jour GitHub automatiques, Auth.js v5, jauge d’estimation du quota FS liée au modèle choisi, Raisonnement Auto, Hub MCP compatible France Student Cloud (<code>/mcp/servers</code>), anti-spam conversations et Mistral hors-quota (0 %).
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.8.0-2563eb?style=flat-square" alt="Version 2.8.0"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.9.2-2563eb?style=flat-square" alt="Version 2.9.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-18%20outils%20natifs-475569?style=flat-square" alt="18 outils MCP natifs"></a>
+  <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-19%20outils%20natifs-475569?style=flat-square" alt="19 outils MCP natifs"></a>
 </p>
 
 ---
@@ -31,6 +31,19 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
 
 ---
+
+## Nouveautés v2.9.0 → v2.9.2
+
+1. **Anti-spam conversations France Student (v2.9.2)** :
+   - Suppression automatique (`DELETE /chats/{id}`) des conversations orphelines créées par un essai raté/refusé lors d’un fallback, sans jamais toucher aux sessions persistantes existantes.
+   - Cascade de repli plafonnée à **3 modèles max**, réutilisation d’**une seule conversation** en Plan B (`parts`), et règle `AGENTS.md` imposant **1 seul appel `fs_delegate` par demande**.
+2. **Panneau épuré, Raisonnement `Auto` & Jauge liée au modèle choisi (v2.9.1)** :
+   - Suppression de la zone de saisie redondante et des boutons `Live` superflus ; ajout du bouton **Auto** sur le sélecteur de raisonnement (`Auto | Standard | Approfondi | Maximum`).
+   - La barre d’estimation du quota FS après exécution (`0,2 % / tour`, `0 %` sur Ministral) est liée au modèle choisi et attend le choix du modèle en mode `Auto`.
+3. **Hub MCP compatible France Student Cloud (`/mcp/servers`) (v2.9.1)** :
+   - Enregistrement de `fs_mcp_hub` dans `mcp_server.mjs`, `MCP_TOOL_CATALOG` et le panneau **Réglages → Essentiel** (ajout, suppression et synchronisation **Hub → France Student Cloud** pour que les modèles FS utilisent nativement vos serveurs MCP HTTP/SSE).
+4. **Auth.js v5 & Économies quota Antigravity (v2.9.0)** :
+   - Support complet `__Secure-authjs.session-token` (chunked `.0/.1`), en-tête `francestudent-client-version`, règle `AGENTS.md` réduite de **75 %**, cache lecture ciblé **120 s**, `fitToolOutputs` `8 Ko / 24 Ko` et suppression des faux refus GPT-6.2 Sol/Luna.
 
 ## Nouveautés v2.8.0
 
