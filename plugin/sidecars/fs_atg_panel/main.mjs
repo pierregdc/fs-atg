@@ -109,6 +109,7 @@ import {
   ensureChromeBridgeServer,
   executeChromeAction,
   getChromeBridgeStatus,
+  stopChromeBridgeServer,
 } from '../../chrome_bridge.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1049,6 +1050,7 @@ app.api('/api/state', async () => {
     canvasEnabled: state.canvasMode !== 'off',
     deepThinkingEnabled: state.deepThinkingEnabled !== false,
     mediaToolsEnabled: state.mediaToolsEnabled !== false,
+    chromeExtensionEnabled: Boolean(state.chromeExtensionEnabled),
     thinkingSummary: getThinkingSnapshot(),
     webSearchMode: normalizeTriggerMode(state.webSearchMode ?? (state.enableWebSearch === false ? 'off' : 'auto'), 'auto'),
     canvasMode: normalizeTriggerMode(state.canvasMode ?? 'auto', 'auto'),
@@ -1296,6 +1298,11 @@ app.api('/api/settings', (data) => {
   }
   if (typeof data.mediaToolsEnabled === 'boolean') {
     state.mediaToolsEnabled = data.mediaToolsEnabled;
+  }
+  if (typeof data.chromeExtensionEnabled === 'boolean') {
+    state.chromeExtensionEnabled = data.chromeExtensionEnabled;
+    if (state.chromeExtensionEnabled) void ensureChromeBridgeServer();
+    else stopChromeBridgeServer();
   }
   if (typeof data.opusEconomyGuard === 'boolean') {
     state.opusEconomyGuard = data.opusEconomyGuard;
@@ -1725,12 +1732,24 @@ app.api('/api/mcp-hub', async (data) => {
   return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
 });
 
-app.api('/api/chrome/status', async () => await getChromeBridgeStatus(), 'GET');
+app.api('/api/chrome/status', async () => {
+  state = loadState();
+  const enabled = Boolean(state.chromeExtensionEnabled);
+  if (!enabled) {
+    return await executeChromeAction({ action: 'status' }, { chromeExtensionEnabled: false });
+  }
+  await ensureChromeBridgeServer();
+  const st = await getChromeBridgeStatus();
+  return { ...st, enabled: true };
+}, 'GET');
 
 app.api('/api/chrome/exec', async (data) => {
   state = loadState();
+  const enabled = Boolean(state.chromeExtensionEnabled);
+  if (enabled) await ensureChromeBridgeServer();
   return await executeChromeAction(data || {}, {
     permissionMode: state.permissionMode || 'acceptEdits',
+    chromeExtensionEnabled: enabled,
   });
 });
 
@@ -1967,6 +1986,6 @@ const runSilentUpdateCheck = async () => {
 setTimeout(runSilentUpdateCheck, 2_000).unref?.();
 setInterval(runSilentUpdateCheck, 30 * 60_000).unref?.();
 
-void ensureChromeBridgeServer();
+if (loadState().chromeExtensionEnabled) void ensureChromeBridgeServer();
 logEvent('info', 'panel', 'panel.started', `Panneau latéral France Student [ATG] v${CONNECTOR_VERSION} démarré.`);
 app.run();

@@ -423,11 +423,25 @@ export async function getChromeBridgeStatus({ port = serverPort } = {}) {
   }
 }
 
-export async function executeChromeAction(params = {}, { permissionMode = 'acceptEdits', port = serverPort } = {}) {
+export async function executeChromeAction(params = {}, { permissionMode = 'acceptEdits', chromeExtensionEnabled = true, port = serverPort } = {}) {
   serverPort = port;
   const action = String(params?.action || 'status').trim().toLowerCase();
   if (!CHROME_ACTIONS.includes(action)) {
     throw new Error(`Action fs_chrome inconnue : « ${action} ». Actions : ${CHROME_ACTIONS.join(', ')}.`);
+  }
+
+  if (chromeExtensionEnabled === false) {
+    if (action === 'status') {
+      return {
+        ok: true,
+        enabled: false,
+        connected: false,
+        port: serverPort,
+        zipAvailable: existsSync(CHROME_EXTENSION_ZIP_PATH),
+        message: 'Extension Chrome optionnelle désactivée (module non obligatoire). Active-la dans Réglages → Extension Chrome et télécharge le .zip pour l’utiliser.',
+      };
+    }
+    throw new Error('Extension Chrome optionnelle désactivée. Active « Extension Chrome (fs_chrome) » dans Réglages → Essentiel puis télécharge le .zip.');
   }
 
   if (permissionMode === 'plan' && CHROME_WRITE_ACTIONS.includes(action)) {

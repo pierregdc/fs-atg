@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.11.0)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.11.1)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.11.0-2563eb?style=flat-square" alt="Version 2.11.0"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.11.1-2563eb?style=flat-square" alt="Version 2.11.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-20%20outils%20natifs-475569?style=flat-square" alt="20 outils MCP natifs"></a>

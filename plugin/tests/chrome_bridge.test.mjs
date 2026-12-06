@@ -13,7 +13,7 @@ import {
   getChromeBridgeStatus,
   stopChromeBridgeServer,
 } from '../chrome_bridge.mjs';
-import { MCP_TOOL_CATALOG } from '../fs_core.mjs';
+import { DEFAULT_STATE, MCP_TOOL_CATALOG } from '../fs_core.mjs';
 
 const PLUGIN_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const REPO_DIR = join(PLUGIN_DIR, '..');
@@ -41,9 +41,17 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
   assert.match(html, /id="chromeExtDownloadBtn"/);
   assert.match(html, /\/api\/chrome\/download/);
 
-  // 3. Blocage strict des actions d'écriture en mode Lecture seule (plan)
+  // 3. Optionnel par défaut (chromeExtensionEnabled === false) & blocage écriture en mode plan
+  assert.equal(DEFAULT_STATE.chromeExtensionEnabled, false);
+  const disabledStatus = await executeChromeAction({ action: 'status' }, { chromeExtensionEnabled: false });
+  assert.equal(disabledStatus.ok, true);
+  assert.equal(disabledStatus.enabled, false);
   await assert.rejects(
-    () => executeChromeAction({ action: 'click', ref: 1 }, { permissionMode: 'plan' }),
+    () => executeChromeAction({ action: 'read' }, { chromeExtensionEnabled: false }),
+    /optionnelle désactivée/i,
+  );
+  await assert.rejects(
+    () => executeChromeAction({ action: 'click', ref: 1 }, { permissionMode: 'plan', chromeExtensionEnabled: true }),
     /Lecture seule \(plan\)/i,
   );
 

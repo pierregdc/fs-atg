@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.11.0';
+export const CONNECTOR_VERSION = '2.11.1';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
@@ -912,6 +912,7 @@ export const DEFAULT_STATE = {
   liveComputerMode: false,
   deepThinkingEnabled: true,
   mediaToolsEnabled: true,
+  chromeExtensionEnabled: false,
   enableWebSearch: true,
   webSearchMode: 'auto',
   canvasMode: 'auto',

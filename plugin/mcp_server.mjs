@@ -1617,13 +1617,18 @@ server.registerTool('fs_chrome', {
   },
 }, async (params) => {
   const st = loadState();
+  const enabled = Boolean(st.chromeExtensionEnabled);
+  if (enabled) await ensureChromeBridgeServer();
   const res = await executeChromeAction(params, {
     permissionMode: st.permissionMode || 'acceptEdits',
+    chromeExtensionEnabled: enabled,
   });
   return asCompactText(res);
 });
 
-void ensureChromeBridgeServer();
+if (loadState().chromeExtensionEnabled) {
+  void ensureChromeBridgeServer();
+}
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
