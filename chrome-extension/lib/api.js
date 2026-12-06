@@ -245,9 +245,17 @@ export async function cancelStream(chatId) {
 /** Ouvre un flux SSE (nouveau chat si chatId absent). `body` suit ChatCreateDto / ChatMessageRequestDto. */
 export async function chatStream(chatId, body, signal) {
   const path = chatId ? `/chats/${encodeURIComponent(chatId)}` : "/chats/stream";
+  const hasTools = Array.isArray(body?.clientTools) && body.clientTools.length > 0;
   return raw(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...(hasTools ? {
+        "francestudent-client-platform": "cli",
+        "francestudent-client-version": "74ea860",
+      } : {}),
+    },
     body: JSON.stringify(body),
     signal,
   });
@@ -333,7 +341,7 @@ export async function syncInstructionBlock(block /* string | null */) {
 export async function ensureOriginRule() {
   try {
     await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: [1, 2],
+      removeRuleIds: [1, 2, 3],
       addRules: [{
         id: 2,
         priority: 1,
@@ -344,6 +352,11 @@ export async function ensureOriginRule() {
         priority: 1,
         action: { type: "modifyHeaders", requestHeaders: [{ header: "Origin", operation: "set", value: WEB_ORIGIN }] },
         condition: { urlFilter: "||api.francestudent.org/", resourceTypes: ["xmlhttprequest"], initiatorDomains: [chrome.runtime.id] },
+      }, {
+        id: 3,
+        priority: 1,
+        action: { type: "modifyHeaders", requestHeaders: [{ header: "Origin", operation: "set", value: WEB_ORIGIN }] },
+        condition: { urlFilter: "||api.francestudent.ai/", resourceTypes: ["xmlhttprequest"], initiatorDomains: [chrome.runtime.id] },
       }],
     });
   } catch (_) { /* non bloquant */ }

@@ -50,6 +50,7 @@
   ],
   "host_permissions": [
     "https://api.francestudent.org/*",
+    "https://api.francestudent.ai/*",
     "https://ia.francestudent.org/*",
     "http://127.0.0.1/*",
     "<all_urls>"
