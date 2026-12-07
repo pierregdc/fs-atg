@@ -24,6 +24,9 @@ import {
   DEFAULT_MAX_FALLBACK_MODELS,
   clearGlobalCooldown,
   testModelsAvailability,
+  QUOTA_STRATEGIES,
+  QUOTA_STRATEGY_META,
+  normalizeQuotaStrategy,
 } from '../fs_core.mjs';
 import { MCP_HUB_ACTIONS, executeMcpHubAction } from '../mcp_hub.mjs';
 import {
@@ -611,4 +614,41 @@ test('v2.9.3 bouton Test IA : envoie "yo" dans 1 seule conversation partagée pu
   assert.match(html, /id="quickTestAiBtn"/);
   assert.match(html, /id="modelTestBar"/);
   assert.match(html, /\/api\/models\/test/);
+});
+
+test('v2.12.0 stratégie quotas (Priorité FS / Mix / FS seul) + aperçu de gain au maintien', () => {
+  assert.deepEqual([...QUOTA_STRATEGIES], ['fs_priority', 'balanced', 'fs_only']);
+  assert.equal(DEFAULT_STATE.quotaStrategy, 'fs_priority');
+  assert.equal(normalizeQuotaStrategy('mix'), 'balanced');
+  assert.equal(normalizeQuotaStrategy('fs-only'), 'fs_only');
+  assert.equal(normalizeQuotaStrategy('unknown'), 'fs_priority');
+
+  for (const id of QUOTA_STRATEGIES) {
+    const m = QUOTA_STRATEGY_META[id];
+    assert.ok(m && m.agGainPctLabel && m.agGainPerTaskLabel && m.fsCostPerTaskLabel);
+    assert.equal(m.agSharePct + m.fsSharePct, 100);
+  }
+  assert.ok(QUOTA_STRATEGY_META.fs_only.fsSharePct > QUOTA_STRATEGY_META.fs_priority.fsSharePct);
+  assert.ok(QUOTA_STRATEGY_META.fs_priority.fsSharePct > QUOTA_STRATEGY_META.balanced.fsSharePct);
+
+  const prevRule = readFileSync(RULES_PATH, 'utf-8');
+  try {
+    for (const strat of QUOTA_STRATEGIES) {
+      syncAgentsRule(true, 'acceptEdits', strat);
+      const txt = readFileSync(RULES_PATH, 'utf-8');
+      assert.ok(txt.length <= 2200, `AGENTS.md trop long en mode ${strat} (${txt.length})`);
+      assert.match(txt, /SEUL.*fs_delegate/i);
+      assert.ok(txt.includes(strat), `AGENTS.md doit mentionner ${strat}`);
+    }
+  } finally {
+    writeFileSync(RULES_PATH, prevRule, 'utf-8');
+  }
+
+  const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
+  assert.match(html, /id="quotaStrategySeg"/);
+  assert.match(html, /data-strategy="fs_priority"/);
+  assert.match(html, /data-strategy="balanced"/);
+  assert.match(html, /data-strategy="fs_only"/);
+  assert.match(html, /id="strategyHoldPopover"/);
+  assert.match(html, /showStrategyHoldPopover/);
 });

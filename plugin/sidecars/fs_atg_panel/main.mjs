@@ -11,6 +11,8 @@ import {
   FULL_CASCADE_MAX_FALLBACK_MODELS,
   MCP_TOOL_CATALOG,
   MODEL_POLICIES,
+  QUOTA_STRATEGIES,
+  QUOTA_STRATEGY_META,
   REASONING_EFFORTS,
   TRIGGER_MODES,
   acquireGlobalSlot,
@@ -42,6 +44,7 @@ import {
   loadState,
   modelSupportsClientTools,
   normalizeProviderTokenUsage,
+  normalizeQuotaStrategy,
   normalizeReasoningEffort,
   normalizeTriggerMode,
   orderModelsForAvailabilityTest,
@@ -1086,6 +1089,8 @@ app.api('/api/state', async () => {
     undoEntries: wsRoot ? listUndoEntries(wsRoot, 15) : [],
     projectMemory: getProjectMemory(wsRoot),
     autoDelegate: state.autoDelegate !== false,
+    quotaStrategy: normalizeQuotaStrategy(state.quotaStrategy, 'fs_priority'),
+    quotaStrategiesMeta: QUOTA_STRATEGY_META,
     maxParallel: state.maxParallel,
     showReasoning: state.showReasoning !== false,
     reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'standard'),
@@ -1250,6 +1255,9 @@ app.api('/api/settings', (data) => {
   if (typeof data.autoDelegate === 'boolean') {
     state.autoDelegate = data.autoDelegate;
   }
+  if (typeof data.quotaStrategy === 'string' && QUOTA_STRATEGIES.includes(normalizeQuotaStrategy(data.quotaStrategy, ''))) {
+    state.quotaStrategy = normalizeQuotaStrategy(data.quotaStrategy, 'fs_priority');
+  }
   if (PERMISSION_MODES.includes(data.permissionMode)) {
     state.permissionMode = data.permissionMode;
   }
@@ -1357,10 +1365,14 @@ app.api('/api/settings', (data) => {
     };
   }
   saveState(state);
+  if (typeof data.quotaStrategy === 'string' || typeof data.autoDelegate === 'boolean' || typeof data.permissionMode === 'string') {
+    try { syncAgentsRule(state.autoDelegate !== false, state.permissionMode, state.quotaStrategy); } catch { /* ignore */ }
+  }
   pump();
   return {
     ok: true,
     autoDelegate: state.autoDelegate !== false,
+    quotaStrategy: normalizeQuotaStrategy(state.quotaStrategy, 'fs_priority'),
     permissionMode: state.permissionMode || 'acceptEdits',
     modelPolicies: state.modelPolicies || {},
     blockedModels: state.blockedModels || [],

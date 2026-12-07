@@ -1362,6 +1362,30 @@
     .test-badge.ok { background: rgba(48, 209, 88, 0.16); color: var(--fs-ok); }
     .test-badge.ko { background: rgba(255, 69, 58, 0.16); color: #FF6961; }
     .test-badge.run { background: rgba(10, 132, 255, 0.18); color: #64B5FF; }
+    .strategy-box { margin-top: 9px; }
+    .strategy-hold-pop {
+      position: fixed; z-index: 1005; width: min(310px, calc(100vw - 24px));
+      padding: 10px 12px; border-radius: 12px;
+      background: #141822; border: 1px solid #2A3347;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+      color: var(--fs-fg); font-size: 11px; line-height: 1.45;
+      pointer-events: none;
+    }
+    .strategy-hold-pop[hidden] { display: none; }
+    .strat-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .strat-pop-title { font-weight: 700; font-size: 11.5px; color: var(--fs-fg); }
+    .strat-gain-pill {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: var(--fs-pill);
+      background: rgba(48, 209, 88, 0.16); color: var(--fs-ok); white-space: nowrap;
+    }
+    .strat-metrics { display: flex; flex-direction: column; gap: 3px; margin: 6px 0; font-size: 10.5px; color: var(--fs-muted); }
+    .strat-metrics strong { color: var(--fs-fg); }
+    .strat-split-wrap { margin: 7px 0 5px; }
+    .strat-split-lbl { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--fs-faint); margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+    .strat-split-bar { display: flex; height: 6px; border-radius: var(--fs-pill); overflow: hidden; background: rgba(255, 255, 255, 0.07); }
+    .strat-split-fs { background: #0A84FF; height: 100%; }
+    .strat-split-ag { background: #30D158; height: 100%; }
+    .strat-pop-desc { font-size: 10px; color: var(--fs-muted); margin-top: 5px; }
     .mem-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; max-height: 150px; overflow-y: auto; }
     .mem-item {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -1795,7 +1819,7 @@
         <div class="brand">
           <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.11.1</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.12.0</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -1998,6 +2022,24 @@
           <div class="routing-preview-grid" id="routingPreviewGrid"></div>
         </div>
       </div>
+      <div class="strategy-box">
+        <div class="perm-top">
+          <span>Stratégie quotas</span>
+          <span id="quotaStrategyTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Maintenir pour voir le gain</span>
+        </div>
+        <div class="seg-3" id="quotaStrategySeg" role="group" aria-label="Stratégie d’utilisation des quotas France Student vs Antigravity">
+          <button type="button" data-strategy="fs_priority" class="on" title="Maintiens appuyé pour voir l’estimation de gain">
+            <span>Priorité FS</span>
+          </button>
+          <button type="button" data-strategy="balanced" title="Maintiens appuyé pour voir l’estimation de gain">
+            <span>Mix</span>
+          </button>
+          <button type="button" data-strategy="fs_only" title="Maintiens appuyé pour voir l’estimation de gain">
+            <span>FS seul</span>
+          </button>
+        </div>
+      </div>
+      <div id="strategyHoldPopover" class="strategy-hold-pop" role="tooltip" hidden></div>
       <div id="approvalBox" class="approval-box" hidden></div>
       <div class="actions" style="margin-top:9px">
         <button type="button" class="btn ghost sm" id="newSessionQuickBtn" title="Repartir sur une nouvelle session propre">Nouvelle session</button>
@@ -2404,7 +2446,7 @@
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.11.1</span>
+          <span class="hchip" id="updateVerTag">v2.12.0</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
@@ -2679,7 +2721,7 @@
     /* =====================================================================
      * Dynamic Island / visionOS Liquid Spring Pill & Crossfade Engine
      * ===================================================================== */
-    const LIQUID_PILL_SELECTOR = '.tabs, #heroProfileSeg, #settingsProfileSeg, #fsGptReasoningSeg, #fsPromptCompSeg, #fsImageModelSeg, #screenPickerSeg, #autoDelegateSeg, #settingsAutoSeg, #permSeg, #reasoningSeg, #webSearchSeg, #canvasSeg, #imageGenSeg, #modelsSubSeg, #matrixEffortSeg, #cutoffPresets, #tierRow, #settingsSubSeg, #mode, #logFilterSeg, .policy-seg';
+    const LIQUID_PILL_SELECTOR = '.tabs, #heroProfileSeg, #settingsProfileSeg, #fsGptReasoningSeg, #fsPromptCompSeg, #fsImageModelSeg, #screenPickerSeg, #autoDelegateSeg, #settingsAutoSeg, #permSeg, #reasoningSeg, #quotaStrategySeg, #webSearchSeg, #canvasSeg, #imageGenSeg, #modelsSubSeg, #matrixEffortSeg, #cutoffPresets, #tierRow, #settingsSubSeg, #mode, #logFilterSeg, .policy-seg';
     const pillTimers = new WeakMap();
     const pillLastRect = new WeakMap();
 
@@ -4158,6 +4200,13 @@
       document.querySelectorAll('#reasoningSeg button').forEach((b) => b.classList.toggle('on', b.dataset.effort === effort));
       syncLiquidPill($('reasoningSeg'), { animate: false });
       $('reasoningTag').textContent = reasoningLabel(effort);
+      const qStrat = S.quotaStrategy || 'fs_priority';
+      document.querySelectorAll('#quotaStrategySeg button').forEach((b) => b.classList.toggle('on', b.dataset.strategy === qStrat));
+      syncLiquidPill($('quotaStrategySeg'), { animate: false });
+      if ($('quotaStrategyTag')) {
+        const meta = getQuotaStrategyMeta(qStrat);
+        $('quotaStrategyTag').textContent = `${meta.agGainPerTaskLabel.split(' ')[0]} ${meta.agGainPerTaskLabel.split(' ')[1] || ''} ${meta.agGainPerTaskLabel.split(' ')[2] || ''} AG · Maintenir`;
+      }
       const wsMode = S.webSearchMode || 'auto';
       const cvMode = S.canvasMode || 'on';
       const igMode = S.imageGenMode || 'auto';
@@ -5067,6 +5116,115 @@
       });
     }
     bindOptimisticSeg('#permSeg', 'perm', 'permissionMode', 'permissionMode', 'Permissions');
+    const QUOTA_STRATEGY_FALLBACK_META = {
+      fs_priority: {
+        label: 'Priorité FS',
+        title: 'Utiliser en priorité mes quotas France Student',
+        agGainPctLabel: '~65 à 80 % de quota AG économisé',
+        agGainPerTaskLabel: '+3 à 5 % de quota AG préservé / tâche',
+        fsCostPerTaskLabel: '~0,6 à 1,4 % de quota FS / tâche (0 % sur Mistral)',
+        agSharePct: 20,
+        fsSharePct: 80,
+        summary: 'Délègue le code, debug, refactor et analyses à France Student en priorité ; Antigravity garde les micro-réponses (≤ 3 lignes) et outils natifs.',
+      },
+      balanced: {
+        label: 'Mix',
+        title: 'Utiliser un mix France Student + Antigravity',
+        agGainPctLabel: '~35 à 50 % de quota AG économisé',
+        agGainPerTaskLabel: '+2 à 3 % de quota AG préservé / tâche',
+        fsCostPerTaskLabel: '~0,2 à 0,8 % de quota FS / tâche (−40 % conso FS)',
+        agSharePct: 50,
+        fsSharePct: 50,
+        summary: 'Antigravity gère les petites retouches (≤ 20 lignes) et questions rapides ; France Student prend les tâches moyennes/lourdes et multi-fichiers.',
+      },
+      fs_only: {
+        label: 'FS seul',
+        title: 'Utiliser uniquement France Student (très peu Antigravity)',
+        agGainPctLabel: '~85 à 95 % de quota AG économisé',
+        agGainPerTaskLabel: '+6 à 9 % de quota AG préservé / grosse tâche',
+        fsCostPerTaskLabel: '~0,8 à 2,0 % de quota FS / tâche (0 % sur Mistral)',
+        agSharePct: 8,
+        fsSharePct: 92,
+        summary: 'Antigravity agit en simple relais 1-appel (zéro lecture/édition native, réponse ultra-courte 1-3 lignes, bascule Mistral 0 % à 0 % de quota FS).',
+      },
+    };
+    function getQuotaStrategyMeta(id) {
+      return (S.quotaStrategiesMeta && S.quotaStrategiesMeta[id]) || QUOTA_STRATEGY_FALLBACK_META[id] || QUOTA_STRATEGY_FALLBACK_META.fs_priority;
+    }
+    let strategyHoldTimer = null;
+    let strategyHoldShown = false;
+    function showStrategyHoldPopover(strategyId, anchorEl) {
+      const pop = $('strategyHoldPopover');
+      if (!pop || !anchorEl) return;
+      const m = getQuotaStrategyMeta(strategyId);
+      pop.innerHTML = `
+        <div class="strat-pop-head">
+          <span class="strat-pop-title">${esc(m.title)}</span>
+          <span class="strat-gain-pill">${esc(m.agGainPerTaskLabel.replace(/ de quota AG préservé/i, ' AG'))}</span>
+        </div>
+        <div class="strat-metrics">
+          <div>Gain Antigravity : <strong>${esc(m.agGainPctLabel)}</strong></div>
+          <div>Par tâche : <strong>${esc(m.agGainPerTaskLabel)}</strong></div>
+          <div>Coût France Student : <strong>${esc(m.fsCostPerTaskLabel)}</strong></div>
+        </div>
+        <div class="strat-split-wrap">
+          <div class="strat-split-lbl"><span>France Student ${m.fsSharePct} %</span><span>Antigravity ${m.agSharePct} %</span></div>
+          <div class="strat-split-bar"><div class="strat-split-fs" style="width:${m.fsSharePct}%"></div><div class="strat-split-ag" style="width:${m.agSharePct}%"></div></div>
+        </div>
+        <div class="strat-pop-desc">${esc(m.summary)}</div>
+      `;
+      pop.hidden = false;
+      const rect = anchorEl.getBoundingClientRect();
+      const popRect = pop.getBoundingClientRect();
+      const left = Math.max(10, Math.min(window.innerWidth - popRect.width - 10, rect.left + rect.width / 2 - popRect.width / 2));
+      const top = rect.top - popRect.height - 10 >= 8 ? rect.top - popRect.height - 10 : Math.min(window.innerHeight - popRect.height - 10, rect.bottom + 8);
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+      strategyHoldShown = true;
+    }
+    function hideStrategyHoldPopover() {
+      clearTimeout(strategyHoldTimer);
+      strategyHoldTimer = null;
+      const pop = $('strategyHoldPopover');
+      if (pop) pop.hidden = true;
+    }
+    bindOptimisticSeg('#quotaStrategySeg', 'strategy', 'quotaStrategy', 'quotaStrategy', 'Stratégie quotas', (b) => {
+      const m = getQuotaStrategyMeta(b.dataset.strategy);
+      if ($('quotaStrategyTag')) $('quotaStrategyTag').textContent = `${m.agGainPerTaskLabel.split(' ').slice(0, 3).join(' ')} AG · Maintenir`;
+    });
+    document.querySelectorAll('#quotaStrategySeg button').forEach((btn) => {
+      const origClick = btn.onclick;
+      btn.onclick = (ev) => {
+        if (strategyHoldShown) {
+          strategyHoldShown = false;
+          ev?.preventDefault?.();
+          return;
+        }
+        return origClick?.(ev);
+      };
+      btn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        strategyHoldShown = false;
+        clearTimeout(strategyHoldTimer);
+        strategyHoldTimer = setTimeout(() => showStrategyHoldPopover(btn.dataset.strategy, btn), 210);
+      });
+      const release = () => {
+        clearTimeout(strategyHoldTimer);
+        strategyHoldTimer = null;
+        if (strategyHoldShown) {
+          hideStrategyHoldPopover();
+          setTimeout(() => { strategyHoldShown = false; }, 120);
+        }
+      };
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('pointercancel', release);
+      btn.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        showStrategyHoldPopover(btn.dataset.strategy, btn);
+        setTimeout(hideStrategyHoldPopover, 3500);
+      });
+    });
     bindOptimisticSeg('#reasoningSeg', 'effort', 'reasoningEffort', 'reasoningEffort', 'Raisonnement', (b) => {
       const eff = b.dataset.effort;
       $('reasoningTag').textContent = reasoningLabel(eff);
@@ -6378,7 +6536,7 @@
         }
       }
       if ($('updateVerTag')) {
-        $('updateVerTag').textContent = `v${upd?.localVersion || '2.11.1'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
+        $('updateVerTag').textContent = `v${upd?.localVersion || '2.12.0'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
       }
       if ($('updateStatusLine') && upd) {
         $('updateStatusLine').textContent = avail

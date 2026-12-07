@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.11.1';
+export const CONNECTOR_VERSION = '2.12.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
@@ -913,6 +913,7 @@ export const DEFAULT_STATE = {
   deepThinkingEnabled: true,
   mediaToolsEnabled: true,
   chromeExtensionEnabled: false,
+  quotaStrategy: 'fs_priority',
   enableWebSearch: true,
   webSearchMode: 'auto',
   canvasMode: 'auto',
@@ -1190,34 +1191,92 @@ export function estimateFsQuotaAfter({
   };
 }
 
-/** Keeps rules/AGENTS.md synchronized with Auto/Manual & permission mode in the UI (compact to save Antigravity input tokens). */
-export function syncAgentsRule(autoDelegate = true, permissionMode = null) {
+export const QUOTA_STRATEGIES = Object.freeze(['fs_priority', 'balanced', 'fs_only']);
+
+export function normalizeQuotaStrategy(val, fallback = 'fs_priority') {
+  const v = String(val ?? '').trim().toLowerCase();
+  if (v === 'fs_priority' || v === 'priority' || v === 'fs-priority') return 'fs_priority';
+  if (v === 'balanced' || v === 'mix' || v === 'hybrid') return 'balanced';
+  if (v === 'fs_only' || v === 'fs-only' || v === 'only' || v === 'strict_fs') return 'fs_only';
+  return QUOTA_STRATEGIES.includes(fallback) ? fallback : 'fs_priority';
+}
+
+export const QUOTA_STRATEGY_META = Object.freeze({
+  fs_priority: Object.freeze({
+    id: 'fs_priority',
+    label: 'Priorité FS',
+    title: 'Utiliser en priorité mes quotas France Student',
+    agGainPctLabel: '~65 à 80 % de quota AG économisé',
+    agGainPerTaskLabel: '+3 à 5 % de quota AG préservé / tâche',
+    fsCostPerTaskLabel: '~0,6 à 1,4 % de quota FS / tâche (0 % sur Mistral)',
+    agSharePct: 20,
+    fsSharePct: 80,
+    summary: 'Délègue le code, debug, refactor et analyses à France Student en priorité ; Antigravity garde les micro-réponses (≤ 3 lignes) et outils natifs.',
+  }),
+  balanced: Object.freeze({
+    id: 'balanced',
+    label: 'Mix',
+    title: 'Utiliser un mix France Student + Antigravity',
+    agGainPctLabel: '~35 à 50 % de quota AG économisé',
+    agGainPerTaskLabel: '+2 à 3 % de quota AG préservé / tâche',
+    fsCostPerTaskLabel: '~0,2 à 0,8 % de quota FS / tâche (−40 % conso FS)',
+    agSharePct: 50,
+    fsSharePct: 50,
+    summary: 'Antigravity gère les petites retouches (≤ 20 lignes) et questions rapides ; France Student prend les tâches moyennes/lourdes et multi-fichiers.',
+  }),
+  fs_only: Object.freeze({
+    id: 'fs_only',
+    label: 'FS seul',
+    title: 'Utiliser uniquement France Student (très peu Antigravity)',
+    agGainPctLabel: '~85 à 95 % de quota AG économisé',
+    agGainPerTaskLabel: '+6 à 9 % de quota AG préservé / grosse tâche',
+    fsCostPerTaskLabel: '~0,8 à 2,0 % de quota FS / tâche (0 % sur Mistral)',
+    agSharePct: 8,
+    fsSharePct: 92,
+    summary: 'Antigravity agit en simple relais 1-appel (zéro lecture/édition native, réponse ultra-courte 1-3 lignes, bascule Mistral 0 % à 0 % de quota FS).',
+  }),
+});
+
+/** Keeps rules/AGENTS.md synchronized with Auto/Manual, permission mode & quota strategy (compact to save Antigravity input tokens). */
+export function syncAgentsRule(autoDelegate = true, permissionMode = null, quotaStrategy = null) {
   const auto = Boolean(autoDelegate);
   const st = loadState();
   const effectivePerm = PERMISSION_MODES.includes(permissionMode)
     ? permissionMode
     : (st.permissionMode || 'acceptEdits');
+  const strategy = normalizeQuotaStrategy(quotaStrategy ?? st.quotaStrategy, 'fs_priority');
   const writesDirectly = effectivePerm === 'acceptEdits' || effectivePerm === 'full';
+  const waitSec = strategy === 'fs_only' ? 180 : 120;
+  const strategyLine = strategy === 'fs_only'
+    ? 'STRATÉGIE QUOTA (`fs_only` — FS seul / AG minimal) : délègue **SYSTÉMATIQUEMENT** toute demande à un **SEUL** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=180`). N’utilise **JAMAIS** de lecture/édition/commande native avant ou après, et réponds en 1–3 lignes depuis le bilan compact (`filesWritten`, `commandsRun`).'
+    : (strategy === 'balanced'
+      ? 'STRATÉGIE QUOTA (`balanced` — Mix FS + AG) : gère en natif les micro-retouches (≤ 20 lignes) et lectures rapides ; délègue via un **SEUL** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) les créations, refactors, debugs multi-fichiers et analyses longues.'
+      : `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\` · \`fs_priority\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** un **SEUL** \`fs_delegate\` par demande utilisateur (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=${waitSec}\`) — ne découpe jamais une demande en plusieurs appels \`fs_delegate\` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`);
   const header = auto
     ? (writesDirectly
-      ? `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** un **SEUL** \`fs_delegate\` par demande utilisateur (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=120\`) — ne découpe jamais une demande en plusieurs appels \`fs_delegate\` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`
+      ? strategyLine
       : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
     : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think`, ou si l’agent `france-student` est actif.';
+  const exceptionsLine = strategy === 'fs_only'
+    ? '- **Exceptions natives** : uniquement `search_web` ou `browser` si indispensable (aucune lecture/édition de code en natif).'
+    : (strategy === 'balanced'
+      ? '- **Répartition Mix** : natif autorisé pour réponses courtes, questions simples et retouches ≤ 20 lignes ; `fs_delegate` pour le reste.'
+      : '- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.');
   const content = [
     '# France Student [ATG]',
     '',
     header,
     '',
     '- **Routage par raisonnement** : `max` → meilleur modèle par catégorie (`claude-opus-5-5` code/archi/UI/texte, `gpt-6.2-astra` backend/web/API/maths/vision, `gpt-image-2.6-sunburst` images) ; `deep` → meilleur équilibré (`claude-sonnet-5-5` / `gpt-6.2-sol` / `gpt-6.1-terra`, `gpt-image-2.6-flare`) ; `standard` → léger/éco (`gpt-6-luna` / `claude-haiku-5-5` / Mistral 0%) ; `auto` → adaptatif selon complexité.',
-    '- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.',
+    exceptionsLine,
     '- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.',
     `- **Commandes & outils** : \`/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
   writeFileSync(RULES_PATH, content, 'utf-8');
-  logEvent('info', 'core', 'settings.rule_synced', `Règle Antigravity mise à jour : mode ${auto ? 'Automatique' : 'Manuel'} (${effectivePerm}).`, { autoDelegate: auto, permissionMode: effectivePerm });
-  return { autoDelegate: auto, permissionMode: effectivePerm, path: RULES_PATH };
+  logEvent('info', 'core', 'settings.rule_synced', `Règle Antigravity mise à jour : mode ${auto ? 'Automatique' : 'Manuel'} (${effectivePerm}, ${strategy}).`, { autoDelegate: auto, permissionMode: effectivePerm, quotaStrategy: strategy });
+  return { autoDelegate: auto, permissionMode: effectivePerm, quotaStrategy: strategy, path: RULES_PATH };
 }
 
 /** Allows a deployment to keep its credential outside the local JSON state. */

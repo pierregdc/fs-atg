@@ -433,7 +433,8 @@ function mcpCompactView(j, verbose = false) {
     ? j.filesWritten.map(({ path, action, added, removed, undoId }) => ({ path, action, added, removed, ...(undoId ? { undoId } : {}) }))
     : undefined;
   const commandsRun = Array.isArray(j.commandsRun) && j.commandsRun.length ? j.commandsRun : undefined;
-  const maxResponseChars = filesWritten ? 2200 : 6000;
+  const isFsOnly = loadState().quotaStrategy === 'fs_only';
+  const maxResponseChars = filesWritten ? (isFsOnly ? 1400 : 2200) : (isFsOnly ? 4000 : 6000);
   const responseCompacted = rawResponse.length > maxResponseChars;
   const responseText = responseCompacted
     ? `${rawResponse.slice(0, maxResponseChars)}\n… [tronqué pour économiser le quota Antigravity : ${rawResponse.length} car. au total, passe verbose=true pour le détail]`
