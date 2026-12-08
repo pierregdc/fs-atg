@@ -17,7 +17,7 @@
   <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.12.0-2563eb?style=flat-square" alt="Version 2.12.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
-  <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-20%20outils%20natifs-475569?style=flat-square" alt="20 outils MCP natifs"></a>
+  <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-21%20outils%20natifs-475569?style=flat-square" alt="21 outils MCP natifs"></a>
   <a href="docs/ROUTING_MATRIX.md"><img src="https://img.shields.io/badge/Routage-12%20catégories-14b8a6?style=flat-square" alt="Matrice de routage 12 catégories"></a>
 </p>
 
@@ -33,7 +33,14 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 
 ---
 
-## Nouveautés v2.10.0
+## Nouveautés / Mises à jour — Changelog v2.12.0
+
+- **Stratégie de quotas — Bêta** : choisissez **Priorité FS**, **Mix** ou **FS seul** pour ajuster la répartition des tâches entre France Student et Antigravity.
+- **Aperçu des gains au maintien — Bêta** : maintenez une stratégie pour afficher les estimations d'économie de quota Antigravity et de consommation France Student. Ces chiffres sont indicatifs, pas des mesures garanties.
+- **Externe · Bêta** : le Hub MCP, le pont vers Google Agent / Antigravity et les connecteurs externes nécessitent une validation dans leur environnement d'utilisation.
+- **Bêta** : Computer Use et Vision Live, Chrome Bridge / extension Chrome, Blender 3D, Arena et Deep Research sont à utiliser avec prudence : leurs scénarios ne sont pas tous entièrement testés.
+
+### Historique v2.10.0
 
 1. **Impact réel du Raisonnement (`Auto` / `Standard` / `Approfondi` / `Maximum`) sur 12 catégories** ([voir la matrice complète](docs/ROUTING_MATRIX.md)) :
    - **Maximum (`max`)** : démarre toujours au **#1 meilleur modèle** de la catégorie (`claude-opus-5-5` en Code/Archi/UI/Texte/3D, `gpt-6.2-astra` en Backend/Recherche Web/Intégration/Vision/Maths) et descend dans l’ordre jusqu’à **15 modèles** disponibles.
@@ -128,14 +135,16 @@ Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule él
 | :--- | :--- |
 | **`fs_delegate`** | Délégation vers France Student (outils locaux `/undo`, Plan B, Vision Live &amp; Computer Use autonome) |
 | **`fs_job_status`** | Suivi temps réel d'un job (`waiting`, `running`, `needs_approval`, `done`, `error`) |
-| **`fs_computer`** | Capture JPEG/PNG multi-écrans + viseur rouge, UIA (`ui_tree`, `ui_click` + UWP), `wait_for`, `ocr_screen`, souris, clavier `SendInput`, presse-papiers |
-| **`fs_canvas`** | Création et prévisualisation live d'artifacts HTML, SVG et Mermaid |
+| **`fs_computer`** *(Bêta)* | Capture JPEG/PNG multi-écrans + viseur rouge, UIA (`ui_tree`, `ui_click` + UWP), `wait_for`, `ocr_screen`, souris, clavier `SendInput`, presse-papiers |
+| **`fs_canvas`** *(Bêta)* | Création et prévisualisation live d'artifacts HTML, SVG et Mermaid |
 | **`fs_thinking`** | Raisonnement séquentiel pas-à-pas avec hypothèses et branches |
 | **`fs_fetch`** | Lecture web SSRF-safe (HTML → Markdown + `extractLinks`) |
 | **`fs_doc_read`** | Lecture `.docx`, `.pptx`, `.xlsx` (natif), CSV, HTML, Markdown et PDF |
 | **`fs_git`** | Inspection Git lecture seule (`status`, `diff`, `log`, `branch`, `show`, `stash_list`) |
-| **`fs_media`** | Images natives Windows, export SVG→PNG, FFmpeg, passerelle `canvas_to_hyperframes` et rendu MP4 HyperFrames |
-| **`fs_blender`** | **Blender 3D** (Live TCP `9876` + Headless CLI) : `install_addon`, `scene_info`, `create_object`, `set_material`, `execute_python` (`bpy`), `viewport_screenshot`, `render` PNG et `export` GLB/FBX/OBJ/STL |
+| **`fs_media`** *(Bêta)* | Images natives Windows, export SVG→PNG, FFmpeg, passerelle `canvas_to_hyperframes` et rendu MP4 HyperFrames |
+| **`fs_blender`** *(Bêta)* | **Blender 3D** (Live TCP `9876` + Headless CLI) : `install_addon`, `scene_info`, `create_object`, `set_material`, `execute_python` (`bpy`), `viewport_screenshot`, `render` PNG et `export` GLB/FBX/OBJ/STL |
+| **`fs_mcp_hub`** *(Externe · Bêta)* | Hub MCP externe (connecteurs stdio/HTTP/SSE, pont vers Google Agent / Antigravity &amp; synchro France Student Cloud `/mcp/servers`) |
+| **`fs_chrome`** *(Externe · Bêta)* | Extension Chrome optionnelle : onglets ouverts, DevTools console/réseau, extraction Markdown et diagnostic 1-clic |
 | **`fs_undo`** | Annulation atomique des écritures disque |
 | **`fs_memory`** | Mémoire projet persistante (`FRST.md` + notes + pré-prompt) |
 | **`fs_session`** | Statut, compaction et réinitialisation des sessions |

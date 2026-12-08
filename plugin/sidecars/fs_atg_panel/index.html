@@ -39,6 +39,14 @@
       --fs-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
 
+    .badge-beta, .badge-ext {
+      display: inline-block; padding: 2px 6px; border: 1px solid;
+      border-radius: var(--fs-pill); font-size: 9px; font-weight: 700;
+      line-height: 1.3; letter-spacing: .04em; vertical-align: middle;
+    }
+    .badge-beta { color: #fcd38b; border-color: #8d6324; background: #362711; }
+    .badge-ext { color: #a7d8ff; border-color: #32678d; background: #142b3c; }
+
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; min-height: 100%; }
     html { scroll-padding-bottom: 120px; overflow-x: clip; }
@@ -2024,7 +2032,7 @@
       </div>
       <div class="strategy-box">
         <div class="perm-top">
-          <span>Stratégie quotas</span>
+          <span>Stratégie quotas <span class="badge-beta">BÊTA</span></span>
           <span id="quotaStrategyTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Maintenir pour voir le gain</span>
         </div>
         <div class="seg-3" id="quotaStrategySeg" role="group" aria-label="Stratégie d’utilisation des quotas France Student vs Antigravity">
@@ -2320,7 +2328,7 @@
         <div class="mac-group">
           <div class="toggle-row">
             <div>
-              <span style="display:block;font-weight:600">Computer Use</span>
+              <span style="display:block;font-weight:600">Computer Use <span class="badge-beta">BÊTA</span></span>
               <span style="display:block;font-size:10px;color:var(--fs-muted)">Écran, fenêtres, souris &amp; clavier via <code>fs_computer</code></span>
             </div>
             <label class="switch" title="Activer ou désactiver Computer Use (fs_computer)">
@@ -2340,7 +2348,7 @@
           </div>
           <div class="toggle-row">
             <div>
-              <span style="display:block;font-weight:600">Canvas Live</span>
+              <span style="display:block;font-weight:600">Canvas Live <span class="badge-beta">BÊTA</span></span>
               <span style="display:block;font-size:10px;color:var(--fs-muted)">Artifacts interactifs HTML/SVG/Mermaid via <code>fs_canvas</code></span>
             </div>
             <label class="switch" title="Activer ou désactiver Canvas Live par défaut">
@@ -2350,7 +2358,7 @@
           </div>
           <div class="toggle-row">
             <div>
-              <span style="display:block;font-weight:600">Média &amp; Vidéo</span>
+              <span style="display:block;font-weight:600">Média &amp; Vidéo <span class="badge-beta">BÊTA</span></span>
               <span style="display:block;font-size:10px;color:var(--fs-muted)">Images natives, SVG→PNG, FFmpeg &amp; HyperFrames via <code>fs_media</code></span>
             </div>
             <label class="switch" title="Activer ou désactiver Média & Vidéo (fs_media)">
@@ -2383,9 +2391,11 @@
 
       <div class="card">
         <div class="settings-title" style="justify-content:space-between">
-          <span style="display:inline-flex;align-items:center;gap:7px">
+          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
             <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-            Serveurs MCP — France Student &amp; Hub
+            <span>Serveurs MCP — France Student &amp; Hub</span>
+            <span class="badge-ext" title="Pont MCP vers serveurs externes &amp; Google Agent / Antigravity">EXTERNE</span>
+            <span class="badge-beta" title="Fonctionnalité récente en cours de validation">BÊTA</span>
           </span>
           <span class="hchip" id="fsMcpCloudCnt">— FS · — Hub</span>
         </div>
@@ -2410,6 +2420,8 @@
           <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap">
             <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
             <span>Extension Chrome <code>fs_chrome</code></span>
+            <span class="badge-ext" title="Extension navigateur externe">EXTERNE</span>
+            <span class="badge-beta" title="Module récent en cours de validation">BÊTA</span>
           </span>
           <span class="hchip" id="chromeExtBadge">Optionnel · Désactivé</span>
         </div>
@@ -2453,7 +2465,7 @@
           <button type="button" class="btn sm" id="applyUpdateBtn">Mettre à jour</button>
           <button type="button" class="btn ghost sm" id="checkUpdateBtn">Vérifier</button>
           <button type="button" class="btn ghost sm" id="loadHealthBtn">Santé PC</button>
-          <button type="button" class="btn ghost sm" id="installMultiCliBtn" title="Enregistrer fs-atg sur Claude Code, Claude Desktop, Codex CLI, Cursor, Windsurf, Gemini CLI et VS Code">Sync CLI/IDE</button>
+          <button type="button" class="btn ghost sm" id="installMultiCliBtn" title="Enregistrer fs-atg sur Claude Code, Claude Desktop, Codex CLI, Cursor, Windsurf, Gemini CLI et VS Code (Externe · Bêta)">Sync CLI/IDE <span class="badge-ext">EXT</span></button>
           <span class="toast" id="updateToast"></span>
         </div>
         <div class="probe-grid" id="pcHealthGrid" hidden></div>

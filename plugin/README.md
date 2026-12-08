@@ -12,7 +12,14 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
 
 ---
 
-## Nouveautés v2.10.0
+## Nouveautés / Mises à jour — Changelog v2.12.0
+
+- **Stratégie de quotas — Bêta** : **Priorité FS**, **Mix** ou **FS seul** ajustent la répartition des tâches entre France Student et Antigravity.
+- **Aperçu des gains au maintien — Bêta** : maintenez une stratégie pour consulter les estimations de quota Antigravity préservé et de consommation France Student. Ces valeurs sont indicatives.
+- **Externe · Bêta** : Hub MCP, pont vers Google Agent / Antigravity et connecteurs externes restent à valider dans leur environnement d'utilisation.
+- **Bêta** : Computer Use / Vision Live, Chrome Bridge / extension Chrome, Blender 3D, Arena et Deep Research ne sont pas entièrement testés.
+
+### Historique v2.10.0
 
 - **Routage 12 catégories piloté par l’effort de raisonnement (`Auto` / `Standard` / `Approfondi` / `Maximum`)** : `Maximum` démarre toujours au **#1 meilleur modèle** de la catégorie et cascade du meilleur au moins bon (jusqu’à 15 modèles) ; `Approfondi` démarre au meilleur modèle équilibré économe ; `Standard` démarre sur les modèles légers / Mistral 0 % ; `Auto` choisit l’effort selon la demande et applique le même classement.
 - **Test IA aligné sur l’effort actif** : l’analyse de disponibilité suit exactement l’ordre du mode sélectionné (`Fort → Léger` en Max/Auto, `Équilibré → Léger` en Approfondi, `Léger → Éco` en Standard) avec **Mistral 0 % strictement séparé**.
