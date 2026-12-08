@@ -1,0 +1,40 @@
+name: Release — France Student [ATG]
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-release:
+    name: Publier la Release GitHub
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Préparer l'archive du plugin (.zip)
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist-release
+          cd plugin
+          zip -r "../dist-release/fs-atg-plugin-${TAG}.zip" . \
+            -x "node_modules/*" ".fsatg_*" "sidecars/fs_atg_panel/.fsatg_*"
+
+      - name: Créer ou mettre à jour la Release GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          TITLE="France Student [ATG] ${TAG}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist-release/fs-atg-plugin-${TAG}.zip" --clobber
+          else
+            gh release create "${TAG}" "dist-release/fs-atg-plugin-${TAG}.zip" \
+              --title "${TITLE}" \
+              --generate-notes
+          fi
