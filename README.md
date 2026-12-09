@@ -6,15 +6,15 @@
   </picture>
 </p>
 
-<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.12.0)</h1>
+<h1 align="center">France Student pour Antigravity &amp; Multi-CLI (<code>fs-atg</code> v2.20.0)</h1>
 
 <p align="center">
   <strong>Orchestrateur France Student &amp; serveur MCP <code>stdio</code> + Bridge HTTP OpenAI/Gemini pour Antigravity, Claude Code, Claude Desktop, OpenAI Codex CLI, Cursor, Windsurf, Gemini CLI &amp; VS Code</strong><br>
-  Routage 12 catégories piloté par le mode de raisonnement (<code>Auto</code> / <code>Standard</code> / <code>Approfondi</code> / <code>Maximum</code>), cascades complètes du meilleur au moins bon, modèles d’images IA Swagger (<code>gpt-image-2.6-*</code>), voie Mistral 0 % séparée et interface sombre haute précision.
+  Refonte visuelle épurée aux couleurs France Student, curseur de puissance GPU (<code>Léger</code> / <code>Standard</code> / <code>Élevé</code> / <code>Ultra</code> + mode <code>Auto</code> libre + tiroir <code>Personnalisé</code> &amp; IA Images), onglet <code>MCP</code> dédié, routage spécialisé par IA et badges <code>BÊTA</code> sur les fonctions récentes.
 </p>
 
 <p align="center">
-  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.12.0-2563eb?style=flat-square" alt="Version 2.12.0"></a>
+  <a href="plugin/plugin.json"><img src="https://img.shields.io/badge/version-2.20.0-2563eb?style=flat-square" alt="Version 2.20.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-334155?style=flat-square" alt="Licence MIT"></a>
   <a href="https://github.com/pierregdc/fs-atg/actions"><img src="https://img.shields.io/github/actions/workflow/status/pierregdc/fs-atg/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>
   <a href="#outils-mcp-exposés"><img src="https://img.shields.io/badge/MCP-21%20outils%20natifs-475569?style=flat-square" alt="21 outils MCP natifs"></a>
@@ -23,13 +23,22 @@
 
 ---
 
-## Aperçu de l'interface (*Liquid Glass* par défaut)
+## Aperçu de l'interface (v2.20.0)
 
-Le panneau latéral adopte un rendu **Liquid Glass** (verre dépoli + pilule élastique, avec option mat épuré dans les Réglages), structuré en **3 onglets principaux** (**Accueil**, **Modèles**, **Réglages**) :
+Le panneau latéral adopte un rendu sombre épuré aux couleurs **France Student**, avec transitions GPU 60 fps et une navigation claire en **4 onglets** (**Accueil**, **Modèles**, **MCP**, **Réglages**) :
 
-| Accueil (jauge budget, /undo, déclencheurs Web/Canvas &amp; Live) | Modèles (tri fort → faible, télémétrie &amp; Oui / À demander / Non) | Réglages (Studio IA, Auto-Updater GitHub &amp; Santé PC) |
-| :---: | :---: | :---: |
-| ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
+| Accueil (Curseur de puissance, Auto &amp; Équipe IA) | Modèles (Grille filtrable &amp; Oui / À demander / Non) | MCP (Connecteurs &amp; Hub BÊTA) | Réglages (Apparence BÊTA &amp; Santé) |
+| :---: | :---: | :---: | :---: |
+| ![Accueil](plugin/assets/screenshots/fs-atg-home.png) | ![Modèles](plugin/assets/screenshots/fs-atg-models.png) | ![MCP](plugin/assets/screenshots/fs-atg-mcp.png) | ![Réglages](plugin/assets/screenshots/fs-atg-settings.png) |
+
+---
+
+## Nouveautés / Mises à jour — Changelog v2.20.0
+
+- **Refonte visuelle & animations GPU (*v2.20.0*)** : page d'accueil allégée et plus lisible, animations matérielles fluides (`translate3d` / courbes souples) sans doublons ni éléments superflus.
+- **Curseur de puissance France Student (`22 px` capsule)** : dégradé blanc → bleu France Student (`Léger`, `Standard`, `Élevé`, `Ultra`) avec bulle flottante en direct, mode **Auto** grisé qui choisit librement le bon palier, et tiroir **Personnalisé** intégré pour sélectionner n'importe quelle autre IA texte ou **IA Image** (ex. `gpt-image-2.6-sunburst`).
+- **Routage spécialisé par IA** : chaque famille garde son domaine fort (**Claude Opus 5.5** sur Code/UI, **Claude Fable 5.2** sur Rédaction, **GPT-6.2 Astra** sur Maths/Backend/API, **Mistral 0 %** en voie séparée), avec compatibilité prête pour les prochains modèles et correction du téléchargement d'images par UUID.
+- **Nouvel onglet dédié `MCP`** : liste les serveurs MCP disponibles et vérifiés, avec badge **`BÊTA`** sur les intégrations récentes/externes (Hub MCP, passerelles Google/externe, **Apparence & Couleur d'accent** dans Réglages).
 
 ---
 

@@ -1059,6 +1059,7 @@ app.api('/api/state', async () => {
     canvasMode: normalizeTriggerMode(state.canvasMode ?? 'auto', 'auto'),
     imageGenMode: normalizeTriggerMode(state.imageGenMode ?? 'auto', 'auto'),
     imageModelPreference: String(state.imageModelPreference || 'auto'),
+    preferredModel: String(state.preferredModel || ''),
     imageModels: Array.isArray(imageBundle?.models) ? imageBundle.models : [],
     imageModelsMeta: {
       source: imageBundle?.source || 'local-fallback',
@@ -1291,6 +1292,10 @@ app.api('/api/settings', (data) => {
   }
   if (typeof data.imageModelPreference === 'string' && data.imageModelPreference.trim()) {
     state.imageModelPreference = data.imageModelPreference.trim();
+  }
+  if (typeof data.preferredModel === 'string') {
+    const pm = data.preferredModel.trim();
+    state.preferredModel = pm === 'auto' ? '' : pm;
   }
   if (typeof data.smartRouting === 'boolean') {
     state.smartRouting = data.smartRouting;

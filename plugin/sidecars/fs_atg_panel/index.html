@@ -23,6 +23,7 @@
       --fs-line-soft: #171A22;
       --fs-accent: #3B82F6;
       --fs-accent-hover: #5294FF;
+      --fs-accent-rgb: 59, 130, 246;
       --fs-blue-deep: #2563EB;
       --fs-indigo: #94A3B8;
       --fs-gold: #E5A93B;
@@ -31,13 +32,440 @@
       --fs-ok: #22C55E;
       --fs-warn: #F59E0B;
       --fs-bad: #EF4444;
-      --fs-r: 11px;
-      --fs-r-sm: 8px;
+      --fs-r: 14px;
+      --fs-r-sm: 10px;
       --fs-pill: 999px;
-      --fs-ease: 150ms cubic-bezier(0.22, 1, 0.36, 1);
-      --fs-font: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+      --fs-ease: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      --fs-spring: 360ms cubic-bezier(0.22, 1, 0.36, 1);
+      --fs-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', "Segoe UI", Roboto, system-ui, sans-serif;
       --fs-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
+
+    /* Accent Color Themes (controlled from Settings -> Apparence) */
+    :root[data-accent="fs-blue"] { --fs-accent: #3B82F6; --fs-accent-hover: #60A5FA; --fs-accent-rgb: 59, 130, 246; }
+    :root[data-accent="teal"]    { --fs-accent: #14B8A6; --fs-accent-hover: #2DD4BF; --fs-accent-rgb: 20, 184, 166; }
+    :root[data-accent="emerald"] { --fs-accent: #10B981; --fs-accent-hover: #34D399; --fs-accent-rgb: 16, 185, 129; }
+    :root[data-accent="amber"]   { --fs-accent: #F59E0B; --fs-accent-hover: #FBBF24; --fs-accent-rgb: 245, 158, 11; }
+    :root[data-accent="indigo"]  { --fs-accent: #6366F1; --fs-accent-hover: #818CF8; --fs-accent-rgb: 99, 102, 241; }
+    :root[data-accent="slate"]   { --fs-accent: #94A3B8; --fs-accent-hover: #CBD5E1; --fs-accent-rgb: 148, 163, 184; }
+
+    /* Apple-like Fluid Animations & Micro-Interactions */
+    @keyframes fsFadeRise {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .view:not([hidden]) { animation: fsFadeRise 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .sub-view:not([hidden]) { animation: fsFadeRise 210ms cubic-bezier(0.22, 1, 0.36, 1); }
+    button { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color var(--fs-ease), border-color var(--fs-ease), color var(--fs-ease), opacity var(--fs-ease); }
+    button:active:not(:disabled) { transform: scale(0.975); }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+
+    /* Power Slider Hero Card (Coherent France Student + Pixel-Perfect Apple Craft v2.20) */
+    @keyframes fsTextSwap {
+      from { opacity: 0.35; transform: translateY(2px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .power-card {
+      background: var(--fs-card);
+      border: 1px solid var(--fs-line);
+      border-radius: var(--fs-r);
+      padding: 14px 15px 11px;
+      margin-bottom: 10px;
+      transition: border-color var(--fs-ease), background-color var(--fs-ease), box-shadow var(--fs-ease);
+    }
+    .power-card:hover { border-color: rgba(var(--fs-accent-rgb), 0.30); }
+    .power-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 11px;
+    }
+    .power-title-grp { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+    .power-fs-ico {
+      width: 26px; height: 26px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px;
+      background: rgba(var(--fs-accent-rgb), 0.08);
+      box-shadow: inset 0 0 0 1px rgba(var(--fs-accent-rgb), 0.20);
+      transition: transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color var(--fs-ease), box-shadow var(--fs-ease);
+    }
+    .power-fs-ico svg { width: 20px; height: 20px; display: block; overflow: visible; }
+    .power-fs-ico .fs-pwr-track {
+      fill: none; stroke: rgba(255, 255, 255, 0.12); stroke-width: 18; stroke-linejoin: round;
+    }
+    .power-fs-ico .fs-pwr-ring {
+      fill: none; stroke: var(--fs-accent-hover); stroke-width: 20; stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 760; stroke-dashoffset: 190;
+      transition: stroke-dashoffset 400ms cubic-bezier(0.22, 1, 0.36, 1), stroke var(--fs-ease), opacity var(--fs-ease);
+    }
+    .power-fs-ico .fs-pwr-map {
+      fill: var(--fs-fg); opacity: 0.85;
+      transform-origin: 270px 217px;
+      transition: fill var(--fs-ease), opacity 280ms ease, transform 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .power-fs-ico[data-level="0"] { transform: scale(0.95); background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24); }
+    .power-fs-ico[data-level="0"] .fs-pwr-ring { stroke-dashoffset: 570; stroke: #F8FAFC; }
+    .power-fs-ico[data-level="0"] .fs-pwr-map { fill: #F8FAFC; opacity: 0.72; transform: scale(0.94); }
+    .power-fs-ico[data-level="1"] { transform: scale(0.98); background: rgba(191, 219, 254, 0.09); box-shadow: inset 0 0 0 1px rgba(147, 197, 253, 0.26); }
+    .power-fs-ico[data-level="1"] .fs-pwr-ring { stroke-dashoffset: 380; stroke: #93C5FD; }
+    .power-fs-ico[data-level="1"] .fs-pwr-map { opacity: 0.82; transform: scale(0.98); }
+    .power-fs-ico[data-level="2"] { transform: scale(1); }
+    .power-fs-ico[data-level="2"] .fs-pwr-ring { stroke-dashoffset: 190; stroke: var(--fs-accent-hover); }
+    .power-fs-ico[data-level="2"] .fs-pwr-map { opacity: 0.92; transform: scale(1); }
+    .power-fs-ico[data-level="3"] {
+      transform: scale(1.05);
+      background: rgba(var(--fs-accent-rgb), 0.18);
+      box-shadow: inset 0 0 0 1px rgba(var(--fs-accent-rgb), 0.48), 0 2px 10px rgba(var(--fs-accent-rgb), 0.22);
+    }
+    .power-fs-ico[data-level="3"] .fs-pwr-ring { stroke-dashoffset: 0; stroke: var(--fs-accent); }
+    .power-fs-ico[data-level="3"] .fs-pwr-map { fill: #FFFFFF; opacity: 1; transform: scale(1.04); }
+    .power-fs-ico[data-auto="true"] {
+      transform: scale(0.98);
+      background: rgba(148, 163, 184, 0.08);
+      box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.22);
+    }
+    .power-fs-ico[data-auto="true"] .fs-pwr-ring { stroke-dashoffset: 0; stroke: rgba(148, 163, 184, 0.55); stroke-dasharray: 95 48; }
+    .power-fs-ico[data-auto="true"] .fs-pwr-map { opacity: 0.78; transform: scale(0.97); }
+    .power-lvl-name {
+      font-size: 14px; font-weight: 650; letter-spacing: -0.015em; color: var(--fs-fg);
+      white-space: nowrap;
+    }
+    .power-lvl-name.is-swapping { animation: fsTextSwap 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+    .power-right { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .power-auto-btn {
+      padding: 3px 9px; border-radius: var(--fs-pill);
+      border: 1px solid var(--fs-line); background: var(--fs-recessed);
+      color: var(--fs-muted); font-size: 10.5px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    }
+    .power-auto-btn:hover { color: var(--fs-fg); border-color: rgba(255, 255, 255, 0.18); }
+    .power-auto-btn.on {
+      background: rgba(var(--fs-accent-rgb), 0.16);
+      border-color: rgba(var(--fs-accent-rgb), 0.48);
+      color: var(--fs-accent-hover);
+    }
+    .power-model-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      max-width: 175px; padding: 3px 9px; border-radius: var(--fs-pill);
+      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--fs-line-soft);
+      color: var(--fs-muted); font-size: 10.5px; font-weight: 550; cursor: pointer;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .power-model-pill:hover { color: var(--fs-fg); background: rgba(255, 255, 255, 0.06); border-color: var(--fs-line); }
+    .power-model-pill.is-pinned {
+      background: rgba(var(--fs-accent-rgb), 0.14);
+      border-color: rgba(var(--fs-accent-rgb), 0.42);
+      color: var(--fs-fg);
+    }
+
+    /* Sub-Pixel Exact GPU-Composited Capsule Track: H=22px, pad=3px, knob=16px -> 3.00px rim at EVERY ratio */
+    .power-track-wrap { position: relative; padding: 2px 0 3px; user-select: none; touch-action: none; }
+    .power-track {
+      --p-ratio: 0.666667;
+      --k-scale: 1;
+      position: relative; height: 22px; border-radius: 999px;
+      background: var(--fs-recessed);
+      border: none;
+      box-shadow: inset 0 1px 2.5px rgba(0, 0, 0, 0.45);
+      cursor: pointer; overflow: hidden;
+    }
+    .power-track::after {
+      content: ""; position: absolute; inset: 0; border-radius: 999px;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.085);
+      pointer-events: none; z-index: 4;
+    }
+    .power-track:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 1px rgba(var(--fs-accent-rgb), 0.70), 0 0 0 3px rgba(var(--fs-accent-rgb), 0.22);
+    }
+    .power-fill {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 999px;
+      transform: translate3d(calc((var(--p-ratio, 0.666667) - 1) * (100% - 22px)), 0, 0);
+      transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+      overflow: hidden;
+      will-change: transform;
+      z-index: 1;
+    }
+    /* Counter-translated gradient stays spatially fixed: pure White (Léger) -> Theme Accent / France Student Blue (Ultra) */
+    .power-fill-grad {
+      position: absolute; inset: 0;
+      background: linear-gradient(90deg, rgba(248, 250, 252, 0.90) 0%, rgba(191, 219, 254, 0.78) 33%, rgba(var(--fs-accent-rgb), 0.80) 68%, var(--fs-accent, #2563EB) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      transform: translate3d(calc((1 - var(--p-ratio, 0.666667)) * (100% - 22px)), 0, 0);
+      transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease, filter 260ms ease;
+      will-change: transform;
+    }
+    .power-fill-grad::after {
+      content: ""; position: absolute; top: 3px; bottom: 3px; left: 6px; right: 20px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Ccircle cx='2' cy='2' r='0.65' fill='rgba(255,255,255,0.44)'/%3E%3C/svg%3E");
+      background-size: 4px 4px;
+      background-position: left center;
+      -webkit-mask-image: linear-gradient(90deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.45) 50%, rgba(0,0,0,0.92) 100%);
+      mask-image: linear-gradient(90deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.45) 50%, rgba(0,0,0,0.92) 100%);
+      pointer-events: none;
+    }
+    /* Greyed-out bar state when Auto picks between Léger..Ultra automatically */
+    .power-card.is-auto .power-track {
+      background: rgba(255, 255, 255, 0.03);
+    }
+    .power-card.is-auto .power-fill-grad {
+      background: rgba(148, 163, 184, 0.18);
+      box-shadow: none;
+      opacity: 0.72;
+    }
+    .power-card.is-auto .power-fill-grad::after { opacity: 0.28; }
+    .power-card.is-auto .power-knob {
+      background: #94A3B8;
+      opacity: 0.65;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    .power-card.is-auto .power-stops-bg i { background: rgba(255, 255, 255, 0.14); }
+    .power-card.is-auto .power-stop-btn { color: var(--fs-faint); opacity: 0.65; }
+    .power-card.is-auto .power-stop-btn:hover { opacity: 1; color: var(--fs-muted); }
+    .power-stops-bg { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+    .power-stops-bg i {
+      position: absolute; top: 50%; width: 3px; height: 3px; border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255, 255, 255, 0.20);
+      transition: opacity 220ms ease, background-color 220ms ease, transform 220ms ease;
+    }
+    .power-stops-bg i[data-sdot="0"] { left: 11px; }
+    .power-stops-bg i[data-sdot="1"] { left: calc(11px + 0.333333 * (100% - 22px)); }
+    .power-stops-bg i[data-sdot="2"] { left: calc(11px + 0.666667 * (100% - 22px)); }
+    .power-stops-bg i[data-sdot="3"] { left: calc(100% - 11px); }
+    .power-stops-bg i.is-covered { background: rgba(255, 255, 255, 0.45); }
+    .power-stops-bg i.is-active { opacity: 0; transform: translate(-50%, -50%) scale(0.3); }
+    .power-knob-rail {
+      position: absolute; top: 3px; left: 3px; right: 19px; height: 16px;
+      transform: translate3d(calc(var(--p-ratio, 0.666667) * 100%), 0, 0);
+      transition: transform 480ms cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+      will-change: transform;
+      z-index: 3;
+    }
+    .power-drag-tip {
+      position: absolute; left: 8px; bottom: calc(100% + 7px);
+      transform: translate(-50%, 3px) scale(0.92);
+      padding: 2.5px 8px; border-radius: var(--fs-pill);
+      background: var(--fs-card-elev); color: var(--fs-fg);
+      border: 1px solid rgba(var(--fs-accent-rgb), 0.42);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.48);
+      font-size: 9.8px; font-weight: 600; white-space: nowrap;
+      opacity: 0; pointer-events: none;
+      transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 10;
+    }
+    .power-track.is-dragging .power-drag-tip {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+    .power-track-wrap:has(.power-track.is-dragging) .power-track { overflow: visible; }
+    .power-track.is-dragging { overflow: visible; }
+    .power-track.is-dragging .power-fill { border-radius: 999px; }
+    .power-track.is-dragging::before {
+      content: ""; position: absolute; inset: 0; border-radius: 999px; overflow: hidden; pointer-events: none;
+    }
+    .power-knob {
+      position: relative; width: 16px; height: 16px; border-radius: 50%;
+      transform: scale(var(--k-scale, 1));
+      background: #FFFFFF;
+      box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.55), inset 0 0 0 0.75px rgba(15, 23, 42, 0.18);
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms ease, background-color 220ms ease, opacity 220ms ease;
+      pointer-events: none;
+      will-change: transform;
+    }
+    .power-track:hover { --k-scale: 1.09; }
+    .power-track.is-dragging { --k-scale: 1.15; }
+    .power-track.is-dragging .power-knob {
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(var(--fs-accent-rgb), 0.24);
+    }
+    .power-track.is-dragging .power-fill,
+    .power-track.is-dragging .power-fill-grad,
+    .power-track.is-dragging .power-knob-rail {
+      transition: none !important;
+    }
+    .power-stops-lbls {
+      position: relative; height: 20px; margin-top: 5px;
+    }
+    .power-stop-btn {
+      position: absolute; top: 0;
+      background: transparent; border: none; padding: 2px 4px; cursor: pointer;
+      font-size: 10.5px; font-weight: 500; color: var(--fs-faint);
+      white-space: nowrap;
+      transition: color 220ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .power-stop-btn[data-pstop="0"] { left: 0; }
+    .power-stop-btn[data-pstop="1"] { left: calc(11px + 0.333333 * (100% - 22px)); transform: translateX(-50%); }
+    .power-stop-btn[data-pstop="2"] { left: calc(11px + 0.666667 * (100% - 22px)); transform: translateX(-50%); }
+    .power-stop-btn[data-pstop="3"] { right: 0; }
+    .power-stop-btn[data-pstop="1"]:active,
+    .power-stop-btn[data-pstop="2"]:active { transform: translateX(-50%) scale(0.96); }
+    .power-stop-btn:hover { color: var(--fs-muted); }
+    .power-stop-btn.on { color: var(--fs-fg); font-weight: 650; }
+    /* Active Specialist Team Strip (strictly 1 clean line) */
+    .power-team-row {
+      display: flex; flex-wrap: nowrap; justify-content: center; align-items: center;
+      gap: 4px; margin-top: 7px; width: 100%; overflow: hidden;
+    }
+    @keyframes fsChipPop {
+      from { opacity: 0; transform: translate3d(0, 3px, 0) scale(0.96); }
+      to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+    }
+    .power-spec-chip {
+      display: inline-flex; align-items: center; gap: 3.5px;
+      min-width: 0; flex: 0 1 auto;
+      padding: 2px 6px; border-radius: 7px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line-soft);
+      font-size: 9.2px; color: var(--fs-muted); line-height: 1.35;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      animation: fsChipPop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      transition: border-color var(--fs-ease), background-color var(--fs-ease);
+    }
+    .power-spec-chip strong { font-weight: 600; color: var(--fs-fg); overflow: hidden; text-overflow: ellipsis; }
+    .power-spec-chip em { font-style: normal; color: var(--fs-faint); flex-shrink: 0; }
+    .prov-dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
+    .prov-dot.anthropic { background: #F59E0B; }
+    .prov-dot.openai    { background: #38BDF8; }
+    .prov-dot.mistral   { background: #22C55E; }
+    .prov-dot.google    { background: #60A5FA; }
+    .prov-dot.image     { background: #2DD4BF; }
+    .prov-dot.other     { background: #94A3B8; }
+
+    .power-foot {
+      margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--fs-line-soft);
+      display: flex; align-items: center; justify-content: space-between;
+      background: transparent; border-left: none; border-right: none; border-bottom: none;
+      width: 100%; cursor: pointer; color: var(--fs-muted); font-size: 11.5px; font-weight: 500;
+    }
+    .power-foot:hover { color: var(--fs-fg); }
+    .power-foot-chev {
+      display: inline-block; font-size: 13px; line-height: 1;
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .power-foot[aria-expanded="true"] { color: var(--fs-fg); }
+    .power-foot[aria-expanded="true"] .power-foot-chev { transform: rotate(90deg); }
+
+    /* Smooth Apple Accordion Drawer for "Personnalisé ›" (Other AIs + Image AIs) */
+    .power-custom-wrap {
+      display: grid; grid-template-rows: 0fr;
+      transition: grid-template-rows 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+      opacity: 0;
+    }
+    .power-custom-wrap.is-open { grid-template-rows: 1fr; opacity: 1; }
+    .power-custom-inner { overflow: hidden; }
+    .power-custom-body {
+      padding-top: 10px; margin-top: 8px; border-top: 1px solid var(--fs-line-soft);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .pcust-sec-lbl {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--fs-faint); margin-bottom: 5px;
+    }
+    .pcust-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .pcust-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4.5px 8.5px; border-radius: 8px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line);
+      color: var(--fs-muted); font-size: 10.5px; font-weight: 500; cursor: pointer;
+      text-align: left; max-width: 100%;
+    }
+    .pcust-pill:hover { color: var(--fs-fg); border-color: rgba(255, 255, 255, 0.20); background: var(--fs-card-elev); }
+    .pcust-pill.on {
+      background: rgba(var(--fs-accent-rgb), 0.15);
+      border-color: rgba(var(--fs-accent-rgb), 0.52);
+      color: var(--fs-fg); font-weight: 600;
+    }
+    .pcust-pill.is-img.on {
+      background: rgba(20, 184, 166, 0.15);
+      border-color: rgba(45, 212, 191, 0.50);
+    }
+    .pcust-pill small { font-size: 9.5px; color: var(--fs-faint); font-weight: 400; }
+    .pcust-pill.on small { color: var(--fs-muted); }
+    .pcust-links {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding-top: 6px; border-top: 1px solid var(--fs-line-soft);
+    }
+
+    /* Collapsible Quick Options Fold on Home */
+    .quick-opts-fold {
+      background: var(--fs-card);
+      border: 1px solid var(--fs-line);
+      border-radius: var(--fs-r);
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    .quick-opts-fold > summary {
+      list-style: none; cursor: pointer; padding: 10px 13px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 11.5px; font-weight: 600; color: var(--fs-muted);
+      transition: color var(--fs-ease), background-color var(--fs-ease);
+    }
+    .quick-opts-fold > summary::-webkit-details-marker { display: none; }
+    .quick-opts-fold > summary:hover { color: var(--fs-fg); background: rgba(255,255,255,0.02); }
+    .quick-opts-fold > summary .chev { transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1); font-size: 11px; }
+    .quick-opts-fold[open] > summary .chev { transform: rotate(90deg); }
+    .quick-opts-inner {
+      padding: 0 13px 13px; border-top: 1px solid var(--fs-line-soft);
+      display: flex; flex-direction: column; gap: 10px;
+      animation: fsFadeRise 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Accent Swatches Picker (Inside Settings -> Apparence) */
+    .accent-picker-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .accent-swatch {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px 5px 7px; border-radius: var(--fs-pill);
+      border: 1px solid var(--fs-line); background: var(--fs-recessed);
+      color: var(--fs-muted); font-size: 11px; font-weight: 500; cursor: pointer;
+    }
+    .accent-swatch:hover { color: var(--fs-fg); border-color: rgba(255,255,255,0.2); }
+    .accent-swatch.on {
+      border-color: var(--fs-accent);
+      background: rgba(var(--fs-accent-rgb), 0.14);
+      color: var(--fs-fg); font-weight: 600;
+    }
+    .accent-swatch i {
+      width: 11px; height: 11px; border-radius: 50%; display: inline-block;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25);
+    }
+
+    /* Compact Expandable Model Cards with Smooth Grid Accordion */
+    .model-card.mc-compact { padding: 10px 12px; gap: 7px; }
+    .model-card.mc-compact .mc-details {
+      display: grid; grid-template-rows: 0fr; opacity: 0;
+      transition: grid-template-rows 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, margin-top 280ms ease;
+    }
+    .model-card.mc-compact.is-expanded .mc-details { grid-template-rows: 1fr; opacity: 1; }
+    .mc-details-inner {
+      overflow: hidden; min-height: 0;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .model-card.mc-compact.is-expanded .mc-details-inner {
+      padding-top: 7px; border-top: 1px solid var(--fs-line-soft);
+    }
+    .mc-exp-btn {
+      width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--fs-line);
+      background: var(--fs-recessed); color: var(--fs-muted); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .mc-exp-btn:hover { color: var(--fs-fg); border-color: rgba(255,255,255,0.2); }
+    .model-card.is-expanded .mc-exp-btn svg { transform: rotate(90deg); }
+    .mc-exp-btn svg { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+    /* Dedicated MCP Tab Native Tools Grid */
+    .mcp-native-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 8px;
+    }
+    .mcp-native-chip {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 8px 10px; border-radius: 10px;
+      background: var(--fs-recessed); border: 1px solid var(--fs-line-soft);
+      font-size: 11px;
+    }
+    .mcp-native-chip strong { display: block; font-size: 11px; font-weight: 600; color: var(--fs-fg); }
+    .mcp-native-chip small { display: block; font-size: 9.5px; color: var(--fs-muted); }
+    .mcp-ok-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fs-ok); flex-shrink: 0; }
+    .tab-btn[data-tab="mcp"].on .ico { color: var(--fs-accent-hover); }
 
     .badge-beta, .badge-ext {
       display: inline-block; padding: 2px 6px; border: 1px solid;
@@ -49,7 +477,7 @@
 
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; min-height: 100%; }
-    html { scroll-padding-bottom: 120px; overflow-x: clip; }
+    html { scroll-padding-bottom: 120px; overflow-x: clip; scrollbar-gutter: stable; }
     body {
       padding: 12px 12px calc(116px + env(safe-area-inset-bottom, 0px));
       overflow-x: clip;
@@ -89,7 +517,7 @@
       bottom: 10px;
       z-index: 120;
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 2px;
       background: #141822;
       border: 1px solid #252C3D;
@@ -214,21 +642,21 @@
     /* Smooth Crossfade Transitions (Main Tabs + Settings Sub-Tabs) */
     .view, .sub-view {
       opacity: 1;
-      transform: translateY(0);
+      transform: translate3d(0, 0, 0) scale(1);
       transition:
-        opacity 130ms cubic-bezier(0.22, 1, 0.36, 1),
-        transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+        opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
       will-change: opacity, transform;
     }
     .view[hidden], .sub-view[hidden] { display: none; }
     .view.view-leaving, .sub-view.view-leaving {
-      opacity: 0.55;
-      transform: translateY(2px);
+      opacity: 0;
+      transform: translate3d(0, 3px, 0) scale(0.996);
       pointer-events: none;
     }
     .view.view-entering, .sub-view.view-entering {
-      opacity: 0.55;
-      transform: translateY(2px);
+      opacity: 0;
+      transform: translate3d(0, 4px, 0) scale(0.995);
     }
     @media (prefers-reduced-motion: reduce) {
       .view, .sub-view { transition: none; }
@@ -325,11 +753,15 @@
     .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
     .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
     .brand-logo {
-      width: 28px; height: 28px; padding: 3px; border-radius: 8px;
-      object-fit: contain; flex-shrink: 0;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      width: 30px; height: 30px; padding: 3.5px; border-radius: 9px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      background: rgba(var(--fs-accent-rgb), 0.11);
+      border: 1px solid rgba(var(--fs-accent-rgb), 0.28);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      transition: border-color var(--fs-ease), background-color var(--fs-ease), transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
+    .brand-logo:hover { transform: scale(1.05); }
+    .brand-logo svg { width: 100%; height: 100%; display: block; }
     .brand-txt { min-width: 0; }
     .hero h1 { font-size: 13px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 5px; letter-spacing: -0.015em; flex-wrap: wrap; }
     .badge {
@@ -956,6 +1388,7 @@
       font-size: 9.5px; font-weight: 500; padding: 1.5px 7px; border-radius: var(--fs-pill);
       background: rgba(255, 255, 255, 0.07); color: var(--fs-muted);
       font-variant-numeric: tabular-nums;
+      white-space: nowrap; flex-shrink: 0;
     }
     .cap-chip {
       font-size: 9px; font-weight: 600; padding: 1.5px 6.5px; border-radius: var(--fs-pill);
@@ -1825,9 +2258,14 @@
     <div class="card hero">
       <div class="hero-top">
         <div class="brand">
-          <img class="brand-logo" alt="France Student" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=" />
+          <span class="brand-logo" aria-hidden="true" title="France Student">
+            <svg viewBox="120 67 300 300" xmlns="http://www.w3.org/2000/svg">
+              <path d="M269.56,346.07l-112.12-64.73V151.87l112.12-64.73,112.12,64.73v129.47l-112.12,64.73Zm-89.66-77.7l89.66,51.76,89.66-51.76v-103.53l-89.66-51.76-89.66,51.76v103.53Z" fill="var(--fs-accent-hover)"/>
+              <path d="M272.21,132.79l11.75-2.54,18.79,22.32,16.83,10.96h8.22l4.7,5.87,17.23,4.5-7.63,14.29-1.76,12.92-13.51,9.98-6.46,15.46,9.98-3.52,3.07,20.55-5.42,4.31,4.11,5.29-.2,9.59,9.59,4.31-15.07,14.09-12.14,2.35-25.25-9.98-12.92,8.03-.59,10.77-15.07-.78s-29.95-10.57-30.54-10.96-18.4-12.72-18.4-12.72l5.29-5.29,10.96-45.22-3.13-6.07-4.11-1.96-8.03-19.97-19.77-12.72-3.33-12.33,15.86-3.33,21.73,3.13,1.37-14.49,5.68,.2,10.57,9.2,12.14-8.61,15.46-17.62Z" fill="#F8FAFC"/>
+            </svg>
+          </span>
           <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.12.0</span></h1>
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v2.20.0</span></h1>
             <div class="ws-line" id="heroWsBadge" hidden>
               <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span id="heroWsName"></span>
@@ -1871,166 +2309,87 @@
         </span>
         <span class="savings-inline" id="savingsPill">Éco. ATG : <strong>0 tok</strong></span>
       </div>
-      <div class="hero-sub-row">
-        <span style="font-size:10.5px;font-weight:500">Routage</span>
-        <div class="seg-3 seg-compact-inline" id="heroProfileSeg" title="Choisir le mode de sélection du modèle">
-          <button type="button" data-profile="quality">Fort</button>
-          <button type="button" data-profile="auto" class="on">Auto</button>
-          <button type="button" data-profile="eco">Éco</button>
+    </div>
+
+    <!-- HERO POWER & SPECIALIST SELECTOR (Apple Pixel-Craft + France Student Hexagon v2.20) -->
+    <div class="power-card" id="powerSliderCard">
+      <div class="power-head">
+        <div class="power-title-grp">
+          <span class="power-fs-ico" id="powerFsIco" data-level="2" aria-hidden="true">
+            <svg viewBox="120 67 300 300" xmlns="http://www.w3.org/2000/svg">
+              <polygon class="fs-pwr-track" points="269.56,95 373,155 373,278 269.56,338 166,278 166,155"/>
+              <polygon class="fs-pwr-ring" points="269.56,95 373,155 373,278 269.56,338 166,278 166,155"/>
+              <path class="fs-pwr-map" d="M272.21,132.79l11.75-2.54,18.79,22.32,16.83,10.96h8.22l4.7,5.87,17.23,4.5-7.63,14.29-1.76,12.92-13.51,9.98-6.46,15.46,9.98-3.52,3.07,20.55-5.42,4.31,4.11,5.29-.2,9.59,9.59,4.31-15.07,14.09-12.14,2.35-25.25-9.98-12.92,8.03-.59,10.77-15.07-.78s-29.95-10.57-30.54-10.96-18.4-12.72-18.4-12.72l5.29-5.29,10.96-45.22-3.13-6.07-4.11-1.96-8.03-19.97-19.77-12.72-3.33-12.33,15.86-3.33,21.73,3.13,1.37-14.49,5.68,.2,10.57,9.2,12.14-8.61,15.46-17.62Z"/>
+            </svg>
+          </span>
+          <span class="power-lvl-name" id="powerLvlName">Élevé</span>
+        </div>
+        <div class="power-right">
+          <button type="button" class="power-auto-btn" id="powerAutoBtn" title="Laisser France Student adapter le niveau et la bonne IA selon chaque demande">Auto</button>
+          <button type="button" class="power-model-pill" id="powerModelPill" title="Voir l’équipe IA active ou personnaliser le modèle">
+            <span id="powerModelName">3 IA + Image</span>
+          </button>
         </div>
       </div>
 
-      <div class="hero-controls">
-        <div class="ctl-row">
-          <span class="ctl-lbl">Délégation</span>
-          <div class="seg seg-compact" id="autoDelegateSeg" title="Automatique : France Student exécute en priorité · Manuel : sur commande uniquement">
-            <button type="button" data-auto="true" class="on">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              Automatique
-            </button>
-            <button type="button" data-auto="false">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-              Manuel
-            </button>
+      <div class="power-track-wrap">
+        <div class="power-track" id="powerTrack" style="--p-ratio: 0.666667" role="slider" tabindex="0" aria-label="Niveau de puissance des modèles" aria-valuemin="0" aria-valuemax="3" aria-valuenow="2" aria-valuetext="Élevé">
+          <div class="power-fill" id="powerFill"><div class="power-fill-grad"></div></div>
+          <div class="power-stops-bg" id="powerStopsDots" aria-hidden="true">
+            <i data-sdot="0" class="is-covered"></i>
+            <i data-sdot="1" class="is-covered"></i>
+            <i data-sdot="2" class="is-active"></i>
+            <i data-sdot="3"></i>
+          </div>
+          <div class="power-knob-rail">
+            <span class="power-drag-tip" id="powerDragTip" role="status" aria-live="polite">Élevé</span>
+            <div class="power-knob" id="powerKnob" aria-hidden="true"></div>
           </div>
         </div>
-        <div>
-          <div class="ctl-row" style="margin-bottom:5px">
-            <span class="ctl-lbl">Permissions PC</span>
-            <div class="undo-wrap" id="undoWrap" hidden>
-              <button type="button" class="undo-pill" id="undoQuickBtn" hidden title="Annuler la dernière écriture de France Student (/undo)">Annuler (0)</button>
-              <button type="button" class="undo-pill undo-drop" id="undoListBtn" aria-label="Voir la pile /undo" title="Voir les fichiers annulables">▾</button>
-              <div class="popover undo-popover" id="undoPopover" hidden>
-                <div class="pop-head"><span>Pile /undo</span><span>Clic pour restaurer</span></div>
-                <div id="undoPopoverList"></div>
-            <pre class="diff-panel" id="diffPanel" hidden></pre>
+        <div class="power-stops-lbls" id="powerStopsLbls">
+          <button type="button" class="power-stop-btn" data-pstop="0">Léger</button>
+          <button type="button" class="power-stop-btn" data-pstop="1">Standard</button>
+          <button type="button" class="power-stop-btn on" data-pstop="2">Élevé</button>
+          <button type="button" class="power-stop-btn" data-pstop="3">Ultra</button>
+        </div>
+      </div>
+
+      <div class="power-team-row" id="powerTeamRow" aria-label="Spécialistes IA présélectionnés pour ce palier"></div>
+
+      <button type="button" class="power-foot" id="powerCustomBtn" aria-expanded="false" aria-controls="powerCustomWrap">
+        <span id="powerCustomLbl">Personnalisé</span>
+        <span class="power-foot-chev" aria-hidden="true">›</span>
+      </button>
+
+      <div class="power-custom-wrap" id="powerCustomWrap" hidden>
+        <div class="power-custom-inner">
+          <div class="power-custom-body">
+            <div>
+              <div class="pcust-sec-lbl">
+                <span>Autres IA disponibles (hors présélection)</span>
+                <span id="pcustOtherCnt">—</span>
               </div>
+              <div class="pcust-grid" id="pcustTextList"></div>
             </div>
-          </div>
-          <div class="seg-3" id="permSeg">
-            <button type="button" data-perm="plan" title="Analyse, /plan et /patch sans écriture disque">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
-              <span>Lecture</span>
-            </button>
-            <button type="button" data-perm="acceptEdits" title="Écriture directe sur disque avec sauvegarde /undo">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-              <span>Édition + Undo</span>
-            </button>
-            <button type="button" data-perm="full" title="Lecture, écriture (/undo) et commandes terminal bornées">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-              <span>Complet + Shell</span>
-            </button>
+            <div>
+              <div class="pcust-sec-lbl">
+                <span>Modèle Images IA</span>
+                <span id="pcustImgCnt">—</span>
+              </div>
+              <div class="pcust-grid" id="pcustImgList"></div>
+            </div>
+            <div class="pcust-links">
+              <button type="button" class="link-btn" id="openFullCatalogBtn" style="font-size:10.5px">Catalogue complet &amp; autorisations →</button>
+              <button type="button" class="link-btn" id="openFullMatrixBtn" style="font-size:10.5px">Matrice 12 catégories →</button>
+            </div>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card composer-card">
-      <!-- Cible Workspace : dossier où France Student pourra écrire (état : unset | unconfirmed | confirmed | invalid) -->
-      <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
-        <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
-          <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
-          <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
-          <span class="ws-pill-state" id="wsPillState">À définir</span>
-        </button>
-        <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
-        <div class="ws-editor" id="wsEditor" hidden>
-          <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
-          <div class="ws-editor-row">
-            <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
-            <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
-            <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
-            <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
-          </div>
-          <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
-        </div>
-      </div>
-      <div class="ctx-gauge" id="ctxGauge" hidden><span id="ctxLbl"></span><span class="ctx-bar"><i id="ctxFill"></i></span></div>
-      <div class="tier-row" id="tierRow">
-        <button class="chip on" data-choice="">
-          <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-          Auto
-        </button>
-        <button class="chip" data-choice="tier:heavy" data-tier="heavy">
-          <span class="tier-dot heavy"></span> Fort <span class="chip-cnt" id="cnt-heavy">—</span>
-        </button>
-        <button class="chip" data-choice="tier:medium" data-tier="medium">
-          <span class="tier-dot medium"></span> Équilibré <span class="chip-cnt" id="cnt-medium">—</span>
-        </button>
-        <button class="chip" data-choice="tier:light" data-tier="light">
-          <span class="tier-dot light"></span> Léger <span class="chip-cnt" id="cnt-light">—</span>
-        </button>
-      </div>
-      <div class="triggers-grid" aria-label="Déclencheurs natifs France Student">
-        <div class="trig-card">
-          <div class="trig-head">
-            <span style="display:inline-flex;align-items:center;gap:4px">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-              Web Search
-            </span>
-          </div>
-          <div class="trig-seg" id="webSearchSeg" title="Auto : active la recherche web native France Student sur les questions d’actualité ou de recherche">
-            <button type="button" data-val="auto" class="on">Auto</button>
-            <button type="button" data-val="on">Oui</button>
-            <button type="button" data-val="off">Non</button>
-          </div>
-        </div>
-        <div class="trig-card">
-          <div class="trig-head">
-            <span style="display:inline-flex;align-items:center;gap:4px">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
-              Canvas
-            </span>
-          </div>
-          <div class="trig-seg" id="canvasSeg" title="Activé par défaut : génère le code dans Canvas (copie 1 clic + aperçu live)">
-            <button type="button" data-val="auto">Auto</button>
-            <button type="button" data-val="on" class="on">Oui</button>
-            <button type="button" data-val="off">Non</button>
-          </div>
-        </div>
-        <div class="trig-card">
-          <div class="trig-head">
-            <span style="display:inline-flex;align-items:center;gap:4px">
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-              Images IA
-            </span>
-          </div>
-          <div class="trig-seg" id="imageGenSeg" title="Auto : active la génération d’images officielle France Student (gpt-image-2.6) sur les demandes visuelles">
-            <button type="button" data-val="auto" class="on">Auto</button>
-            <button type="button" data-val="on">Oui</button>
-            <button type="button" data-val="off">Non</button>
-          </div>
-        </div>
-      </div>
-      <div class="reasoning-box">
-        <div class="perm-top">
-          <span>Raisonnement</span>
-          <span id="reasoningTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Approfondi</span>
-        </div>
-        <div class="seg-4" id="reasoningSeg">
-          <button type="button" data-effort="auto" title="Auto : choisit le palier et le meilleur modèle selon la catégorie de la tâche">
-            <span>Auto</span>
-          </button>
-          <button type="button" data-effort="standard" title="Standard : démarre au meilleur modèle Léger / Mistral 0% puis cascade">
-            <span class="depth-bars"><i></i></span><span>Standard</span>
-          </button>
-          <button type="button" data-effort="deep" class="on" title="Approfondi : démarre au meilleur modèle Équilibré économe puis cascade">
-            <span class="depth-bars"><i></i><i></i></span><span>Approfondi</span>
-          </button>
-          <button type="button" data-effort="max" title="Maximum : démarre toujours au #1 meilleur modèle de la catégorie jusqu’aux ~15 modèles">
-            <span class="depth-bars"><i></i><i></i><i></i></span><span>Maximum</span>
-          </button>
-        </div>
-        <div class="routing-preview" id="routingPreviewStrip">
-          <div class="routing-preview-head">
-            <span id="routingPreviewTitle">Routage actif · Approfondi</span>
-            <button type="button" class="link-btn" id="openMatrixQuickBtn" style="font-size:9.5px">Matrice (12 cat.) →</button>
-          </div>
-          <div class="routing-preview-grid" id="routingPreviewGrid"></div>
-        </div>
-      </div>
-      <div class="strategy-box">
+    <!-- COMPACT QUOTA STRATEGY CARD -->
+    <div class="card" style="padding:12px 14px;margin-bottom:10px">
+      <div class="strategy-box" style="margin-top:0;padding-top:0;border-top:none">
         <div class="perm-top">
           <span>Stratégie quotas <span class="badge-beta">BÊTA</span></span>
           <span id="quotaStrategyTag" style="font-size:10px;color:var(--fs-faint);font-weight:500">Maintenir pour voir le gain</span>
@@ -2049,12 +2408,161 @@
       </div>
       <div id="strategyHoldPopover" class="strategy-hold-pop" role="tooltip" hidden></div>
       <div id="approvalBox" class="approval-box" hidden></div>
-      <div class="actions" style="margin-top:9px">
+      <div class="actions" style="margin-top:9px;margin-bottom:0">
         <button type="button" class="btn ghost sm" id="newSessionQuickBtn" title="Repartir sur une nouvelle session propre">Nouvelle session</button>
         <button type="button" class="btn ghost sm" id="quickTestAiBtn" title="Envoie « yo » aux IA dans 1 seule conversation (supprimée ensuite) pour vérifier leur disponibilité">Test IA</button>
         <span class="toast" id="toast"></span>
       </div>
     </div>
+
+    <!-- COLLAPSIBLE QUICK OPTIONS (Zero Duplicates — Dossier, Permissions, Outils & /undo only!) -->
+    <details class="quick-opts-fold" id="quickOptsFold">
+      <summary>
+        <span>Options rapides · Dossier, Permissions, Outils &amp; /undo</span>
+        <span class="chev" aria-hidden="true">›</span>
+      </summary>
+      <div class="quick-opts-inner">
+        <div class="hero-controls" style="margin-top:8px;padding-top:0;border-top:none">
+          <div class="ctl-row">
+            <span class="ctl-lbl">Délégation</span>
+            <div class="seg seg-compact" id="autoDelegateSeg" title="Automatique : France Student exécute en priorité · Manuel : sur commande uniquement">
+              <button type="button" data-auto="true" class="on">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Automatique
+              </button>
+              <button type="button" data-auto="false">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                Manuel
+              </button>
+            </div>
+          </div>
+          <div>
+            <div class="ctl-row" style="margin-bottom:5px">
+              <span class="ctl-lbl">Permissions PC</span>
+              <div class="undo-wrap" id="undoWrap" hidden>
+                <button type="button" class="undo-pill" id="undoQuickBtn" hidden title="Annuler la dernière écriture de France Student (/undo)">Annuler (0)</button>
+                <button type="button" class="undo-pill undo-drop" id="undoListBtn" aria-label="Voir la pile /undo" title="Voir les fichiers annulables">▾</button>
+                <div class="popover undo-popover" id="undoPopover" hidden>
+                  <div class="pop-head"><span>Pile /undo</span><span>Clic pour restaurer</span></div>
+                  <div id="undoPopoverList"></div>
+                  <pre class="diff-panel" id="diffPanel" hidden></pre>
+                </div>
+              </div>
+            </div>
+            <div class="seg-3" id="permSeg">
+              <button type="button" data-perm="plan" title="Analyse, /plan et /patch sans écriture disque">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Lecture</span>
+              </button>
+              <button type="button" data-perm="acceptEdits" title="Écriture directe sur disque avec sauvegarde /undo">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                <span>Édition + Undo</span>
+              </button>
+              <button type="button" data-perm="full" title="Lecture, écriture (/undo) et commandes terminal bornées">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                <span>Complet + Shell</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
+          <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
+            <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
+            <span class="ws-pill-state" id="wsPillState">À définir</span>
+          </button>
+          <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
+          <div class="ws-editor" id="wsEditor" hidden>
+            <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
+            <div class="ws-editor-row">
+              <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
+              <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
+              <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
+            </div>
+            <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div class="triggers-grid" aria-label="Déclencheurs natifs France Student">
+          <div class="trig-card">
+            <div class="trig-head">
+              <span style="display:inline-flex;align-items:center;gap:4px">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                Web Search
+              </span>
+            </div>
+            <div class="trig-seg" id="webSearchSeg" title="Auto : active la recherche web native France Student sur les questions d’actualité ou de recherche">
+              <button type="button" data-val="auto" class="on">Auto</button>
+              <button type="button" data-val="on">Oui</button>
+              <button type="button" data-val="off">Non</button>
+            </div>
+          </div>
+          <div class="trig-card">
+            <div class="trig-head">
+              <span style="display:inline-flex;align-items:center;gap:4px">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                Canvas
+              </span>
+            </div>
+            <div class="trig-seg" id="canvasSeg" title="Activé par défaut : génère le code dans Canvas (copie 1 clic + aperçu live)">
+              <button type="button" data-val="auto">Auto</button>
+              <button type="button" data-val="on" class="on">Oui</button>
+              <button type="button" data-val="off">Non</button>
+            </div>
+          </div>
+          <div class="trig-card">
+            <div class="trig-head">
+              <span style="display:inline-flex;align-items:center;gap:4px">
+                <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                Images IA
+              </span>
+            </div>
+            <div class="trig-seg" id="imageGenSeg" title="Auto : active la génération d’images officielle France Student (gpt-image-2.6) sur les demandes visuelles">
+              <button type="button" data-val="auto" class="on">Auto</button>
+              <button type="button" data-val="on">Oui</button>
+              <button type="button" data-val="off">Non</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end">
+          <button type="button" class="link-btn" id="quickOpenMatrixLink" style="font-size:10px">Voir la matrice complète (12 catégories) →</button>
+        </div>
+      </div>
+
+      <!-- Hidden compatibility bridge for legacy state bindings & contract tests (no duplicate UI shown) -->
+      <div hidden aria-hidden="true">
+        <div id="heroProfileSeg">
+          <button type="button" data-profile="quality">Fort</button>
+          <button type="button" data-profile="auto" class="on">Auto</button>
+          <button type="button" data-profile="eco">Éco</button>
+        </div>
+        <div class="ctx-gauge" id="ctxGauge" hidden><span id="ctxLbl"></span><span class="ctx-bar"><i id="ctxFill"></i></span></div>
+        <div class="tier-row" id="tierRow">
+          <button class="chip on" data-choice="">Auto</button>
+          <button class="chip" data-choice="tier:heavy" data-tier="heavy">Fort <span class="chip-cnt" id="cnt-heavy">—</span></button>
+          <button class="chip" data-choice="tier:medium" data-tier="medium">Équilibré <span class="chip-cnt" id="cnt-medium">—</span></button>
+          <button class="chip" data-choice="tier:light" data-tier="light">Léger <span class="chip-cnt" id="cnt-light">—</span></button>
+        </div>
+        <div class="reasoning-box">
+          <span id="reasoningTag">Approfondi</span>
+          <div class="seg-4" id="reasoningSeg">
+            <button type="button" data-effort="auto"><span>Auto</span></button>
+            <button type="button" data-effort="standard"><span class="depth-bars"><i></i></span><span>Standard</span></button>
+            <button type="button" data-effort="deep" class="on"><span class="depth-bars"><i></i><i></i></span><span>Approfondi</span></button>
+            <button type="button" data-effort="max"><span class="depth-bars"><i></i><i></i><i></i></span><span>Maximum</span></button>
+          </div>
+          <div class="routing-preview" id="routingPreviewStrip">
+            <span id="routingPreviewTitle">Routage actif</span>
+            <button type="button" class="link-btn" id="openMatrixQuickBtn">Matrice (12 cat.) →</button>
+            <div class="routing-preview-grid" id="routingPreviewGrid"></div>
+          </div>
+        </div>
+      </div>
+    </details>
 
     <div id="tierPopover" class="popover" hidden>
       <div class="pop-head"><span id="popTitle">Modèles</span><span id="popSub">Clic pour choisir</span></div>
@@ -2113,7 +2621,174 @@
     </div>
   </div>
 
-  <!-- TAB 3: RÉGLAGES -->
+  <!-- TAB 3: MCP (ONGLET DÉDIÉ — UNIQUEMENT LES MCP PRÉSENTS & VÉRIFIÉS) -->
+  <div id="tab-mcp" class="view" role="tabpanel" aria-labelledby="tabbtn-mcp" hidden>
+    <div class="card">
+      <div class="settings-title" style="justify-content:space-between">
+        <span style="display:inline-flex;align-items:center;gap:7px">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          Extensions MCP actives
+        </span>
+        <span class="hchip" id="extMcpCountTag">— / 4 actives</span>
+      </div>
+      <div class="mac-group">
+        <div class="toggle-row">
+          <div>
+            <span style="display:block;font-weight:600">Computer Use <span class="badge-beta">BÊTA</span></span>
+            <span style="display:block;font-size:10px;color:var(--fs-muted)">Écran, fenêtres, souris &amp; clavier via <code>fs_computer</code></span>
+          </div>
+          <label class="switch" title="Activer ou désactiver Computer Use (fs_computer)">
+            <input type="checkbox" id="computerUseInput" disabled />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span style="display:block;font-weight:600">Raisonnement approfondi</span>
+            <span style="display:block;font-size:10px;color:var(--fs-muted)">Sequential Thinking pas-à-pas via <code>fs_thinking</code></span>
+          </div>
+          <label class="switch" title="Activer ou désactiver le Raisonnement approfondi (fs_thinking)">
+            <input type="checkbox" id="deepThinkingInput" disabled />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span style="display:block;font-weight:600">Canvas Live <span class="badge-beta">BÊTA</span></span>
+            <span style="display:block;font-size:10px;color:var(--fs-muted)">Artifacts interactifs HTML/SVG/Mermaid via <code>fs_canvas</code></span>
+          </div>
+          <label class="switch" title="Activer ou désactiver Canvas Live par défaut">
+            <input type="checkbox" id="canvasEnabledInput" disabled />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span style="display:block;font-weight:600">Média &amp; Vidéo <span class="badge-beta">BÊTA</span></span>
+            <span style="display:block;font-size:10px;color:var(--fs-muted)">Images natives, SVG→PNG, FFmpeg &amp; HyperFrames via <code>fs_media</code></span>
+          </div>
+          <label class="switch" title="Activer ou désactiver Média &amp; Vidéo (fs_media)">
+            <input type="checkbox" id="mediaToolsInput" disabled />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="screen-picker-row" id="screenPickerWrap" hidden>
+        <span style="font-size:10.5px;font-weight:500;color:var(--fs-muted)">Écran actif</span>
+        <div class="chip-seg" id="screenPickerSeg"></div>
+      </div>
+      <div class="studio-grid">
+        <button type="button" class="studio-btn" id="quickScreenshotBtn">
+          <span class="cc-ico cyan"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
+          <span class="cc-txt"><strong>Capturer écran</strong><small>Test live</small></span>
+        </button>
+        <button type="button" class="studio-btn" id="quickThinkingBtn">
+          <span class="cc-ico indigo"><svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+          <span class="cc-txt"><strong>Raisonnement</strong><small>/think</small></span>
+        </button>
+        <button type="button" class="studio-btn" id="quickCanvasBtn">
+          <span class="cc-ico green"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
+          <span class="cc-txt"><strong>Canvas Live</strong><small>/canvas</small></span>
+        </button>
+      </div>
+      <div class="visual-stage" id="mcpVisualStage" hidden></div>
+      <div class="diagnostic-body" id="mcpToolsQuickOut">Prêt — teste en direct une capture, un raisonnement ou Canvas Live.</div>
+    </div>
+
+    <div class="card">
+      <div class="settings-title" style="justify-content:space-between">
+        <span style="display:inline-flex;align-items:center;gap:7px">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+          Outils locaux intégrés (vérifiés)
+        </span>
+        <span class="hchip">4 actifs</span>
+      </div>
+      <div class="f-help" style="margin-top:2px">Outils natifs déjà présents et testés sur ce PC. De futurs connecteurs (Google, etc.) seront ajoutés ici après validation réelle.</div>
+      <div class="mcp-native-grid">
+        <div class="mcp-native-chip">
+          <div><strong>Documents</strong><small><code>fs_doc_read</code> · PDF/Office</small></div>
+          <span class="mcp-ok-dot" title="Vérifié"></span>
+        </div>
+        <div class="mcp-native-chip">
+          <div><strong>Git local</strong><small><code>fs_git</code> · Lecture seule</small></div>
+          <span class="mcp-ok-dot" title="Vérifié"></span>
+        </div>
+        <div class="mcp-native-chip">
+          <div><strong>Lecture Web</strong><small><code>fs_fetch</code> · Markdown</small></div>
+          <span class="mcp-ok-dot" title="Vérifié"></span>
+        </div>
+        <div class="mcp-native-chip">
+          <div><strong>Blender 3D <span class="badge-beta">BÊTA</span></strong><small><code>fs_blender</code> · TCP 9876</small></div>
+          <span class="mcp-ok-dot" title="Vérifié"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="settings-title" style="justify-content:space-between">
+        <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span>Serveurs MCP — FS &amp; Hub</span>
+          <span class="badge-ext" title="Pont MCP vers serveurs externes &amp; Google Agent / Antigravity">EXTERNE</span>
+          <span class="badge-beta" title="Fonctionnalité récente en cours de validation">BÊTA</span>
+        </span>
+        <span class="hchip" id="fsMcpCloudCnt">— FS · — Hub</span>
+      </div>
+      <div class="f-help" style="margin-top:2px">
+        Serveurs MCP synchronisés avec votre compte <strong>France Student</strong> (<code>/mcp/servers</code>) et accessibles via <code>fs_mcp_hub</code> — uniquement les connecteurs HTTPS publics compatibles.
+      </div>
+      <div id="fsMcpList" class="mcp-srv-list"><div class="empty-txt" style="padding:4px 0">Clique sur Actualiser pour charger les serveurs MCP France Student.</div></div>
+      <div class="mcp-form-row">
+        <input type="text" id="fsMcpLabelInput" placeholder="Nom (ex. GitHub, Context7)" autocomplete="off" />
+        <input type="url" id="fsMcpUrlInput" placeholder="URL MCP HTTPS (https://…/mcp)" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="actions" style="margin-top:7px">
+        <button type="button" class="btn sm" id="fsMcpAddBtn">Ajouter à FS</button>
+        <button type="button" class="btn ghost sm" id="fsMcpSyncBtn" title="Synchronise les connecteurs HTTP/SSE activés du Hub local vers France Student Cloud MCP">Synchro Hub → FS</button>
+        <button type="button" class="btn ghost sm" id="fsMcpRefreshBtn">Actualiser</button>
+        <span class="toast" id="fsMcpToast"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="settings-title" style="justify-content:space-between">
+        <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
+          <span>Extension Chrome <code>fs_chrome</code></span>
+          <span class="badge-ext" title="Extension navigateur externe">EXTERNE</span>
+          <span class="badge-beta" title="Module récent en cours de validation">BÊTA</span>
+        </span>
+        <span class="hchip" id="chromeExtBadge">Optionnel · Désactivé</span>
+      </div>
+      <div class="f-help" style="margin-top:2px">
+        Module facultatif : pilote ton <strong>vrai Chrome déjà ouvert</strong> (onglets, DevTools, extraction Markdown, diagnostic 1-clic) via <code>fs_chrome</code>.
+      </div>
+      <div class="mac-group" style="margin-top:8px">
+        <div class="toggle-row">
+          <div>
+            <span style="display:block;font-weight:600">Activer le pont Chrome (<code>fs_chrome</code>)</span>
+            <span style="display:block;font-size:10px;color:var(--fs-muted)">Désactivé par défaut — ouvre <code>127.0.0.1:52010</code> uniquement si activé</span>
+          </div>
+          <label class="switch" title="Activer ou désactiver l’extension Chrome optionnelle (fs_chrome)">
+            <input type="checkbox" id="chromeExtEnabledInput" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="diagnostic-body" id="chromeExtInfo" style="margin-top:6px">Module optionnel désactivé — aucun port local ouvert tant que tu ne l’actives pas.</div>
+      <div class="actions" style="margin-top:8px">
+        <a class="btn sm" id="chromeExtDownloadBtn" href="/api/chrome/download" download="fs-atg-chrome-extension.zip" style="text-decoration:none">Télécharger (.zip)</a>
+        <button type="button" class="btn ghost sm" id="chromeExtTestBtn" disabled>Diagnostic onglet</button>
+        <button type="button" class="btn ghost sm" id="chromeExtRefreshBtn">Actualiser</button>
+        <span class="toast" id="chromeExtToast"></span>
+      </div>
+      <div class="f-help" style="margin-top:6px">
+        Installation : décompresse le <code>.zip</code> → <code>chrome://extensions</code> → active <strong>Mode développeur</strong> → <strong>Charger l’extension non empaquetée</strong>.
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: RÉGLAGES -->
   <div id="tab-settings" class="view" role="tabpanel" aria-labelledby="tabbtn-settings" hidden>
     <div class="seg-3 settings-subseg" id="settingsSubSeg" role="tablist" aria-label="Sections des réglages">
       <button type="button" role="tab" id="subtab-essential" aria-controls="settings-sub-essential" aria-selected="true" data-sub="essential" class="on">Essentiel</button>
@@ -2169,18 +2844,49 @@
 
       <div class="card">
         <div class="settings-title">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+          <span>Apparence &amp; Couleur d’accent</span>
+          <span class="badge-beta" title="Thèmes de couleur récents, en cours de validation">BÊTA</span>
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label>Couleur principale du thème (cohérente France Student)</label>
+          <div class="accent-picker-row" id="accentPickerRow" role="radiogroup" aria-label="Couleur d’accent">
+            <button type="button" class="accent-swatch on" data-accent="fs-blue"><i style="background:#3B82F6"></i>Bleu FS</button>
+            <button type="button" class="accent-swatch" data-accent="teal"><i style="background:#14B8A6"></i>Cyan</button>
+            <button type="button" class="accent-swatch" data-accent="emerald"><i style="background:#10B981"></i>Émeraude</button>
+            <button type="button" class="accent-swatch" data-accent="amber"><i style="background:#F59E0B"></i>Ambre</button>
+            <button type="button" class="accent-swatch" data-accent="indigo"><i style="background:#6366F1"></i>Indigo</button>
+            <button type="button" class="accent-swatch" data-accent="slate"><i style="background:#94A3B8"></i>Graphite</button>
+          </div>
+        </div>
+        <div class="mac-group">
+          <div class="toggle-row" id="liquidGlassRow">
+            <div>
+              <span style="display:block;font-weight:600">Effet Liquid Glass (transparence &amp; flou)</span>
+              <span style="display:block;font-size:10px;color:var(--fs-muted)">Désactivé = rendu mat épuré ultra-fluide (0 % GPU)</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="liquidGlassInput" disabled /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row" id="compactUiRow">
+            <div>
+              <span style="display:block;font-weight:600">Interface épurée (l’essentiel uniquement)</span>
+              <span style="display:block;font-size:10px;color:var(--fs-muted)">Masque les réglages secondaires dans les paramètres</span>
+            </div>
+            <label class="switch"><input type="checkbox" id="compactUiInput" disabled /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="settings-title">
           <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
           Comportement essentiel
         </div>
-        <div class="field">
-          <label>Activation dans Antigravity</label>
+        <div hidden aria-hidden="true">
           <div class="seg" id="settingsAutoSeg">
             <button type="button" data-auto="true" class="on">Automatique</button>
             <button type="button" data-auto="false">Manuel</button>
           </div>
-        </div>
-        <div class="field">
-          <label>Choix automatique du modèle</label>
           <div class="seg-3" id="settingsProfileSeg">
             <button type="button" data-profile="quality">Priorité Fort</button>
             <button type="button" data-profile="auto" class="on">Automatique</button>
@@ -2204,20 +2910,6 @@
           </div>
         </div>
         <div class="mac-group">
-          <div class="toggle-row" id="compactUiRow">
-            <div>
-              <span style="display:block;font-weight:600">Interface épurée (l’essentiel uniquement)</span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Masque les options secondaires sur Accueil et dans Réglages</span>
-            </div>
-            <label class="switch"><input type="checkbox" id="compactUiInput" disabled /><span class="slider"></span></label>
-          </div>
-          <div class="toggle-row" id="liquidGlassRow">
-            <div>
-              <span style="display:block;font-weight:600">Effet Liquid Glass (transparence & flou)</span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Verre dépoli et pilule élastique (actif par défaut ; désactivé = rendu IDE mat épuré)</span>
-            </div>
-            <label class="switch"><input type="checkbox" id="liquidGlassInput" disabled /><span class="slider"></span></label>
-          </div>
           <div class="toggle-row adv-essential-opt">
             <span>Conserver la session de chat (compaction auto)</span>
             <label class="switch"><input type="checkbox" id="reuseChatInput" disabled /><span class="slider"></span></label>
@@ -2287,8 +2979,7 @@
               <button type="button" data-val="ultra">Ultra</button>
             </div>
           </div>
-          <div class="field" style="margin-bottom:9px">
-            <label>Modèle d’images IA du compte (API officielle)</label>
+          <div hidden aria-hidden="true">
             <div class="chip-seg" id="fsImageModelSeg">
               <button type="button" data-val="gpt-image-2.6-sunburst">2.6 Sunburst</button>
               <button type="button" data-val="gpt-image-2.6-flare">2.6 Flare</button>
@@ -2320,145 +3011,10 @@
       <div class="card">
         <div class="settings-title" style="justify-content:space-between">
           <span style="display:inline-flex;align-items:center;gap:7px">
-            <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            Extensions MCP actives
-          </span>
-          <span class="hchip" id="extMcpCountTag">— / 4 actives</span>
-        </div>
-        <div class="mac-group">
-          <div class="toggle-row">
-            <div>
-              <span style="display:block;font-weight:600">Computer Use <span class="badge-beta">BÊTA</span></span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Écran, fenêtres, souris &amp; clavier via <code>fs_computer</code></span>
-            </div>
-            <label class="switch" title="Activer ou désactiver Computer Use (fs_computer)">
-              <input type="checkbox" id="computerUseInput" disabled />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span style="display:block;font-weight:600">Raisonnement approfondi</span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Sequential Thinking pas-à-pas via <code>fs_thinking</code></span>
-            </div>
-            <label class="switch" title="Activer ou désactiver le Raisonnement approfondi (fs_thinking)">
-              <input type="checkbox" id="deepThinkingInput" disabled />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span style="display:block;font-weight:600">Canvas Live <span class="badge-beta">BÊTA</span></span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Artifacts interactifs HTML/SVG/Mermaid via <code>fs_canvas</code></span>
-            </div>
-            <label class="switch" title="Activer ou désactiver Canvas Live par défaut">
-              <input type="checkbox" id="canvasEnabledInput" disabled />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div>
-              <span style="display:block;font-weight:600">Média &amp; Vidéo <span class="badge-beta">BÊTA</span></span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Images natives, SVG→PNG, FFmpeg &amp; HyperFrames via <code>fs_media</code></span>
-            </div>
-            <label class="switch" title="Activer ou désactiver Média & Vidéo (fs_media)">
-              <input type="checkbox" id="mediaToolsInput" disabled />
-              <span class="slider"></span>
-            </label>
-          </div>
-        </div>
-        <div class="screen-picker-row" id="screenPickerWrap" hidden>
-          <span style="font-size:10.5px;font-weight:500;color:var(--fs-muted)">Écran actif</span>
-          <div class="chip-seg" id="screenPickerSeg"></div>
-        </div>
-        <div class="studio-grid">
-          <button type="button" class="studio-btn" id="quickScreenshotBtn">
-            <span class="cc-ico cyan"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
-            <span class="cc-txt"><strong>Capturer écran</strong><small>Capture ponctuelle</small></span>
-          </button>
-          <button type="button" class="studio-btn" id="quickThinkingBtn">
-            <span class="cc-ico indigo"><svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
-            <span class="cc-txt"><strong>Raisonnement</strong><small>/think</small></span>
-          </button>
-          <button type="button" class="studio-btn" id="quickCanvasBtn">
-            <span class="cc-ico green"><svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg></span>
-            <span class="cc-txt"><strong>Canvas Live</strong><small>/canvas</small></span>
-          </button>
-        </div>
-        <div class="visual-stage" id="mcpVisualStage" hidden></div>
-        <div class="diagnostic-body" id="mcpToolsQuickOut">Prêt — capture un écran ou lance Raisonnement / Canvas en 1 clic.</div>
-      </div>
-
-      <div class="card">
-        <div class="settings-title" style="justify-content:space-between">
-          <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-            <span>Serveurs MCP — France Student &amp; Hub</span>
-            <span class="badge-ext" title="Pont MCP vers serveurs externes &amp; Google Agent / Antigravity">EXTERNE</span>
-            <span class="badge-beta" title="Fonctionnalité récente en cours de validation">BÊTA</span>
-          </span>
-          <span class="hchip" id="fsMcpCloudCnt">— FS · — Hub</span>
-        </div>
-        <div class="f-help" style="margin-top:2px">
-          Serveurs MCP synchronisés avec votre compte <strong>France Student</strong> (<code>/mcp/servers</code>) et accessibles via <code>fs_mcp_hub</code> — compatibles France Student natif &amp; Antigravity.
-        </div>
-        <div id="fsMcpList" class="mcp-srv-list"><div class="empty-txt" style="padding:4px 0">Clique sur Actualiser pour charger les serveurs MCP France Student.</div></div>
-        <div class="mcp-form-row">
-          <input type="text" id="fsMcpLabelInput" placeholder="Nom (ex. GitHub, Context7)" autocomplete="off" />
-          <input type="url" id="fsMcpUrlInput" placeholder="URL MCP HTTPS (https://…/mcp)" autocomplete="off" spellcheck="false" />
-        </div>
-        <div class="actions" style="margin-top:7px">
-          <button type="button" class="btn sm" id="fsMcpAddBtn">Ajouter à FS</button>
-          <button type="button" class="btn ghost sm" id="fsMcpSyncBtn" title="Synchronise les connecteurs HTTP/SSE activés du Hub local vers France Student Cloud MCP">Synchro Hub → FS</button>
-          <button type="button" class="btn ghost sm" id="fsMcpRefreshBtn">Actualiser</button>
-          <span class="toast" id="fsMcpToast"></span>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="settings-title" style="justify-content:space-between">
-          <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap">
-            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
-            <span>Extension Chrome <code>fs_chrome</code></span>
-            <span class="badge-ext" title="Extension navigateur externe">EXTERNE</span>
-            <span class="badge-beta" title="Module récent en cours de validation">BÊTA</span>
-          </span>
-          <span class="hchip" id="chromeExtBadge">Optionnel · Désactivé</span>
-        </div>
-        <div class="f-help" style="margin-top:2px">
-          Module facultatif (non obligatoire) : pilote ton <strong>vrai Chrome déjà ouvert</strong> (onglets connectés, DevTools console/réseau, extraction Markdown, diagnostic 1-clic &amp; bouton <strong>→ ATG</strong>) via le MCP <code>fs_chrome</code>.
-        </div>
-        <div class="mac-group" style="margin-top:8px">
-          <div class="toggle-row">
-            <div>
-              <span style="display:block;font-weight:600">Activer le pont Chrome (<code>fs_chrome</code>)</span>
-              <span style="display:block;font-size:10px;color:var(--fs-muted)">Désactivé par défaut — ouvre <code>127.0.0.1:52010</code> uniquement si activé</span>
-            </div>
-            <label class="switch" title="Activer ou désactiver l’extension Chrome optionnelle (fs_chrome)">
-              <input type="checkbox" id="chromeExtEnabledInput" />
-              <span class="slider"></span>
-            </label>
-          </div>
-        </div>
-        <div class="diagnostic-body" id="chromeExtInfo" style="margin-top:6px">Module optionnel désactivé — aucun port local ouvert tant que tu ne l’actives pas.</div>
-        <div class="actions" style="margin-top:8px">
-          <a class="btn sm" id="chromeExtDownloadBtn" href="/api/chrome/download" download="fs-atg-chrome-extension.zip" style="text-decoration:none">Télécharger (.zip)</a>
-          <button type="button" class="btn ghost sm" id="chromeExtTestBtn" disabled>Diagnostic onglet</button>
-          <button type="button" class="btn ghost sm" id="chromeExtRefreshBtn">Actualiser</button>
-          <span class="toast" id="chromeExtToast"></span>
-        </div>
-        <div class="f-help" style="margin-top:6px">
-          Installation : décompresse le <code>.zip</code> → ouvre <code>chrome://extensions</code> → active <strong>Mode développeur</strong> → <strong>Charger l’extension non empaquetée</strong>.
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="settings-title" style="justify-content:space-between">
-          <span style="display:inline-flex;align-items:center;gap:7px">
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Mises à jour GitHub &amp; Santé PC
           </span>
-          <span class="hchip" id="updateVerTag">v2.12.0</span>
+          <span class="hchip" id="updateVerTag">v2.20.0</span>
         </div>
         <div class="f-help" id="updateStatusLine" style="margin-bottom:8px">Vérification automatique au démarrage et toutes les heures (préserve ta clé, tes réglages et ton historique).</div>
         <div class="actions" style="margin-bottom:9px">
@@ -2613,6 +3169,10 @@
       <span>Modèles</span>
       <span class="tab-badge" id="tabModelsCnt">—</span>
       <span class="tab-dot" id="tabModelsNew" hidden title="Nouveau modèle récent"></span>
+    </button>
+    <button type="button" class="tab-btn" role="tab" id="tabbtn-mcp" aria-controls="tab-mcp" aria-selected="false" data-tab="mcp">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      <span>MCP</span>
     </button>
     <button type="button" class="tab-btn" role="tab" id="tabbtn-settings" aria-controls="tab-settings" aria-selected="false" data-tab="settings">
       <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -3189,14 +3749,18 @@
       });
       syncLiquidPill($('mainTabs'), { animate: changed, popIcon: changed });
       animateViewSwap(
-        { dash: $('tab-dash'), models: $('tab-models'), settings: $('tab-settings') },
+        { dash: $('tab-dash'), models: $('tab-models'), mcp: $('tab-mcp'), settings: $('tab-settings') },
         tab,
         {
           onReveal: () => {
             window.scrollTo(0, 0);
+            if (tab === 'mcp') {
+              syncSettingsForm();
+              void loadFsMcpServers();
+              void loadChromeExtStatus();
+            }
             if (tab === 'settings') {
               syncSettingsForm();
-              if (settingsSubTab === 'essential') { void loadFsMcpServers(); void loadChromeExtStatus(); }
               if (settingsSubTab === 'advanced') void loadLogs();
             }
             if (tab === 'models') {
@@ -3820,12 +4384,17 @@
     }
     function updateModelsHeaderStats() {
       const catalog = Array.isArray(S.modelCatalog) ? S.modelCatalog : [];
+      const imgList = Array.isArray(S.imageModels) ? S.imageModels : [];
       const newCount = catalog.filter((m) => m.isNew).length;
       const askCount = catalog.filter((m) => policyOf(m) === 'ask').length;
       const denyCount = catalog.filter((m) => policyOf(m) === 'deny').length;
-      $('tabModelsCnt').textContent = catalog.length ? String(catalog.length) : '—';
+      const totalCount = catalog.length + imgList.length;
+      $('tabModelsCnt').textContent = totalCount ? String(totalCount) : '—';
+      $('tabModelsCnt').title = imgList.length
+        ? `${catalog.length} modèles IA Texte/Code + ${imgList.length} modèles Images IA`
+        : `${catalog.length} modèles IA`;
       $('tabModelsNew').hidden = newCount === 0;
-      $('modelsTotalCnt').textContent = catalog.length;
+      $('modelsTotalCnt').textContent = imgList.length ? `${catalog.length} + ${imgList.length} img` : String(catalog.length);
       const statsParts = [];
       if (newCount) statsParts.push(`${newCount} nouveau(x) (< 14 j)`);
       if (askCount) statsParts.push(`${askCount} à demander`);
@@ -3880,39 +4449,44 @@
               : `<span class="test-badge ko" title="${esc(mtRes.error || 'Indisponible')}">Indispo</span>`)
             : '');
         const specs = Array.isArray(m.bestCategories) ? m.bestCategories.slice(0, 3) : [];
-        return `<div class="model-card ${m.isNew ? 'is-new' : ''} ${m.quotaExempt ? 'is-exempt' : ''} policy-${esc(policy)}" data-model-card="${esc(m.id)}">
+        const hasRealDate = (m.addedSource === 'api' || m.addedSource === 'detected') && m.addedAt;
+        const isExpanded = expandedModelCards.has(m.id);
+        return `<div class="model-card mc-compact ${isExpanded ? 'is-expanded' : ''} ${m.isNew ? 'is-new' : ''} ${m.quotaExempt ? 'is-exempt' : ''} policy-${esc(policy)}" data-model-card="${esc(m.id)}">
           <div class="mc-top">
             ${!m.quotaExempt && m.powerRank ? `<span class="rank-pill" title="Rang de puissance automatique (score ${esc(m.powerScore ?? '')})">#${esc(m.powerRank)}</span>` : ''}
             <span class="mc-name">${esc(m.name)}</span>
-            <span class="policy-badge ${esc(policy)}" ${policy === 'allow' ? 'hidden' : ''}>${policy === 'deny' ? 'Jamais utilisé' : 'Confirmation requise'}</span>
-            ${m.quotaExempt ? '<span class="exempt-badge" title="Voie séparée — 0 % de quota France Student (illimité)">Hors quota · 0 %</span>' : `<span class="tier-badge ${esc(m.tier)}"><span class="tier-dot ${esc(m.tier)}"></span>${tierLabels[m.tier] || m.tier}</span>`}
-            ${formatCostPill(m)}
+            ${m.quotaExempt ? '<span class="exempt-badge" title="Voie séparée — 0 % de quota France Student (illimité)">0 %</span>' : `<span class="tier-badge ${esc(m.tier)}"><span class="tier-dot ${esc(m.tier)}"></span>${tierLabels[m.tier] || m.tier}</span>`}
             ${mtBadge}
             ${m.isNew ? '<span class="new-badge">Nouveau</span>' : ''}
             ${unstable ? `<span class="unstable-badge" title="${esc(unstableTip)}">Instable</span>` : ''}
             ${cd ? `<span class="cd-badge">${esc(cd.reason || 'IA non dispo')} (${Math.ceil(cd.remainingSec / 60)}m)</span>` : ''}
             <span class="spacer"></span>
-            <span style="font-size:10px;color:var(--fs-faint);font-variant-numeric:tabular-nums"><span style="text-transform:capitalize">${esc(String(m.provider || '').toLowerCase() === 'openai' ? 'OpenAI' : m.provider)}</span>${ctx ? ' · ' + ctx : ''}</span>
-          </div>
-          ${specs.length ? `<div class="spec-row">${specs.map((s) => `<span class="spec-chip">${esc(s)}</span>`).join('')}</div>` : ''}
-          <div class="mc-id-row">
-            <span class="mc-id" title="${esc(m.id)}">${esc(m.id)}</span>
-            <div style="display:flex;gap:4px">
-              <button type="button" class="btn ghost sm" data-copy-id="${esc(m.id)}">Copier ID</button>
-              <button type="button" class="btn sm" data-use-model="${esc(m.id)}" ${policy === 'deny' ? 'hidden' : ''}>Utiliser</button>
-            </div>
+            <span style="font-size:10px;color:var(--fs-faint);font-variant-numeric:tabular-nums">${ctx || esc(String(m.provider || ''))}</span>
+            <button type="button" class="mc-exp-btn" data-expand-model="${esc(m.id)}" aria-label="Détails du modèle" title="Afficher / masquer les détails">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
           </div>
           <div class="mc-policy-row">
-            <span class="mc-policy-lbl">Utilisable par Antigravity</span>
             <div class="policy-seg has-liquid-pill" role="group" aria-label="Autorisation pour ${esc(m.name)}">
               <span class="nav-pill-indicator compact-pill" aria-hidden="true"></span>
               <button type="button" class="policy-btn allow ${policy === 'allow' ? 'on' : ''}" data-policy-id="${esc(m.id)}" data-policy-val="allow">Oui</button>
               <button type="button" class="policy-btn ask ${policy === 'ask' ? 'on' : ''}" data-policy-id="${esc(m.id)}" data-policy-val="ask">À demander</button>
               <button type="button" class="policy-btn deny ${policy === 'deny' ? 'on' : ''}" data-policy-id="${esc(m.id)}" data-policy-val="deny">Non</button>
             </div>
+            <button type="button" class="btn sm" data-use-model="${esc(m.id)}" ${policy === 'deny' ? 'hidden' : ''}>Utiliser</button>
           </div>
-          ${telemetryHtml(m)}
-          <div class="mc-meta"><span>${esc(dateTxt)}</span><span class="mc-policy-meta">${policyMeta}</span></div>
+          <div class="mc-details"><div class="mc-details-inner">
+            <div class="mc-id-row">
+              <span class="mc-id" title="${esc(m.id)}">${esc(m.id)}</span>
+              <div style="display:flex;gap:4px;align-items:center">
+                ${formatCostPill(m)}
+                <button type="button" class="btn ghost sm" data-copy-id="${esc(m.id)}">Copier ID</button>
+              </div>
+            </div>
+            ${specs.length ? `<div class="spec-row">${specs.map((s) => `<span class="spec-chip">${esc(s)}</span>`).join('')}</div>` : ''}
+            ${telemetryHtml(m)}
+            ${hasRealDate ? `<div class="mc-meta"><span>${esc(dateTxt)}</span><span>${esc(String(m.provider || ''))}</span></div>` : ''}
+          </div></div>
         </div>`;
       };
       const exemptModels = filtered.filter((m) => m.quotaExempt);
@@ -4228,7 +4802,11 @@
       syncLiquidPill($('webSearchSeg'), { animate: false });
       syncLiquidPill($('canvasSeg'), { animate: false });
       syncLiquidPill($('imageGenSeg'), { animate: false });
+      if (!selectedChoice || !selectedChoice.startsWith('tier:')) {
+        selectedChoice = S.preferredModel ? String(S.preferredModel) : '';
+      }
       renderRoutingPreview();
+      syncPowerSlider();
       renderFsImageModelSeg(S.imageModelsMeta?.activeModel || null);
       const undoList = Array.isArray(S.undoEntries) ? S.undoEntries : [];
       $('undoWrap').hidden = undoList.length === 0;
@@ -4251,7 +4829,9 @@
       renderHistory();
       updateErrBadge();
       const catalog = Array.isArray(S.modelCatalog) ? S.modelCatalog : [];
-      $('tabModelsCnt').textContent = catalog.length ? String(catalog.length) : '—';
+      const imgList = Array.isArray(S.imageModels) ? S.imageModels : [];
+      const totalModCnt = catalog.length + imgList.length;
+      $('tabModelsCnt').textContent = totalModCnt ? String(totalModCnt) : '—';
       $('tabModelsNew').hidden = !catalog.some((m) => m.isNew);
       if (activeTab === 'models') {
         renderModelsTab();
@@ -4267,8 +4847,16 @@
 
     function schedulePoll() {
       clearTimeout(pollTimer);
+      if (document.hidden) return;
       pollTimer = setTimeout(poll, (S.active?.length || S.modelTest?.running) ? 800 : 4000);
     }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        clearTimeout(pollTimer);
+      } else {
+        void poll();
+      }
+    });
 
     let initialUiMtime = null;
     // /api/state injoignable : on quitte « Chargement… », on le dit clairement et on neutralise « Déconnecter ».
@@ -6218,11 +6806,15 @@
       }
       const useModelBtn = e.target.closest('[data-use-model]');
       if (useModelBtn) {
-        selectedChoice = useModelBtn.dataset.useModel;
+        const chosen = useModelBtn.dataset.useModel;
+        selectedChoice = chosen;
+        S.preferredModel = chosen;
         switchTab('dash');
         renderTiers();
+        syncPowerSlider();
         updateCtxGauge();
-        flash('Modèle sélectionné : ' + shortModel(selectedChoice));
+        void pushSettingPatch({ preferredModel: chosen }).then(() => poll()).catch(() => {});
+        flash('Modèle personnalisé : ' + shortModel(selectedChoice));
         return;
       }
       const approveBtn = e.target.closest('[data-approve-model]');
@@ -6503,9 +7095,12 @@
       if (pickImgBtn) {
         const prevPref = S.imageModelPreference || 'auto';
         const model = pickImgBtn.dataset.pickImgModel || 'auto';
+        const inDash = Boolean(pickImgBtn.closest('#tab-dash'));
+        const toastId = inDash ? 'toast' : 'modelsToast';
         S.imageModelPreference = model;
         renderImageModelsSection();
         renderRoutingPreview();
+        syncPowerSlider();
         try {
           const res = assertOk(await api('/api/image-model', { model }), 'Sélection refusée');
           if (res?.imageModels) S.imageModels = res.imageModels;
@@ -6515,13 +7110,15 @@
           }
           renderImageModelsSection();
           renderRoutingPreview();
-          flash(model === 'auto' ? 'Modèle d’images IA : Auto (par effort)' : `Modèle d’images IA : ${model}${res?.syncedToAccount ? ' (synchro compte FS)' : ''}`, 'modelsToast');
+          syncPowerSlider();
+          flash(model === 'auto' ? 'Images IA : Auto selon palier' : `Images IA : ${compactImgName(model)}`, toastId);
           void poll();
         } catch (err) {
           S.imageModelPreference = prevPref;
           renderImageModelsSection();
           renderRoutingPreview();
-          flash(err.message, 'modelsToast', true);
+          syncPowerSlider();
+          flash(err.message, toastId, true);
         }
         return;
       }
@@ -6548,7 +7145,7 @@
         }
       }
       if ($('updateVerTag')) {
-        $('updateVerTag').textContent = `v${upd?.localVersion || '2.12.0'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
+        $('updateVerTag').textContent = `v${upd?.localVersion || '2.20.0'}${upd?.installedSha ? ' · ' + upd.installedSha : ''}`;
       }
       if ($('updateStatusLine') && upd) {
         $('updateStatusLine').textContent = avail
@@ -6652,7 +7249,505 @@
       const t = Number(el.dataset.start);
       if (t) el.textContent = fmtSec(Math.round((Date.now() - t) / 1000));
     }), 1000);
+    /* =====================================================================
+     * v2.20 Apple Pixel-Craft: France Student Emblem, Multi-AI Team & Personnalisé
+     * ===================================================================== */
+    const expandedModelCards = new Set();
+    let powerCustomOpen = false;
+    let lastRenderedPowerStop = null;
+    let lastPowerTeamSig = '';
+    let lastPowerDrawerSig = '';
+    let draggingPower = false;
+    const LS_ACCENT_KEY = 'fs_atg_accent_theme_v1';
+    const POWER_LEVELS = [
+      { idx: 0, label: 'Léger',    effort: 'standard', profile: 'eco',     ratio: 0,        desc: 'Quotidien ultra-rapide : priorité Mistral 0 % + micro-code éco.' },
+      { idx: 1, label: 'Standard', effort: 'standard', profile: 'auto',    ratio: 1 / 3,    desc: 'Équilibre rapide : Haiku (Code/UI), Luna (API) & Mistral 0 %.' },
+      { idx: 2, label: 'Élevé',    effort: 'deep',     profile: 'auto',    ratio: 2 / 3,    desc: 'Chaque IA sur son point fort : Sonnet (Code/UI), Sol (API) & Terra (Vision).' },
+      { idx: 3, label: 'Ultra',    effort: 'max',      profile: 'quality', ratio: 1,        desc: 'Trio maximal selon la demande : Opus (Code/UI), Fable (Rédaction) & Astra (Maths/API).' },
+    ];
+
+    function compactAiName(idOrName) {
+      const cat = Array.isArray(S.modelCatalog) ? S.modelCatalog : [];
+      const found = cat.find((m) => m.id === idOrName || m.name === idOrName);
+      let raw = String(found?.name || idOrName || '').trim()
+        .replace(/^Claude\s+/i, 'Claude ')
+        .replace(/^Ministral\s+3\s+/i, 'Ministral ')
+        .replace(/-latest$/i, '');
+      if (/^gpt[-_\s]/i.test(raw)) {
+        raw = raw
+          .replace(/^gpt[-_\s]+/i, 'GPT-')
+          .replace(/[-_\s]+(astra|sol|terra|luna|pro|mini|nano)\b/gi, (_, w) => ' ' + w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+      }
+      return raw;
+    }
+
+    function shortChipAiName(idOrName) {
+      const n = compactAiName(idOrName)
+        .replace(/^Claude\s+/i, '')
+        .replace(/^GPT[-\s]?[\d.]+\s*/i, '')
+        .replace(/^Ministral\s+[\d.]*B?\b/i, 'Ministral')
+        .replace(/\s+\d+(?:\.\d+)?(?:\s|$)/g, ' ')
+        .trim();
+      return n || compactAiName(idOrName);
+    }
+
+    function shortChipImgName(idOrName) {
+      const n = compactImgName(idOrName).replace(/^[\d.]+\s*/g, '').trim();
+      return n || compactImgName(idOrName);
+    }
+
+    function compactImgName(idOrName) {
+      const imgs = Array.isArray(S.imageModels) ? S.imageModels : [];
+      const found = imgs.find((m) => m.id === idOrName || m.name === idOrName);
+      const raw = String(found?.name || idOrName || '').trim().replace(/^GPT\s+Image\s+/i, '');
+      return /^\d+(\.\d+)?$/.test(raw) ? `Image ${raw}` : raw;
+    }
+
+    function providerClassOf(id) {
+      const s = String(id || '').toLowerCase();
+      if (/mistral|ministral|codestral|devstral|pixtral|magistral/.test(s)) return 'mistral';
+      if (/claude|opus|sonnet|haiku|fable|mythos/.test(s)) return 'anthropic';
+      if (/gpt|astra|\bsol\b|terra|luna|o1|o3|o4|o5|codex/.test(s)) return 'openai';
+      if (/gemini|gemma|imagen/.test(s)) return 'google';
+      return 'other';
+    }
+
+    function applyAccentTheme(theme) {
+      const valid = ['fs-blue', 'teal', 'emerald', 'amber', 'indigo', 'slate'];
+      const t = valid.includes(theme) ? theme : 'fs-blue';
+      document.documentElement.setAttribute('data-accent', t);
+      try { localStorage.setItem(LS_ACCENT_KEY, t); } catch {}
+      document.querySelectorAll('#accentPickerRow .accent-swatch').forEach((b) => {
+        b.classList.toggle('on', b.dataset.accent === t);
+      });
+    }
+    applyAccentTheme((() => { try { return localStorage.getItem(LS_ACCENT_KEY) || 'fs-blue'; } catch { return 'fs-blue'; } })());
+    document.querySelectorAll('#accentPickerRow .accent-swatch').forEach((b) => {
+      b.addEventListener('click', () => {
+        applyAccentTheme(b.dataset.accent);
+        flash('Couleur d’accent appliquée', 'essentialToast');
+      });
+    });
+
+    function currentPowerStop() {
+      const eff = String(S.reasoningEffort || 'deep').toLowerCase();
+      const prof = normalizeUiProfile(S.routingProfile);
+      if (eff === 'max') return 3;
+      if (eff === 'deep') return 2;
+      if (eff === 'standard') return prof === 'eco' ? 0 : 1;
+      if (prof === 'eco') return 0;
+      if (prof === 'quality') return 3;
+      return 2;
+    }
+
+    /** Computes the live specialist team & non-preselected alternatives for a given Power Stop. */
+    function resolvePowerStopTeam(stopIdx) {
+      const cat = (Array.isArray(S.modelCatalog) ? S.modelCatalog : []).filter((m) => policyOf(m) !== 'deny');
+      const cats = Array.isArray(S.routingMatrix?.categories) ? S.routingMatrix.categories : [];
+      const imgs = Array.isArray(S.imageModels) ? S.imageModels : [];
+      const effKey = stopIdx === 3 ? 'max' : (stopIdx === 2 ? 'deep' : 'standard');
+
+      const catLead = (catId, preferQuotaOnly = false) => {
+        const row = cats.find((c) => c.id === catId);
+        if (!row) return null;
+        if (preferQuotaOnly && Array.isArray(row.chains?.[effKey]) && row.chains[effKey].length) {
+          return row.chains[effKey][0];
+        }
+        return row.primary?.[effKey]
+          || row.chains?.[effKey]?.[0]
+          || row.efforts?.[effKey]?.[0]
+          || null;
+      };
+
+      const exemptModel = cat.find((m) => m.quotaExempt)?.id || S.routingMatrix?.mistralSeparated?.[0] || null;
+      const team = [];
+      const addSpec = (id, role) => {
+        if (!id) return;
+        const existing = team.find((t) => t.id === id);
+        if (existing) {
+          if (!existing.role.includes(role)) existing.role += ` · ${role}`;
+          return;
+        }
+        team.push({ id, name: shortChipAiName(id), fullName: compactAiName(id), role, prov: providerClassOf(id) });
+      };
+
+      if (stopIdx === 3) {
+        // ULTRA: Opus (Code) + Fable (Texte) + Astra (API/Maths) [+ Sunburst 4K]
+        addSpec(catLead('code_arch', true) || 'claude-opus-5-5', 'Code');
+        addSpec(catLead('text_writing', true) || 'claude-fable-5-2', 'Texte');
+        addSpec(catLead('code_backend', true) || catLead('data_math', true) || 'gpt-6.2-astra', 'API');
+      } else if (stopIdx === 2) {
+        // ÉLEVÉ: Sonnet (Code) + Sol (API) + Terra (Vision)
+        addSpec(catLead('code_arch', true) || 'claude-sonnet-5-5', 'Code');
+        addSpec(catLead('code_backend', true) || 'gpt-6.2-sol', 'API');
+        addSpec(catLead('vision_computer', true) || 'gpt-6.1-terra', 'Vision');
+      } else if (stopIdx === 1) {
+        // STANDARD: Haiku (Code) + Luna (API) + Mistral (0 %)
+        addSpec(catLead('code_arch', true) || 'claude-haiku-5-5', 'Code');
+        addSpec(catLead('code_backend', true) || 'gpt-6-luna', 'API');
+        if (exemptModel) addSpec(exemptModel, '0 %');
+      } else {
+        // LÉGER: Mistral 0 % + Haiku micro-code
+        if (exemptModel) addSpec(exemptModel, '0 %');
+        addSpec(catLead('code_arch', true) || 'claude-haiku-5-5', 'Code');
+      }
+
+      // Resolve default Image AI specialist for this stop
+      const imgRow = cats.find((c) => c.id === 'image_generation');
+      const autoImgId = imgRow?.imageModels?.[effKey]
+        || (stopIdx === 3
+          ? (imgs.find((m) => /sunburst|ultra|pro|max/i.test(m.id))?.id || imgs[0]?.id || 'gpt-image-2.6-sunburst')
+          : (stopIdx === 2
+            ? (imgs.find((m) => /2\.[6-9]-flare|3\.\d+-flare|flare/i.test(m.id))?.id || 'gpt-image-2.6-flare')
+            : (imgs.slice().reverse().find((m) => /flare/i.test(m.id))?.id || 'gpt-image-2.5-flare')));
+      const prefImg = (S.imageModelPreference && S.imageModelPreference !== 'auto') ? S.imageModelPreference : '';
+      const activeImgId = prefImg || autoImgId;
+      const imgRole = prefImg ? 'Img★' : (stopIdx === 3 ? '4K' : 'Img');
+
+      const preselectedIds = new Set(team.map((t) => t.id));
+      const otherModels = cat.filter((m) => !preselectedIds.has(m.id));
+      return { team, preselectedIds, otherModels, autoImgId, activeImgId, imgRole, imgs, allAllowed: cat };
+    }
+
+    function togglePowerCustomDrawer(forceOpen = null) {
+      powerCustomOpen = typeof forceOpen === 'boolean' ? forceOpen : !powerCustomOpen;
+      const wrap = $('powerCustomWrap');
+      const btn = $('powerCustomBtn');
+      if (!wrap || !btn) return;
+      btn.setAttribute('aria-expanded', powerCustomOpen ? 'true' : 'false');
+      if (powerCustomOpen) {
+        wrap.hidden = false;
+        requestAnimationFrame(() => wrap.classList.add('is-open'));
+      } else {
+        wrap.classList.remove('is-open');
+        setTimeout(() => { if (!powerCustomOpen) wrap.hidden = true; }, 320);
+      }
+    }
+
+    function renderPowerCustomDrawer(info, pinnedId) {
+      const textBox = $('pcustTextList');
+      const imgBox = $('pcustImgList');
+      if (!textBox || !imgBox) return;
+
+      const others = info.otherModels;
+      const prefImg = (S.imageModelPreference && S.imageModelPreference !== 'auto') ? S.imageModelPreference : 'auto';
+      const sig = JSON.stringify([pinnedId || '', prefImg, info.autoImgId, info.team.map((t) => t.id), others.map((m) => m.id), info.imgs.map((i) => i.id)]);
+      if (sig === lastPowerDrawerSig && textBox.children.length) return;
+      lastPowerDrawerSig = sig;
+
+      if ($('pcustOtherCnt')) {
+        $('pcustOtherCnt').textContent = `${others.length} autre(s) sur ${info.allAllowed.length} IA`;
+      }
+      const autoPill = `<button type="button" class="pcust-pill ${!pinnedId ? 'on' : ''}" data-custom-model="">
+        <span class="prov-dot google"></span>
+        <span>Équipe du palier <small>· Auto (${info.team.length} IA)</small></span>
+      </button>`;
+
+      // Include pinnedId even if it happened to belong to preselectedIds, plus all non-preselected models
+      const listModels = pinnedId && !others.some((m) => m.id === pinnedId)
+        ? [...info.allAllowed.filter((m) => m.id === pinnedId), ...others]
+        : others;
+
+      const modelPills = listModels.map((m) => {
+        const spec = Array.isArray(m.bestCategories) && m.bestCategories[0] ? m.bestCategories[0] : (m.quotaExempt ? '0 %' : m.tier);
+        const isOn = pinnedId === m.id;
+        return `<button type="button" class="pcust-pill ${isOn ? 'on' : ''}" data-custom-model="${esc(m.id)}" title="${esc(m.name)} (${esc(m.id)})">
+          <span class="prov-dot ${providerClassOf(m.id)}"></span>
+          <span>${esc(compactAiName(m.id))} <small>· ${esc(spec)}</small></span>
+        </button>`;
+      }).join('');
+      textBox.innerHTML = autoPill + modelPills;
+
+      const imgs = info.imgs.length ? info.imgs : [
+        { id: 'gpt-image-2.6-sunburst', name: 'GPT Image 2.6 Sunburst', speedLabel: '4K · SVG' },
+        { id: 'gpt-image-2.6-flare', name: 'GPT Image 2.6 Flare', speedLabel: 'Rapide' },
+        { id: 'gpt-image-2.5-sunburst', name: 'GPT Image 2.5 Sunburst', speedLabel: 'Fidélité' },
+        { id: 'gpt-image-2.5-flare', name: 'GPT Image 2.5 Flare', speedLabel: 'Éco' },
+      ];
+      if ($('pcustImgCnt')) $('pcustImgCnt').textContent = `${imgs.length} modèles`;
+      const autoImgPill = `<button type="button" class="pcust-pill is-img ${prefImg === 'auto' ? 'on' : ''}" data-pick-img-model="auto">
+        <span class="prov-dot image"></span>
+        <span>Auto palier <small>· ${esc(compactImgName(info.autoImgId))}</small></span>
+      </button>`;
+      const imgPills = imgs.map((im) => {
+        const tag = im.speedLabel || (im.variant === 'sunburst' ? '4K · Précis' : 'Rapide');
+        return `<button type="button" class="pcust-pill is-img ${prefImg === im.id ? 'on' : ''}" data-pick-img-model="${esc(im.id)}" title="${esc(im.bestFor || im.name)}">
+          <span class="prov-dot image"></span>
+          <span>${esc(compactImgName(im.id))} <small>· ${esc(tag)}</small></span>
+        </button>`;
+      }).join('');
+      imgBox.innerHTML = autoImgPill + imgPills;
+    }
+
+    function updatePowerTrackGeometry(track, ratio) {
+      if (!track) return;
+      track.style.setProperty('--p-ratio', ratio.toFixed(6));
+      document.querySelectorAll('#powerStopsDots i').forEach((d) => {
+        const di = Number(d.dataset.sdot);
+        const dotRatio = di / 3;
+        const underKnob = Math.abs(ratio - dotRatio) < 0.06;
+        d.classList.toggle('is-active', underKnob);
+        d.classList.toggle('is-covered', !underKnob && dotRatio < ratio);
+      });
+    }
+
+    function syncPowerSlider(overrideStop = null, continuousRatio = null) {
+      const card = $('powerSliderCard');
+      if (!card) return;
+      if (draggingPower && continuousRatio === null) return;
+      const pinnedId = (selectedChoice && !selectedChoice.startsWith('tier:')) ? selectedChoice : (S.preferredModel || '');
+      const isAuto = String(S.reasoningEffort || 'deep').toLowerCase() === 'auto' && overrideStop === null && continuousRatio === null && !pinnedId;
+      const stopIdx = overrideStop !== null ? overrideStop : currentPowerStop();
+      const lvl = POWER_LEVELS[Math.max(0, Math.min(3, stopIdx))];
+      const ratio = isAuto ? 0.5 : (typeof continuousRatio === 'number' ? Math.max(0, Math.min(1, continuousRatio)) : lvl.ratio);
+      const info = resolvePowerStopTeam(lvl.idx);
+
+      card.classList.toggle('is-auto', isAuto);
+      const track = $('powerTrack');
+      updatePowerTrackGeometry(track, ratio);
+      if (track) {
+        track.setAttribute('aria-valuenow', isAuto ? 'auto' : String(lvl.idx));
+        track.setAttribute('aria-valuetext', isAuto ? 'Auto (Léger → Ultra)' : lvl.label);
+      }
+
+      const ico = $('powerFsIco');
+      if (ico) {
+        ico.setAttribute('data-auto', isAuto ? 'true' : 'false');
+        if (ico.getAttribute('data-level') !== String(lvl.idx)) ico.setAttribute('data-level', String(lvl.idx));
+      }
+
+      const swapped = lastRenderedPowerStop !== null && lastRenderedPowerStop !== lvl.idx;
+      lastRenderedPowerStop = lvl.idx;
+
+      const lvlEl = $('powerLvlName');
+      const nextTitle = isAuto ? 'Auto' : lvl.label;
+      if (lvlEl && lvlEl.textContent !== nextTitle) {
+        lvlEl.textContent = nextTitle;
+        if (swapped && continuousRatio === null) { lvlEl.classList.remove('is-swapping'); void lvlEl.offsetWidth; lvlEl.classList.add('is-swapping'); }
+      }
+      if ($('powerAutoBtn')) $('powerAutoBtn').classList.toggle('on', isAuto);
+      if ($('powerDragTip')) $('powerDragTip').textContent = lvl.label;
+
+      const pill = $('powerModelPill');
+      const modelNameEl = $('powerModelName');
+      if (modelNameEl && pill) {
+        const nextPill = pinnedId
+          ? `Forcé : ${compactAiName(pinnedId)}`
+          : (isAuto ? 'Léger → Ultra auto' : `${info.team.length} IA + Image`);
+        if (modelNameEl.textContent !== nextPill) modelNameEl.textContent = nextPill;
+        pill.classList.toggle('is-pinned', Boolean(pinnedId));
+      }
+
+      if ($('powerCustomLbl')) {
+        const prefImg = (S.imageModelPreference && S.imageModelPreference !== 'auto') ? S.imageModelPreference : '';
+        const nextCust = (pinnedId && prefImg)
+          ? `Personnalisé · ${shortChipAiName(pinnedId)} + ${compactImgName(prefImg)}`
+          : (pinnedId ? `Personnalisé · ${compactAiName(pinnedId)}`
+            : (prefImg ? `Personnalisé · Image ${compactImgName(prefImg)}`
+              : `Personnalisé (${info.otherModels.length} autres IA & Images)`));
+        if ($('powerCustomLbl').textContent !== nextCust) $('powerCustomLbl').textContent = nextCust;
+      }
+
+      document.querySelectorAll('#powerStopsLbls .power-stop-btn').forEach((b) => {
+        b.classList.toggle('on', !isAuto && Number(b.dataset.pstop) === lvl.idx);
+      });
+
+      // Only rebuild specialist strip when stop / auto / team / image actually changes (never during drag frames!)
+      const teamRow = $('powerTeamRow');
+      const teamSig = JSON.stringify([isAuto ? 'auto' : lvl.idx, pinnedId || '', info.team.map((t) => `${t.id}:${t.role}`), info.activeImgId || '', info.imgRole]);
+      if (teamRow && teamSig !== lastPowerTeamSig) {
+        lastPowerTeamSig = teamSig;
+        let chips;
+        if (pinnedId) {
+          chips = [`<span class="power-spec-chip"><span class="prov-dot ${providerClassOf(pinnedId)}"></span><strong>${esc(compactAiName(pinnedId))}</strong><em>· Forcé</em></span>`];
+        } else if (isAuto) {
+          chips = [
+            `<span class="power-spec-chip" title="Tâches rapides & quotidiennes en 0 % hors-quota"><span class="prov-dot mistral"></span><strong>Mistral</strong><em>· 0 %</em></span>`,
+            `<span class="power-spec-chip" title="Tâches techniques & UI courantes"><span class="prov-dot anthropic"></span><strong>Sonnet</strong><em>· Élevé</em></span>`,
+            `<span class="power-spec-chip" title="Architecture, maths, rédaction complexe"><span class="prov-dot openai"></span><strong>Opus/Astra</strong><em>· Ultra</em></span>`,
+            `<span class="power-spec-chip" title="Images IA : ${esc(compactImgName(info.activeImgId))}"><span class="prov-dot image"></span><strong>${esc(shortChipImgName(info.activeImgId))}</strong><em>· Auto</em></span>`,
+          ];
+        } else {
+          chips = info.team.map((t) => `<span class="power-spec-chip" title="${esc(t.fullName)} → ${esc(t.role)}"><span class="prov-dot ${t.prov}"></span><strong>${esc(t.name)}</strong><em>· ${esc(t.role)}</em></span>`);
+          if (info.activeImgId) {
+            chips.push(`<span class="power-spec-chip" title="Images IA : ${esc(compactImgName(info.activeImgId))}"><span class="prov-dot image"></span><strong>${esc(shortChipImgName(info.activeImgId))}</strong><em>· ${esc(info.imgRole)}</em></span>`);
+          }
+        }
+        teamRow.innerHTML = chips.join('');
+      }
+
+      if (continuousRatio === null) renderPowerCustomDrawer(info, pinnedId);
+    }
+
+    async function applyPowerStop(stopIdx) {
+      const lvl = POWER_LEVELS[Math.max(0, Math.min(3, Number(stopIdx) || 0))];
+      const prevEffort = S.reasoningEffort;
+      const prevProfile = S.routingProfile;
+      const prevPreferred = S.preferredModel || '';
+      S.reasoningEffort = lvl.effort;
+      S.routingProfile = lvl.profile;
+      S.preferredModel = '';
+      if (selectedChoice) { selectedChoice = ''; renderTiers(false); }
+      syncPowerSlider(lvl.idx);
+      document.querySelectorAll('#reasoningSeg button').forEach((b) => b.classList.toggle('on', b.dataset.effort === lvl.effort));
+      syncLiquidPill($('reasoningSeg'), { animate: true });
+      syncProfilePills(true);
+      renderRoutingPreview();
+      try {
+        await pushSettingPatch({ reasoningEffort: lvl.effort, routingProfile: lvl.profile, preferredModel: '' });
+        flash(`Puissance : ${lvl.label}`, 'toast');
+        void poll();
+      } catch (err) {
+        S.reasoningEffort = prevEffort;
+        S.routingProfile = prevProfile;
+        S.preferredModel = prevPreferred;
+        syncPowerSlider();
+        syncProfilePills(true);
+        void poll();
+        flash(err.message, 'toast', true);
+      }
+    }
+
+    $('powerAutoBtn')?.addEventListener('click', async () => {
+      const isAutoNow = String(S.reasoningEffort || '').toLowerCase() === 'auto' && !S.preferredModel && !selectedChoice;
+      const prevEffort = S.reasoningEffort;
+      const prevProfile = S.routingProfile;
+      const prevPreferred = S.preferredModel || '';
+      const nextEffort = isAutoNow ? 'deep' : 'auto';
+      S.reasoningEffort = nextEffort;
+      S.routingProfile = 'auto';
+      S.preferredModel = '';
+      if (selectedChoice) { selectedChoice = ''; renderTiers(false); }
+      syncPowerSlider();
+      document.querySelectorAll('#reasoningSeg button').forEach((b) => b.classList.toggle('on', b.dataset.effort === nextEffort));
+      syncLiquidPill($('reasoningSeg'), { animate: true });
+      syncProfilePills(true);
+      renderRoutingPreview();
+      try {
+        await pushSettingPatch({ reasoningEffort: nextEffort, routingProfile: 'auto', preferredModel: '' });
+        flash(nextEffort === 'auto' ? 'Auto activé (Léger → Ultra selon la demande)' : 'Puissance : Élevé', 'toast');
+        void poll();
+      } catch (err) {
+        S.reasoningEffort = prevEffort;
+        S.routingProfile = prevProfile;
+        S.preferredModel = prevPreferred;
+        syncPowerSlider();
+        syncProfilePills(true);
+        void poll();
+        flash(err.message, 'toast', true);
+      }
+    });
+
+    document.querySelectorAll('#powerStopsLbls .power-stop-btn').forEach((b) => {
+      b.addEventListener('click', () => { void applyPowerStop(Number(b.dataset.pstop)); });
+    });
+
+    const pTrack = $('powerTrack');
+    if (pTrack) {
+      let downX = 0;
+      let hasDragged = false;
+      let dragRaf = 0;
+      let latestRatio = currentPowerStop() / 3;
+      const ratioFromEvent = (ev) => {
+        const rect = pTrack.getBoundingClientRect();
+        const travel = Math.max(1, rect.width - 22);
+        return Math.max(0, Math.min(1, (ev.clientX - rect.left - 11) / travel));
+      };
+      pTrack.addEventListener('pointerdown', (ev) => {
+        draggingPower = true;
+        hasDragged = false;
+        downX = ev.clientX;
+        latestRatio = ratioFromEvent(ev);
+        pTrack.setPointerCapture?.(ev.pointerId);
+      });
+      pTrack.addEventListener('pointermove', (ev) => {
+        if (!draggingPower) return;
+        if (!hasDragged && Math.abs(ev.clientX - downX) > 3) {
+          hasDragged = true;
+          pTrack.classList.add('is-dragging');
+        }
+        if (!hasDragged) return;
+        latestRatio = ratioFromEvent(ev);
+        if (!dragRaf) {
+          dragRaf = requestAnimationFrame(() => {
+            dragRaf = 0;
+            if (!draggingPower) return;
+            syncPowerSlider(Math.round(latestRatio * 3), latestRatio);
+          });
+        }
+      });
+      const finishPowerDrag = (ev) => {
+        if (!draggingPower) return;
+        draggingPower = false;
+        if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+        pTrack.classList.remove('is-dragging');
+        const r = ratioFromEvent(ev);
+        const targetStop = Math.round(r * 3);
+        void applyPowerStop(targetStop);
+      };
+      pTrack.addEventListener('pointerup', finishPowerDrag);
+      pTrack.addEventListener('pointercancel', finishPowerDrag);
+      pTrack.addEventListener('keydown', (ev) => {
+        const cur = currentPowerStop();
+        if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') { ev.preventDefault(); void applyPowerStop(Math.min(3, cur + 1)); }
+        if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') { ev.preventDefault(); void applyPowerStop(Math.max(0, cur - 1)); }
+      });
+    }
+
+    $('powerCustomBtn')?.addEventListener('click', () => togglePowerCustomDrawer());
+    $('powerModelPill')?.addEventListener('click', () => togglePowerCustomDrawer());
+    $('quickOpenMatrixLink')?.addEventListener('click', () => {
+      switchTab('models');
+      $('subtab-models-matrix')?.click();
+    });
+    $('openFullCatalogBtn')?.addEventListener('click', () => switchTab('models'));
+    $('openFullMatrixBtn')?.addEventListener('click', () => {
+      switchTab('models');
+      $('subtab-models-matrix')?.click();
+    });
+
+    $('pcustTextList')?.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-custom-model]');
+      if (!btn) return;
+      const chosen = String(btn.dataset.customModel || '').trim();
+      const prevPreferred = S.preferredModel || '';
+      const prevChoice = selectedChoice;
+      S.preferredModel = chosen;
+      selectedChoice = chosen;
+      renderTiers(false);
+      syncPowerSlider();
+      updateCtxGauge();
+      try {
+        await pushSettingPatch({ preferredModel: chosen });
+        flash(chosen ? `Personnalisé : ${compactAiName(chosen)}` : 'Retour à l’équipe du palier (Auto)', 'toast');
+        void poll();
+      } catch (err) {
+        S.preferredModel = prevPreferred;
+        selectedChoice = prevChoice;
+        renderTiers(false);
+        syncPowerSlider();
+        flash(err.message, 'toast', true);
+      }
+    });
+
+    // Expand / collapse compact model cards
+    $('modelList')?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-expand-model]');
+      if (!btn) return;
+      ev.stopPropagation();
+      const id = btn.dataset.expandModel;
+      const card = btn.closest('.model-card');
+      if (expandedModelCards.has(id)) {
+        expandedModelCards.delete(id);
+        card?.classList.remove('is-expanded');
+      } else {
+        expandedModelCards.add(id);
+        card?.classList.add('is-expanded');
+      }
+    });
+
     renderTiers(false);
+    syncPowerSlider();
     requestAnimationFrame(() => refreshAllLiquidPills(document, false));
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(() => refreshAllLiquidPills(document, false)).catch(() => {});

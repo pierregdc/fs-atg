@@ -1,8 +1,8 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.12.0 pour Antigravity : routage 12 catégories piloté par l’effort de raisonnement (Auto, Standard, Approfondi, Maximum) avec cascade complète du meilleur au moins bon, voie Mistral 0 % séparée, découverte live des modèles d’images IA (API Swagger) et interface sombre refondue.",
-  "version": "2.12.0",
+  "description": "Orchestrateur France Student v2.20.0 pour Antigravity : refonte visuelle Apple-grade au pixel près, barre de puissance par équipes spécialisées (Léger / Standard / Élevé / Ultra + Auto + Personnalisé IA & Images), routage futur-proof multi-familles, onglet MCP dédié et voie Mistral 0 % séparée.",
+  "version": "2.20.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour créer ou modifier directement ce module avec France Student",

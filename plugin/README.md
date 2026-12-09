@@ -1,14 +1,24 @@
-# France Student [ATG] (`fs-atg` v2.12.0)
+# France Student [ATG] (`fs-atg` v2.20.0)
 
-Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js à rendu *Liquid Glass* par défaut, avec option mat épuré, **Auto-Updater GitHub** intégré et **Computer Use autonome**).
+Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js sombre aux couleurs France Student, **curseur de puissance GPU**, **onglet MCP dédié**, **Apparence personnalisable BÊTA**, **Auto-Updater GitHub** et **Computer Use autonome**).
 
-Il délègue l’exploration, la planification, l’édition atomique de code (`/undo`), le raisonnement approfondi, la création d’artifacts Canvas, le pilotage bureau Windows (*Computer Use* + boucle Vision Live) et les recherches web directement aux modèles France Student afin d’économiser le quota Antigravity.
+Il délègue l’exploration, la planification, l’édition atomique de code (`/undo`), le raisonnement approfondi, la création d’artifacts Canvas, la génération d’images IA, le pilotage bureau Windows (*Computer Use* + boucle Vision Live) et les recherches web directement aux modèles France Student afin d’économiser le quota Antigravity.
 
 <div align="center">
-  <img src="assets/screenshots/fs-atg-home.png" alt="Onglet Accueil" width="260" />
-  <img src="assets/screenshots/fs-atg-models.png" alt="Onglet Modèles" width="260" />
-  <img src="assets/screenshots/fs-atg-settings.png" alt="Onglet Réglages" width="260" />
+  <img src="assets/screenshots/fs-atg-home.png" alt="Onglet Accueil" width="210" />
+  <img src="assets/screenshots/fs-atg-models.png" alt="Onglet Modèles" width="210" />
+  <img src="assets/screenshots/fs-atg-mcp.png" alt="Onglet MCP" width="210" />
+  <img src="assets/screenshots/fs-atg-settings.png" alt="Onglet Réglages" width="210" />
 </div>
+
+---
+
+## Nouveautés / Mises à jour — Changelog v2.20.0
+
+- **Refonte UI complète & fluide** : interface sombre épurée France Student en **4 onglets** (**Accueil**, **Modèles**, **MCP**, **Réglages**), suppression des doublons et transitions GPU 60 fps.
+- **Curseur de puissance Blanc → Bleu (`22 px`)** : sélection **Léger / Standard / Élevé / Ultra**, mode **Auto** grisé qui choisit seul le palier adapté, bulle flottante pendant le glissement et tiroir **Personnalisé** pour choisir une autre IA texte ou un modèle **Image IA**.
+- **Routage spécialisé & futurs modèles** : attribution par point fort (**Claude Opus 5.5** Code/UI, **Claude Fable 5.2** Rédaction, **GPT-6.2 Astra** Maths/Backend/API, **Mistral 0 %** à part) + correctif UUID pour la génération/téléchargement d’images.
+- **Onglet `MCP` & étiquettes `BÊTA`** : onglet dédié aux connecteurs MCP vérifiés, avec badge **`BÊTA`** sur les fonctions récentes/externes (**Apparence & Couleur d’accent** dans Réglages et passerelles Hub MCP).
 
 ---
 

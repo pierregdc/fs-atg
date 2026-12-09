@@ -25,7 +25,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.12.0';
+export const CONNECTOR_VERSION = '2.20.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
@@ -272,9 +272,9 @@ export function detectModelProvider(id, meta = null) {
   const s = String(id || '').toLowerCase();
   const rawProv = String(meta?.provider || meta?.owned_by || '').toLowerCase();
   if (/mistral|ministral|codestral|devstral|pixtral|magistral/i.test(s) || rawProv.includes('mistral')) return 'mistral';
-  if (/claude|opus|sonnet|haiku|fable/i.test(s) || rawProv.includes('anthropic')) return 'anthropic';
-  if (/(?:^|\b)(?:gpt|o1|o3|o4|codex|astra|\bsol\b|terra|luna)/i.test(s) || /\b(?:sol|astra|terra|luna)\b/i.test(s) || rawProv.includes('openai')) return 'openai';
-  if (/gemini/i.test(s) || rawProv.includes('google')) return 'google';
+  if (/claude|opus|sonnet|haiku|fable|mythos/i.test(s) || rawProv.includes('anthropic')) return 'anthropic';
+  if (/(?:^|\b)(?:gpt|o1|o3|o4|o5|codex|astra|\bsol\b|terra|luna)/i.test(s) || /\b(?:sol|astra|terra|luna)\b/i.test(s) || rawProv.includes('openai')) return 'openai';
+  if (/gemini|gemma|imagen/i.test(s) || rawProv.includes('google')) return 'google';
   return 'other';
 }
 
@@ -645,8 +645,8 @@ export function scoreImageModelPower(id) {
   const verMatch = /(\d+(?:\.\d+)?)/.exec(s);
   const ver = verMatch ? Number(verMatch[1]) : 1;
   let variantBonus = 5;
-  if (/sunburst|ultra|pro|max|hd/i.test(s)) variantBonus = 18;
-  else if (/flare|turbo|fast|balanced/i.test(s)) variantBonus = 10;
+  if (/sunburst|ultra|pro|max|hd|recraft|ideogram/i.test(s)) variantBonus = 18;
+  else if (/flare|turbo|fast|balanced|flash|schnell|dev/i.test(s)) variantBonus = 10;
   else if (/mini|lite|nano/i.test(s)) variantBonus = 2;
   return Math.round(ver * 100) + variantBonus;
 }
@@ -658,8 +658,8 @@ export function describeImageModel(id) {
   const low = clean.toLowerCase();
   const verMatch = /(\d+(?:\.\d+)?)/.exec(low);
   const generation = verMatch ? Number(verMatch[1]) : 2;
-  const isHigh = /sunburst|ultra|pro|max|hd/i.test(low);
-  const isMid = !isHigh && /flare|plus|balanced/i.test(low);
+  const isHigh = /sunburst|ultra|pro|max|hd|recraft|ideogram/i.test(low);
+  const isMid = !isHigh && /flare|plus|balanced|flash|turbo|schnell|dev/i.test(low);
   const niceName = clean
     .split(/[-_]+/)
     .map((part) => (/^gpt$/i.test(part) ? 'GPT' : part.charAt(0).toUpperCase() + part.slice(1)))
@@ -772,8 +772,8 @@ export function pickImageGenerationModel(prompt = '', imageModels = null, {
   const txt = String(prompt || '').trim();
   const eff = normalizeReasoningEffort(reasoningEffort, 'auto');
   const pickMatching = (predicate) => allIds.filter(predicate);
-  const isSunburst = (id) => /sunburst|ultra|pro|max|hd/i.test(id);
-  const isFlare = (id) => /flare|turbo|fast|balanced/i.test(id);
+  const isSunburst = (id) => /sunburst|ultra|pro|max|hd|recraft|ideogram/i.test(id);
+  const isFlare = (id) => !isSunburst(id) && /flare|turbo|fast|balanced|flash|schnell|dev/i.test(id);
   const uniq = (list) => [...new Set([...list, ...allIds])].filter((id) => allIds.includes(id));
 
   const sunbursts = pickMatching(isSunburst);
@@ -919,6 +919,7 @@ export const DEFAULT_STATE = {
   canvasMode: 'auto',
   imageGenMode: 'auto',
   imageModelPreference: 'auto',
+  preferredModel: '',
   smartRouting: true,
   quotaSaver: true,
   autoUpdate: true,
@@ -2481,11 +2482,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Texte / Docs',
     icon: 'file-text',
     description: 'Rédaction pro/créative, documentation, README, synthèse, reformulation, traduction',
-    benchmarkNote: 'Claude Opus & Sonnet 5.5 style le plus naturel sans clichés IA ; Haiku 5.5 / Luna en éco',
+    benchmarkNote: 'Claude Fable 5.2 leader plume naturelle, synthèse & nuance ; Sonnet 5.5 équilibré ; Mistral 0% / Haiku en éco',
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
-      'claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
       'claude-sonnet-5-5', 'claude-sonnet', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol',
       'claude-haiku-5-5', 'gpt-6-luna', 'claude-haiku', 'gpt-5.6-luna', 'gpt-5.4-mini',
     ],
@@ -2605,26 +2606,113 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
 
 export const TASK_CATEGORIES = Object.freeze(Object.keys(CATEGORY_ROUTING_MATRIX));
 
-/** Returns concise specialty tags for a model ID based on the benchmark matrix. */
+/** Returns concise specialty tags for a model ID based on the benchmark matrix (current & future families). */
 export function modelBestCategories(id, meta = null) {
   const low = String(id || '').toLowerCase();
-  if (isQuotaExemptModel(id, meta)) return ['Texte & Résumé', 'Recherche simple', 'Secours 0 %'];
-  if (low.includes('opus')) return ['Code / Archi', 'UI / Canvas', 'Rédaction'];
-  if (low.includes('fable') || low.includes('mythos')) return ['Raisonnement long', 'Architecture', 'Rédaction'];
-  if (low.includes('6.2-astra') || (low.includes('astra') && !low.includes('5'))) return ['Backend / Algo', 'Recherche Web', 'Intégration / Vision'];
-  if (low.includes('sonnet')) return ['UI / Frontend', 'Code / Archi', 'Texte / Docs'];
-  if (low.includes('6.2-sol')) return ['Backend / API', 'Recherche Web', 'Polyvalent'];
-  if (low.includes('terra')) return ['Vision / Bureau', 'Rapide 3×', 'Éco équilibré'];
+  if (isQuotaExemptModel(id, meta)) {
+    if (/codestral|devstral/i.test(low)) return ['Code 0 %', 'Autocomplétion', 'Secours 0 %'];
+    if (/pixtral/i.test(low)) return ['Vision 0 %', 'Documents', 'Secours 0 %'];
+    if (/magistral/i.test(low)) return ['Maths & Logique 0 %', 'Raisonnement', 'Secours 0 %'];
+    return ['Quotidien & Résumé', 'Veille simple', 'Hors-quota 0 %'];
+  }
+  if (low.includes('fable') || low.includes('mythos')) return ['Rédaction & Synthèse', 'Plume naturelle', 'Architecture'];
+  if (low.includes('opus')) return ['Code / Archi', 'UI / Frontend', '3D & Créatif'];
+  if (low.includes('6.2-astra') || (low.includes('astra') && !low.includes('5')) || /\bo[345]\b/i.test(low)) return ['Backend / Maths', 'Recherche Web', 'API & Vision'];
+  if (low.includes('sonnet')) return ['Code & UI', 'Rédaction pro', 'Équilibré'];
+  if (low.includes('6.2-sol')) return ['Backend / SQL', 'API & Web', 'Maths équilibré'];
+  if (low.includes('terra')) return ['Vision / Bureau', 'Exploration 3×', 'Éco rapide'];
+  if (/gemini/i.test(low)) return /flash/i.test(low) ? ['Grand contexte', 'Vision rapide', 'Veille'] : ['Multimodal & PDF', 'Grand contexte', 'Maths & Web'];
+  if (/deepseek-r|qwq|reasoner/i.test(low)) return ['Maths & Preuves', 'Algos complexes', 'Debug'];
+  if (/coder|codex/i.test(low)) return ['Code pur', 'Backend / Tests', 'Refactoring'];
+  if (/grok/i.test(low)) return ['Veille temps réel', 'Recherche Web', 'Synthèse'];
   if (low.includes('sol')) return ['Code & API', 'Équilibré'];
-  if (low.includes('haiku')) return ['UI / Texte rapide', '1M ctx · Éco'];
-  if (low.includes('luna')) return ['Triage / Veille', 'Ultra-éco'];
+  if (low.includes('haiku')) return ['Code & UI rapide', 'Texte · Éco'];
+  if (low.includes('luna')) return ['API & Triage', 'Ultra-éco'];
   return ['Polyvalent'];
 }
 
-function matchLadderPosition(modelId, ladder = []) {
+/**
+ * Future-proof specialty affinity bonus for any current or unseen future model (Claude 6, GPT-7,
+ * Gemini 3/4, DeepSeek R2/V4, Grok 4, Qwen 3, Codestral/Devstral/Magistral/Pixtral, o5, etc.).
+ */
+export function scoreCategoryAffinity(modelId, categoryId, meta = null) {
+  const s = String(modelId || '').toLowerCase();
+  const prov = detectModelProvider(modelId, meta);
+  const cat = String(categoryId || 'general');
+
+  // Mistral specialized families (used within the separate 0%-quota lane)
+  if (prov === 'mistral') {
+    if (/codestral|devstral/.test(s)) {
+      return ['code_arch', 'code_backend', 'code_frontend', 'integration_devops', 'code_search'].includes(cat) ? 340 : 110;
+    }
+    if (/pixtral/.test(s)) return cat === 'vision_computer' ? 350 : 120;
+    if (/magistral/.test(s)) return ['data_math', 'code_backend'].includes(cat) ? 340 : 130;
+    if (/large/.test(s)) return ['text_writing', 'web_research', 'general'].includes(cat) ? 260 : 180;
+    return ['text_writing', 'code_search', 'web_research', 'general'].includes(cat) ? 210 : 140;
+  }
+
+  // Anthropic: Fable/Mythos = editorial/writing #1; Opus/Sonnet/Haiku = SWE, Architecture, UI/UX, 3D
+  if (prov === 'anthropic') {
+    if (/fable|mythos/.test(s)) {
+      if (cat === 'text_writing') return 420;
+      if (cat === 'code_arch' || cat === 'creative_3d') return 250;
+      if (cat === 'code_frontend') return 230;
+      return 140;
+    }
+    if (['code_arch', 'code_frontend', 'creative_3d'].includes(cat)) return 275;
+    if (cat === 'text_writing') return 240;
+    return 125;
+  }
+
+  // OpenAI: Astra/o-series = Math/Backend/API/Web/Vision #1; Sol = balanced API/SQL/Web; Terra = Vision/Exploration
+  if (prov === 'openai') {
+    if (/terra/.test(s)) {
+      if (['vision_computer', 'code_search'].includes(cat)) return 310;
+      if (['code_frontend', 'web_research'].includes(cat)) return 210;
+      return 165;
+    }
+    if (/astra|\bo[345]\b|codex/.test(s)) {
+      if (['code_backend', 'data_math', 'integration_devops'].includes(cat)) return 295;
+      if (['web_research', 'vision_computer', 'image_generation', 'general'].includes(cat)) return 270;
+      return 150;
+    }
+    if (['code_backend', 'integration_devops', 'web_research', 'data_math', 'general', 'code_search'].includes(cat)) return 245;
+    if (cat === 'vision_computer') return 215;
+    return 145;
+  }
+
+  // Google Gemini (present or future Gemini 3.x / 4.x): native multimodal, massive context, web & math
+  if (prov === 'google') {
+    if (['vision_computer', 'web_research', 'code_search'].includes(cat)) return 290;
+    if (['data_math', 'text_writing', 'general'].includes(cat)) return 250;
+    if (['code_frontend', 'code_arch', 'code_backend'].includes(cat)) return 220;
+    return 180;
+  }
+
+  // Other frontier families (DeepSeek R1/R2/V4, Qwen Coder/QwQ, Grok 3/4, Kimi K3, Llama 4/5)
+  if (/deepseek-r|qwq|reasoner|thinking/.test(s)) {
+    if (['data_math', 'code_backend'].includes(cat)) return 285;
+    if (cat === 'code_arch') return 235;
+    return 150;
+  }
+  if (/coder/.test(s)) {
+    return ['code_backend', 'code_arch', 'code_frontend', 'integration_devops'].includes(cat) ? 265 : 130;
+  }
+  if (/grok/.test(s)) {
+    return ['web_research', 'general', 'data_math'].includes(cat) ? 255 : 165;
+  }
+  return 160;
+}
+
+function exactLadderIndex(modelId, ladder = []) {
   const low = String(modelId || '').toLowerCase();
-  const exact = ladder.findIndex((p) => low === String(p).toLowerCase());
+  return ladder.findIndex((p) => low === String(p).toLowerCase());
+}
+
+function matchLadderPosition(modelId, ladder = []) {
+  const exact = exactLadderIndex(modelId, ladder);
   if (exact >= 0) return exact;
+  const low = String(modelId || '').toLowerCase();
   const sub = ladder.findIndex((p) => low.includes(String(p).toLowerCase()));
   return sub >= 0 ? sub + 0.5 : 999;
 }
@@ -2660,19 +2748,30 @@ export function buildCategoryFallbackChain(categoryId, availableModels = [], sta
 
   const mistralPriority = ['mistral-large-4', 'mistral-large', 'mistral-medium', 'codestral', 'mistral-small', 'ministral-14b', 'ministral-8b', 'ministral-3b'];
   const mistralChain = [...mistralRaw].sort((a, b) => {
+    const sa = scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state }) + scoreCategoryAffinity(a, cat.id, metaMap?.get?.(a) || null);
+    const sb = scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state }) + scoreCategoryAffinity(b, cat.id, metaMap?.get?.(b) || null);
+    if (sb !== sa) return sb - sa;
     const pa = matchLadderPosition(a, mistralPriority);
     const pb = matchLadderPosition(b, mistralPriority);
-    if (pa !== pb) return pa - pb;
-    return scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state }) - scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state });
+    return pa - pb;
   });
 
+  const effectiveCatScore = (id) => (
+    scoreModelPower(id, { meta: metaMap?.get?.(id) || null, state })
+    + scoreCategoryAffinity(id, cat.id, metaMap?.get?.(id) || null)
+  );
+
   const sortByCategory = (list) => [...list].sort((a, b) => {
+    const ea = exactLadderIndex(a, cat.ladder);
+    const eb = exactLadderIndex(b, cat.ladder);
+    // Exact known baseline pairs preserve their verified benchmark ladder; unseen/future models compete by power + specialty affinity.
+    if (ea >= 0 && eb >= 0) return ea - eb;
+    const sa = effectiveCatScore(a);
+    const sb = effectiveCatScore(b);
+    if (sb !== sa) return sb - sa;
     const pa = matchLadderPosition(a, cat.ladder);
     const pb = matchLadderPosition(b, cat.ladder);
     if (pa !== pb) return pa - pb;
-    const sa = scoreModelPower(a, { meta: metaMap?.get?.(a) || null, state });
-    const sb = scoreModelPower(b, { meta: metaMap?.get?.(b) || null, state });
-    if (sb !== sa) return sb - sa;
     return a.localeCompare(b);
   });
 
@@ -3336,7 +3435,12 @@ export function pickModel(raw, available, state, explicit, {
   const directives = parseTaskDirectives(raw);
   const prompt = directives.prompt;
   const requested = directives.requested;
-  const wanted = requested?.kind === 'auto' ? undefined : (requested?.value || explicit || directives.tagModel);
+  const explicitWanted = requested?.kind === 'auto' ? undefined : (requested?.value || explicit || directives.tagModel);
+  const rawPreferred = (!explicitWanted && requested?.kind !== 'auto' && state?.preferredModel)
+    ? String(state.preferredModel).trim()
+    : '';
+  const statePreferred = (rawPreferred && rawPreferred !== 'auto' && !(underCutoff || depleted)) ? rawPreferred : undefined;
+  const wanted = explicitWanted || statePreferred;
   const wantedNorm = wanted ? normalizedDirective(wanted).replace(/^tier:/, '') : '';
   const forcedTier = requested?.kind === 'tier' ? requested.value : TIER_ALIASES[wantedNorm];
   const profile = directives.profile || (state?.routingProfile === 'auto' ? 'auto' : normalizeRoutingProfile(state?.routingProfile)) || 'auto';
@@ -4353,6 +4457,33 @@ export async function streamGeneration({
                   const argsObj = part?.input || part?.args || part?.arguments || part?.result || null;
                   if (argsObj && typeof argsObj === 'object') {
                     recordCanvasDoc(part.toolCallId || part.id, fnName, argsObj);
+                  }
+                } else if (part?.type === 'tool-imageGeneration' && part?.output?.id) {
+                  const realId = String(part.output.id).trim();
+                  const callId = String(part.toolCallId || '').trim();
+                  const apiUrl = part.output.url || part.output.contentUrl || (chatId && completedMsgId ? `/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(completedMsgId)}/images/${encodeURIComponent(realId)}` : null);
+                  const existing = generatedImages.find((g) => (callId && g.id === callId) || g.id === realId);
+                  if (existing) {
+                    existing.toolCallId = existing.toolCallId || callId || null;
+                    existing.id = realId;
+                    existing.messageId = completedMsgId || existing.messageId;
+                    existing.chatId = chatId || existing.chatId;
+                    if (apiUrl) existing.apiPath = apiUrl;
+                    if (part.output.revisedPrompt) existing.revisedPrompt = part.output.revisedPrompt;
+                  } else if (realId) {
+                    const imgObj = {
+                      id: realId,
+                      toolCallId: callId || null,
+                      chatId: chatId || null,
+                      messageId: completedMsgId,
+                      status: 'completed',
+                      revisedPrompt: part.output.revisedPrompt || part.input?.revisedPrompt || '',
+                      resultAvailable: true,
+                      model: imageGenerationModel || null,
+                      ...(apiUrl ? { apiPath: apiUrl } : {}),
+                    };
+                    generatedImages.push(imgObj);
+                    onImageGenerated?.(imgObj);
                   }
                 } else if (part?.type === 'image' || part?.imageId || part?.image_id) {
                   const imgId = String(part.imageId || part.image_id || part.id || '').trim();

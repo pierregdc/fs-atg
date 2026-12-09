@@ -1,6 +1,6 @@
 {
   "name": "fs-atg-plugin",
-  "version": "2.12.0",
+  "version": "2.20.0",
   "type": "module",
   "private": true,
   "bin": {
