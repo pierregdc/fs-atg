@@ -134,7 +134,7 @@ export async function credentialAvailability() {
     const result = await runWindowsCredential('get');
     return { available: Boolean(result.available), configured: Boolean(result.found) };
   } catch {
-    return { available: keychainSupported(), configured: false };
+    return { available: false, configured: false, unreadable: true };
   }
 }
 
@@ -229,6 +229,7 @@ export async function stateCredentialStatus(state, {
   const status = await availability();
   return {
     configured: Boolean(status.configured),
+    unreadable: status.unreadable === true,
     storage: status.configured ? 'windows-credential-manager' : (status.available ? 'windows-credential-manager' : 'unavailable'),
     migrated: false,
   };
@@ -327,7 +328,7 @@ function normalizeWebSession(raw) {
   };
 }
 
-export async function readWebSession(state) {
+export async function readWebSession(state, { reportErrors = false } = {}) {
   if (!keychainSupported() || state?._ephemeral === true) {
     return normalizeWebSession(state?.webSession);
   }
@@ -335,7 +336,8 @@ export async function readWebSession(state) {
     const stored = await readChunkedCredential(SESSION_CREDENTIAL_TARGET);
     if (!stored.available || !stored.value) return null;
     return normalizeWebSession(JSON.parse(stored.value));
-  } catch {
+  } catch (error) {
+    if (reportErrors) throw error;
     return null;
   }
 }

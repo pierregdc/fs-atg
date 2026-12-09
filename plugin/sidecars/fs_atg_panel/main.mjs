@@ -1040,7 +1040,7 @@ app.api('/api/state', async () => {
     hasKey: credential.configured === true,
     credential,
     authLogin: getBrowserLoginStatus(),
-    quota: quotaCache,
+    quota: credential.configured && quotaCache && Date.now() - quotaCache.at < 20_000 ? quotaCache : null,
     cooldown: getGlobalCooldown(state),
     cutoff: state.cutoffPercent,
     mode: state.mode,

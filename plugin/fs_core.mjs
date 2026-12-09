@@ -1558,9 +1558,10 @@ export async function apiCredentialStatus(state) {
     return { configured: true, mode: 'environment', storage: 'environment', sessionActive: false };
   }
   const hasWebHint = Boolean(state?.webSessionConfigured || state?.webSession?.sessionToken);
-  const webSession = hasWebHint
-    ? await readWebSession(state)
-    : ((!state?.apiKey && !state?.credentialStorage) ? await readWebSession(state) : null);
+  let sessionUnreadable = false;
+  const webSession = hasWebHint || (!state?.apiKey && !state?.credentialStorage)
+    ? await readWebSession(state, { reportErrors: true }).catch(() => { sessionUnreadable = true; return null; })
+    : null;
   if (webSession?.sessionToken) {
     return {
       configured: true,
@@ -1583,7 +1584,7 @@ export async function apiCredentialStatus(state) {
   const configured = Boolean(status.configured);
   return {
     configured,
-    mode: configured ? 'api-key' : 'none',
+    mode: configured ? 'api-key' : (sessionUnreadable || status.unreadable ? 'unavailable' : 'none'),
     storage: status.storage,
     sessionActive: false,
   };

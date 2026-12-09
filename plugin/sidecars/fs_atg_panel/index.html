@@ -4649,7 +4649,7 @@
         keyIsMask = false;
         keyIsVisible = false;
         $('toggleKeyVisibility').disabled = true;
-        $('keyStateHelp').textContent = 'Aucun identifiant configuré.';
+        $('keyStateHelp').textContent = credMode === 'unavailable' ? 'Lecture du trousseau impossible. Réessaie sans ressaisir ta clé.' : 'Aucun identifiant configuré.';
       } else {
         $('toggleKeyVisibility').disabled = false;
         $('keyStateHelp').textContent = `Identifiant configuré${storage ? ` (${storage})` : ''}, mémorisé localement.`;
@@ -4674,7 +4674,7 @@
         } else if (S.hasKey) {
           $('sessionStatusLine').textContent = `Connecté par clé manuelle (${storageLabel}).`;
         } else {
-          $('sessionStatusLine').textContent = 'Aucune session active — connecte-toi avec ton compte France Student.';
+          $('sessionStatusLine').textContent = credMode === 'unavailable' ? 'Identifiant non vérifiable : trousseau indisponible.' : 'Aucune session active : connecte-toi avec ton compte France Student.';
         }
       }
       if ($('browserLoginBtn')) {
@@ -4713,7 +4713,7 @@
     }
 
     function render() {
-      $('nokey').hidden = !!S.hasKey;
+      $('nokey').hidden = stateLoad !== 'ready' || S.hasKey !== false || S.credential?.mode === 'unavailable';
       renderAuthUi();
       const cd = S.cooldown && S.cooldown.active ? S.cooldown : null;
       $('cooldownBox').hidden = !cd;
@@ -4729,7 +4729,7 @@
       const cutoff = typeof S.cutoff === 'number' ? S.cutoff : 15;
       const connected = !!S.hasKey && q !== null;
       $('connPill').className = 'status-pill' + (cd ? ' cd' : (connected ? ' on' : ''));
-      $('connTxt').textContent = cd ? (cd.reason || 'IA non dispo') : (connected ? 'Connecté' : (S.hasKey ? 'Configuré' : 'Hors ligne'));
+      $('connTxt').textContent = cd ? (cd.reason || 'IA non dispo') : (connected ? 'Connecté' : (S.hasKey ? 'Configuré' : (S.credential?.mode === 'unavailable' ? 'Trousseau indisponible' : 'Non configuré')));
 
       const wsName = S.lastWorkspaceRoot ? S.lastWorkspaceRoot.split(/[\\/]/).filter(Boolean).slice(-1)[0] : '';
       $('heroWsBadge').hidden = !wsName;
@@ -4861,6 +4861,7 @@
     let initialUiMtime = null;
     // /api/state injoignable : on quitte « Chargement… », on le dit clairement et on neutralise « Déconnecter ».
     function renderOfflineState() {
+      if ($('nokey')) $('nokey').hidden = true;
       if ($('connPill')) {
         $('connPill').className = 'status-pill off';
         $('connPill').title = 'Impossible de joindre le sidecar (/api/state). Nouvel essai automatique…';
