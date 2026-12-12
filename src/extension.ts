@@ -13,7 +13,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const quota = new QuotaGuard(client);
   const log = new LiveLog(ctx.globalStorageUri);
   const orch = new Orchestrator(client, quota, log, ctx);
-  const panel = new PanelProvider(client, quota, orch);
+  const panel = new PanelProvider(client, quota, orch, ctx.extensionPath);
 
   // Jeton local pour que seul Antigravity (via mcp_config.json) parle au serveur MCP.
   let token = ctx.globalState.get<string>('fsatg.mcpToken');
@@ -30,7 +30,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   });
 
   ctx.subscriptions.push(
-    status, orch, log,
+    status, orch, log, panel,
     vscode.window.registerWebviewViewProvider('fsatg.panel', panel, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.workspace.registerTextDocumentContentProvider(ProposedContent.scheme, ProposedContent.instance),
 

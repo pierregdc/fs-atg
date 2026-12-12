@@ -16,6 +16,11 @@ const {
   DEFAULT_AGENTS,
   DEFAULT_IMAGE_MODELS,
   pickModel,
+  fetchQuotaSnapshot,
+  fetchAgentsAndModels,
+  enrichModelsCatalog,
+  getRoutingSummaryMatrix,
+  testModelsAvailability,
   pickImageGenerationModel,
   buildCategoryFallbackChain,
   scoreCategoryAffinity,
@@ -114,4 +119,87 @@ test('v2.20.0 mode Personnalisé (preferredModel) force le modèle choisi et bas
   assert.equal(pickModel('Refonte complète d architecture multi-fichiers et sécurité', ALL_POOL, autoFreeState, undefined, { quotaRemainingPct: 80 }).tier, 'heavy');
   assert.match(html, /v2\.20\.0/);
   assert.doesNotMatch(html, /radial-gradient/i);
+});
+
+test('la réserve protège aussi le seuil exact en Ultra et avec un modèle préféré', () => {
+  const state = { ...DEFAULT_STATE, reasoningEffort: 'max', preferredModel: 'claude-opus-5-5', cutoffPercent: 15 };
+  const task = 'Refonte complète de l’architecture du projet';
+  for (const remaining of [15, 14.9, 0]) {
+    const route = pickModel(task, ALL_POOL, state, undefined, { quotaRemainingPct: remaining });
+    assert.ok(isQuotaExemptModel(route.model));
+    assert.equal(route.quotaBypass, true);
+    assert.ok(route.fallbackChain.every((id) => isQuotaExemptModel(id)));
+  }
+  assert.equal(pickModel(task, ALL_POOL, state, undefined, { quotaRemainingPct: 15.1 }).model, state.preferredModel);
+});
+
+test('le budget chat FS reste distinct des autres limites du compte', async (t) => {
+  let chatBudget;
+  t.mock.method(globalThis, 'fetch', async (url) => Response.json(
+    String(url).endsWith('/user/usage')
+      ? { chatBudget, rateLimits: [{ remainingPercent: 2 }] }
+      : { totalTokenCount: 1234 }
+  ));
+  const state = { _ephemeral: true, apiKey: 'fixture' };
+  const unknown = await fetchQuotaSnapshot(state);
+  assert.equal(unknown.remainingPct, null);
+  assert.equal(unknown.totalTokens, 1234);
+  chatBudget = { usedPercent: 37 };
+  assert.equal((await fetchQuotaSnapshot(state)).remainingPct, 63);
+  chatBudget = { remainingPercent: 0 };
+  assert.equal((await fetchQuotaSnapshot(state)).remainingPct, 0);
+});
+
+test('Test IA évite les appels à quota à la réserve et compte le nettoyage effectif', async () => {
+  const calls = [];
+  let budgetReads = 0;
+  const summary = await testModelsAvailability({
+    state: { ...DEFAULT_STATE, cutoffPercent: 15 },
+    models: ['gpt-6.2-sol', 'claude-opus-5-5', 'ministral-14b-latest'],
+    readRemainingBudget: async () => {
+      budgetReads++;
+      return 15;
+    },
+    streamImpl: async ({ model, onChatId }) => {
+      calls.push(model);
+      onChatId('fixture');
+      return { text: 'ok', chatId: 'fixture' };
+    },
+    deleteChatImpl: async () => false,
+  });
+  assert.deepEqual(calls, ['ministral-14b-latest']);
+  assert.equal(summary.done, 1);
+  assert.equal(summary.skippedForBudget, 2);
+  assert.equal(budgetReads, 1);
+  assert.equal(summary.chatsCleaned, 0);
+});
+
+
+test('les futurs modèles publiés alimentent automatiquement le catalogue et les paliers', async (t) => {
+  const agentId = 'nouveau-modele-documentaire';
+  const compact = 'nouvelle-famille-mini';
+  const image = 'nouvelle-image-1';
+  const models = [
+    { id: agentId, name: 'Documentation', contextWindow: 700_000, owned_by: 'Nouveau fournisseur' },
+    { id: compact, modalities: { output: ['text'] } },
+    { id: image, modalities: { output: ['image'] } },
+    { id: 'ancien-inactif', isActive: false },
+  ];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const path = new URL(url).pathname;
+    if (path === '/chats/agents') return Response.json([{ id: 42, model: agentId, isActive: true }]);
+    if (path === '/models') return Response.json(models);
+    return Response.json({ data: [] });
+  });
+  const state = { ...DEFAULT_STATE, _ephemeral: true, apiKey: 'fixture' };
+  const bundle = await fetchAgentsAndModels(state);
+  assert.deepEqual(bundle.ids, [agentId, compact]);
+  const catalog = enrichModelsCatalog(bundle.ids, bundle.metaMap, state, models, { persist: false });
+  assert.equal(catalog.find((model) => model.id === agentId).tier, 'heavy');
+  assert.equal(catalog.find((model) => model.id === compact).tier, 'light');
+  const matrix = getRoutingSummaryMatrix(bundle.ids, state, { metaMap: bundle.metaMap, imageModels: [{ id: image }] });
+  const general = matrix.categories.find((category) => category.id === 'general');
+  assert.equal(general.primary.standard, compact);
+  assert.equal(general.primary.max, agentId);
+  assert.equal(matrix.categories.find((category) => category.id === 'image_generation').imageModels.max, image);
 });

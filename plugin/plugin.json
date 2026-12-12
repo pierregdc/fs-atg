@@ -1,16 +1,14 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "Orchestrateur France Student v2.20.0 pour Antigravity : refonte visuelle Apple-grade au pixel près, barre de puissance par équipes spécialisées (Léger / Standard / Élevé / Ultra + Auto + Personnalisé IA & Images), routage futur-proof multi-familles, onglet MCP dédié et voie Mistral 0 % séparée.",
+  "description": "France Student pour Antigravity. Délégation, suivi des tâches, modèles texte et image, quotas et connecteurs MCP.",
   "version": "2.20.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
-    "Utilise /fs pour créer ou modifier directement ce module avec France Student",
-    "Utilise /max pour résoudre ce problème complexe avec raisonnement Maximum",
-    "Utilise /think pour structurer un raisonnement approfondi étape par étape",
-    "Utilise /canvas pour créer un artifact interactif HTML/SVG/Mermaid en aperçu live",
-    "Utilise /computer pour capturer l'écran, lister les fenêtres ou piloter le bureau",
-    "Utilise /plan pour obtenir un plan détaillé sans modifier le code",
-    "Utilise /quota pour vérifier le budget restant et le routage hors-quota"
+    "Utilise /fs pour déléguer cette modification à France Student",
+    "Utilise /plan pour analyser la tâche sans modifier de fichier",
+    "Utilise /patch pour proposer un diff à valider",
+    "Utilise /web pour faire une recherche avec sources",
+    "Utilise /quota pour vérifier le budget France Student"
   ]
 }

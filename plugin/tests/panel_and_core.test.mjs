@@ -42,25 +42,27 @@ test('le compteur tient compte de chacune des quatre extensions MCP', () => {
   const ids = ['computerUseInput', 'deepThinkingInput', 'canvasEnabledInput', 'mediaToolsInput'];
   const entries = Object.fromEntries(ids.map((id) => {
     assert.equal(element(id).type, 'checkbox');
-    return [id, { checked: false }];
+    const status = {};
+    return [id, { checked: false, status, closest: () => ({ querySelector: () => status }) }];
   }));
   entries.extMcpCountTag = {};
   const render = (stateLoad) => runPanelFunction('updateExtMcpCount', 'updateExtMcpCount()', {
     $: (id) => entries[id], stateLoad,
   });
   render('ready');
-  assert.match(entries.extMcpCountTag.textContent, /^0 \/ 4\b/);
+  assert.match(entries.extMcpCountTag.textContent, /^0 sur 4\b/);
   for (const id of ids) {
     entries[id].checked = true;
     render('ready');
-    assert.match(entries.extMcpCountTag.textContent, /^1 \/ 4\b/, id);
+    assert.match(entries.extMcpCountTag.textContent, /^1 sur 4\b/, id);
+    assert.equal(entries[id].status.textContent, 'Activé', id);
     entries[id].checked = false;
   }
   for (const id of ids) entries[id].checked = true;
   render('ready');
-  assert.match(entries.extMcpCountTag.textContent, /^4 \/ 4\b/);
+  assert.match(entries.extMcpCountTag.textContent, /^4 sur 4\b/);
   render('unavailable');
-  assert.match(entries.extMcpCountTag.textContent, /^— \/ 4\b/);
+  assert.match(entries.extMcpCountTag.textContent, /^État indisponible$/);
 });
 
 test('les quatre outils locaux figurent dans le catalogue utilisé pour le compteur MCP', () => {
@@ -119,7 +121,7 @@ test('copie, suppression et envoi ne signalent pas un faux succès', async () =>
   assert.ok(expandedHistory.has('1'));
   for (const response of [async () => ({ ok: false, message: 'Refus simulé' }), async () => { throw new Error('Réseau indisponible'); }]) {
     const task = { value: 'Demande à conserver' };
-    await runPanelFunction('send', 'send()', {
+    await runPanelFunction('send', "send({ task: $('task').value })", {
       $: (id) => id === 'task' ? task : null, flash, selectedChoice: '',
       hidePopover() {}, setCmdPopover() {}, renderApprovalBox() {}, pendingApproval: null,
       apiDelegate: response, assertOk: check, wsConfirmedRoot: () => undefined,

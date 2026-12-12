@@ -1,8 +1,8 @@
 ---
 name: patch
-description: Modifier un fichier existant en lecture seule via patch ciblé (sans écriture autonome).
+description: Proposer un patch ciblé à valider dans Antigravity.
 ---
 
-# /patch
+Appelle immédiatement `fs_delegate` avec `/patch ` + la demande exacte, `executionMode="patch"`, `permissionMode="plan"`, le dossier de travail et `contextMode="minimal"`. Si le job est encore en cours, attends-le avec `fs_job_status`.
 
-Appelle immédiatement `fs_delegate` avec `/patch ` + la modification demandée, `workspaceRoot`, `files` (chemins relatifs lus directement côté France Student **sans appeler `read_file` avant**), `executionMode="patch"`, `contextMode="minimal"` et `waitSeconds=45`. Applique ensuite uniquement les modifications ciblées avec `edit_file`. N’appelle `fs_job_status` que si `status` est `waiting` ou `running`.
+Présente le patch et les fichiers concernés. Applique-le uniquement si l’utilisateur le demande.

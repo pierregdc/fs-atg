@@ -19,15 +19,23 @@ ChatGPT et Claude dans le navigateur, avec ton compte France Student. Un panneau
 - **📎 Pièces jointes** et **Page** : joins des fichiers/images, ou une capture de l'onglet actif.
 - **🤖 Agent** : disponible avec les modèles ChatGPT et Claude. Il utilise les outils côté client de l'API (`clientTools`, `toolCalls`, `toolResults`) avec `run_command` comme canal : les commandes `fsbrowser <action> <json>` sont interceptées par l'extension, jamais exécutées dans un terminal. Toute autre commande est refusée.
 
+## Recherche et comparaison
+
+Dans le panneau Chrome, ouvre **Recherche et comparaison**. Le bouton Google ouvre les résultats. **Lancer une recherche avec l’agent** ouvre la recherche et confie la consultation au modèle sélectionné. Les commandes dépendent des outils autorisés sur ton compte.
+
+Pour comparer des pages déjà ouvertes, sélectionne jusqu’à quatre onglets, écris ta question et envoie-la. Chaque extrait contient au maximum 6 000 caractères. La comparaison se fait en lecture seule. Par défaut, une seule demande regroupe les extraits. **Un analyste par source** utilise le même modèle dans des conversations indépendantes, une par page, suivies d’une synthèse. Le panneau demande la suppression des conversations intermédiaires après analyse.
+
+**Pause** suspend la prochaine action. **Arrêter** interrompt la mission. Déplie les analyses et exporte le journal avec la réponse finale avant de quitter la conversation. Trois tours consécutifs où tous les outils échouent arrêtent la boucle.
+
 ## Mode agent : trois modes
 
 | Mode | Comportement |
 |---|---|
 | **Manuel** (défaut) | Tu valides chaque action qui agit sur la page (clic, saisie, navigation). |
 | **Semi-auto** | Un second modèle (réglable dans Réglages) juge chaque action : sûre, elle passe ; sinon la confirmation s'affiche avec la raison. Paiement, envoi, suppression, compte, téléchargement : toujours demandés. En cas de doute ou d'erreur du vérificateur : demandé. |
-| **Auto** | Aucune confirmation. Un avertissement est à accepter à chaque activation, et l'auto n'est jamais restauré au redémarrage (retour en semi-auto). |
+| **Auto** | Les actions détectées comme sensibles nécessitent une confirmation ponctuelle. Un avertissement est à accepter à chaque activation, et l'auto n'est jamais restauré au redémarrage (retour en semi-auto). |
 
-Dans tous les modes : lecture, défilement et liste des onglets ne demandent rien, les sites validés (« Toujours sur ce site ») passent sans confirmation, et les champs mot de passe et carte bancaire restent interdits. Une case « Lecture seule » dans Réglages bloque toute action.
+Dans tous les modes : lecture, défilement et liste des onglets ne demandent rien, les champs mot de passe et carte bancaire restent interdits. Les sites approuvés peuvent éviter la vérification en mode semi-auto pour les actions ordinaires. La case « Lecture seule » bloque les écritures.
 
 Le vérificateur utilise une conversation temporaire par tâche, supprimée à la fin (elle compte dans ton budget de messages).
 
@@ -39,9 +47,7 @@ Les logos officiels (OpenAI, Claude, Mistral, Gemini) sont dans `assets/provider
 
 - Les champs mot de passe et carte bancaire ne sont jamais lus ni remplis.
 - Le contenu des pages est marqué non fiable pour le modèle (protection contre l'injection de prompt), mais aucune protection n'est parfaite : lis les confirmations.
-- Au premier lancement du mode agent, l'extension ajoute un bloc balisé `<<<FSNAV:AUTO:v1>>>` à tes instructions personnalisées pour expliquer les commandes au modèle. Il est retiré quand tu décoches Agent, ou avec le bouton dans Réglages.
 - Les outils côté client dépendent du flag serveur `2026_11_client_tools` : sans lui, l'API répond 403.
-- Accès aux sites : demandé en option (`<all_urls>`) au moment d'activer Page ou Agent, jamais à l'installation.
 
 ## Fichiers
 

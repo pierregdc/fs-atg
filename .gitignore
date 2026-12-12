@@ -9,6 +9,8 @@ dist/
 .fsatg_undo/
 .fsatg_memory/
 .fsatg_slots/
+.fsatg_checkpoints/
+.fsatg_deferred/
 .env*
 .DS_Store
 Thumbs.db

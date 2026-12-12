@@ -500,7 +500,7 @@ export function getModelTelemetry({ filePath = TELEMETRY_PATH, now = Date.now() 
   }
   return out;
 }
-export const LIVE_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_live.json');
+export const LIVE_PATH = join(STATE_DIR, '.fsatg_live.json');
 export const CANCEL_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_cancels.json');
 export const SLOT_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_slots');
 export const LIVE_JOB_TTL_MS = 90_000;
@@ -1257,7 +1257,7 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null, quota
     ? (writesDirectly
       ? strategyLine
       : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
-    : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think`, ou si l’agent `france-student` est actif.';
+    : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /plan /patch /undo /remember /quota /canvas /web`, ou si l’agent `france-student` est actif.';
   const exceptionsLine = strategy === 'fs_only'
     ? '- **Exceptions natives** : uniquement `search_web` ou `browser` si indispensable (aucune lecture/édition de code en natif).'
     : (strategy === 'balanced'
@@ -1271,7 +1271,7 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null, quota
     '- **Routage par raisonnement** : `max` → meilleur modèle par catégorie (`claude-opus-5-5` code/archi/UI/texte, `gpt-6.2-astra` backend/web/API/maths/vision, `gpt-image-2.6-sunburst` images) ; `deep` → meilleur équilibré (`claude-sonnet-5-5` / `gpt-6.2-sol` / `gpt-6.1-terra`, `gpt-image-2.6-flare`) ; `standard` → léger/éco (`gpt-6-luna` / `claude-haiku-5-5` / Mistral 0%) ; `auto` → adaptatif selon complexité.',
     exceptionsLine,
     '- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.',
-    `- **Commandes & outils** : \`/fs /max /patch /plan /eco /undo /remember /quota /canvas /computer /think\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
+    `- **Commandes & outils** : \`/fs /plan /patch /undo /remember /quota /canvas /web\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
@@ -1751,20 +1751,36 @@ export function liveJobsFromSnapshot(snapshot, now = Date.now(), modifiedAt = 0)
 }
 
 export function readLiveJobs() {
+  const jobs = new Map();
+  let names;
   try {
-    if (existsSync(LIVE_PATH)) {
-      const data = JSON.parse(readFileSync(LIVE_PATH, 'utf-8'));
-      return liveJobsFromSnapshot(data, Date.now(), statSync(LIVE_PATH).mtimeMs);
-    }
-  } catch { /* ignore */ }
-  return [];
+    names = readdirSync(STATE_DIR).filter(name => /^\.fsatg_live(?:_\d+)?\.json$/.test(name));
+  } catch { return []; }
+  for (const name of names) {
+    const path = join(STATE_DIR, name);
+    try {
+      const modified = statSync(path).mtimeMs;
+      if (Date.now() - modified > LIVE_JOB_TTL_MS) continue;
+      const snapshot = JSON.parse(readFileSync(path, 'utf8'));
+      for (const job of liveJobsFromSnapshot(snapshot, Date.now(), modified)) {
+        jobs.set(job.jobId || job.id, job);
+      }
+    } catch { /* A client may close while the panel refreshes. */ }
+  }
+  return [...jobs.values()];
 }
 
 export function writeLiveJobs(list) {
+  const path = join(STATE_DIR, '.fsatg_live_' + process.pid + '.json');
   try {
-    mkdirSync(dirname(LIVE_PATH), { recursive: true });
-    writeFileSync(LIVE_PATH, JSON.stringify({ heartbeatAt: Date.now(), jobs: list }, null, 2), 'utf-8');
-  } catch { /* ignore */ }
+    if (!list.length) {
+      if (existsSync(path)) unlinkSync(path);
+      return;
+    }
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(path + '.tmp', JSON.stringify({ heartbeatAt: Date.now(), jobs: list }), 'utf8');
+    renameSync(path + '.tmp', path);
+  } catch { /* Activity reporting must not interrupt a generation. */ }
 }
 
 export function remainingPercents(obj, out = [], depth = 0) {
@@ -1936,22 +1952,26 @@ export async function prepareVisionAttachments({
   return { fileIds, paths, errors };
 }
 
+export function chatBudgetPercent(usage) {
+  const chatPct = typeof usage?.chatBudget?.remainingPercent === 'number'
+    ? usage.chatBudget.remainingPercent
+    : (typeof usage?.chatBudget?.usedPercent === 'number' ? 100 - usage.chatBudget.usedPercent : null);
+  return Number.isFinite(chatPct) ? Math.max(0, Math.min(100, chatPct)) : null;
+}
+
 export async function fetchQuotaSnapshot(state) {
   const [usage, tokens] = await Promise.all([
     fsJson(state, 'GET', '/user/usage'),
     fsJson(state, 'GET', '/user/tokenusage').catch(() => undefined),
   ]);
-  const chatPct = typeof usage?.chatBudget?.remainingPercent === 'number'
-    ? usage.chatBudget.remainingPercent
-    : (typeof usage?.chatBudget?.usedPercent === 'number' ? 100 - usage.chatBudget.usedPercent : null);
-  const pcts = chatPct !== null ? [chatPct] : [...remainingPercents(usage), ...remainingPercents(tokens)];
+  const chatPct = chatBudgetPercent(usage);
   return {
-    remainingPct: pcts.length ? Math.max(0, Math.min(100, Math.min(...pcts))) : null,
+    remainingPct: chatPct,
     resetAt: usage?.chatBudget?.resetAt ?? null,
     powerUpActive: Boolean(usage?.rateLimitPowerUpActive),
     totalTokens: tokens?.totalTokenCount ?? null,
     reasoningTokens: tokens?.reasoningTokenCount ?? null,
-    sources: pcts.length,
+    sources: Number.isFinite(chatPct) ? 1 : 0,
     at: Date.now(),
   };
 }
@@ -2247,6 +2267,8 @@ export async function fetchAgentsAndModels(state) {
     fsJson(state, 'GET', '/models').catch(() => null),
     fsJson(state, 'GET', '/v1/models').catch(() => null),
   ]);
+  const rawModels = asList(fsModels);
+  const metadataById = new Map(rawModels.filter((model) => model?.id).map((model) => [model.id, model]));
   const v1Meta = new Map();
   for (const m of v1?.data ?? []) {
     if (!m?.id) continue;
@@ -2265,19 +2287,21 @@ export async function fetchAgentsAndModels(state) {
   if (Array.isArray(agents) && agents.length) {
     for (const a of agents) {
       if (a?.isActive === false) continue;
-      const modelId = String(a.model || a.name || a.id);
+      const modelId = String(a?.model || a?.name || '').trim();
+      if (!modelId) continue;
       if (!metaMap.has(modelId)) {
+        const listed = metadataById.get(modelId);
         const extra = v1Meta.get(modelId) || null;
         agentMap.set(modelId, a.id);
         metaMap.set(modelId, {
           id: modelId,
           name: String(a.name || modelId),
-          provider: String(a.modelProvider || (modelId.startsWith('claude') ? 'anthropic' : 'openai')),
-          contextWindow: typeof a.contextWindow === 'number' ? a.contextWindow : null,
+          provider: String(a.modelProvider || listed?.owned_by || detectModelProvider(modelId)),
+          contextWindow: typeof a.contextWindow === 'number' ? a.contextWindow : (listed?.contextWindow ?? null),
           isDefault: Boolean(a.isDefault),
           apiCreatedAt: normalizeTimestampMs(a.createdAt ?? a.created ?? a.addedAt) ?? extra?.createdAt ?? null,
-          cost: extra?.cost ?? null,
-          modalities: extra?.modalities ?? null,
+          cost: listed?.cost ?? extra?.cost ?? null,
+          modalities: listed?.modalities ?? extra?.modalities ?? null,
           reasoning: extra?.reasoning,
         });
         ids.push(modelId);
@@ -2286,13 +2310,16 @@ export async function fetchAgentsAndModels(state) {
   }
 
   // Merge any active France Student /models entry not listed in /chats/agents.
-  for (const m of asList(fsModels)) {
-    if (!m?.id || metaMap.has(m.id)) continue;
+  for (const m of rawModels) {
+    if (!m?.id || m.isActive === false || metaMap.has(m.id)) continue;
     const extra = v1Meta.get(m.id) || null;
+    const output = m.modalities?.output ?? extra?.modalities?.output;
+    if (Array.isArray(output) && output.length && !output.includes('text')) continue;
+    if (DEFAULT_IMAGE_MODELS.some((image) => image.id === m.id)) continue;
     metaMap.set(m.id, {
       id: m.id,
       name: m.name || m.id,
-      provider: m.owned_by || (m.id.startsWith('claude') ? 'anthropic' : 'openai'),
+      provider: m.owned_by || detectModelProvider(m.id),
       contextWindow: typeof m.contextWindow === 'number' ? m.contextWindow : null,
       isDefault: false,
       apiCreatedAt: normalizeTimestampMs(m.created ?? m.createdAt ?? m.addedAt) ?? extra?.createdAt ?? null,
@@ -3431,7 +3458,7 @@ export function pickModel(raw, available, state, explicit, {
   const exemptPool = pool.filter((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null));
   const quotaPct = typeof quotaRemainingPct === 'number' && Number.isFinite(quotaRemainingPct) ? quotaRemainingPct : null;
   const cutoffPct = typeof cutoffPercent === 'number' && Number.isFinite(cutoffPercent) ? cutoffPercent : (state?.cutoffPercent ?? 15);
-  const underCutoff = quotaPct !== null && quotaPct < cutoffPct;
+  const underCutoff = quotaPct !== null && quotaPct <= cutoffPct;
   const depleted = quotaPct !== null && quotaPct <= 0;
   const directives = parseTaskDirectives(raw);
   const prompt = directives.prompt;
@@ -4131,6 +4158,8 @@ export async function streamGeneration({
   instructions,
   prompt,
   chatId: existingChatId,
+  preserveChat = false,
+  projectId,
   fileIds = [],
   clientTools = [],
   executeToolCall = null,
@@ -4140,6 +4169,7 @@ export async function streamGeneration({
   enableCanvas,
   enableImageGen,
   imageGenerationModel,
+  requireImageModel = false,
   reasoningEffort,
   syncReasoning = false,
   signal,
@@ -4307,12 +4337,15 @@ export async function streamGeneration({
       ? apiEffort
       : null;
     if (typeof enableCanvas === 'boolean' || typeof enableImageGen === 'boolean' || imageGenerationModel || wantGptReasoning) {
-      await syncNativeCapabilities(state, {
+      const capabilities = await syncNativeCapabilities(state, {
         enableCanvas: typeof enableCanvas === 'boolean' ? enableCanvas : null,
         enableImageGen: typeof enableImageGen === 'boolean' ? enableImageGen : null,
         imageGenerationModel: typeof imageGenerationModel === 'string' ? imageGenerationModel : null,
         gptReasoning: wantGptReasoning,
-      }).catch(() => {});
+      }).catch((error) => ({ error: error.message }));
+      if (requireImageModel && (capabilities?.error || capabilities?.current?.imageGenerationModel !== imageGenerationModel)) {
+        throw new Error('France Student n’a pas confirmé le modèle de génération choisi.');
+      }
     }
 
     const addUsage = (tu) => {
@@ -4566,6 +4599,7 @@ export async function streamGeneration({
         enableCanvas: effectiveCanvas,
         ...(effectiveWebSearch !== undefined ? { enableWebSearch: effectiveWebSearch } : {}),
         initialContent,
+        ...(projectId ? { projectId } : {}),
         ...(toolsList.length ? { clientTools: toolsList } : {}),
         ...(attachedFileIds.length ? { files: attachedFileIds } : {}),
       };
@@ -4661,7 +4695,7 @@ export async function streamGeneration({
       return await runChatStream(id, chatId);
     } catch (e) {
       const status = Number(e?.status ?? 0);
-      if (chatId && !effectiveSignal.aborted && !(e instanceof ModelRefusalError) && !e?.clientToolsUnsupported && !e?.clientToolsAccountDisabled && (status === 400 || status === 404 || status === 410 || status >= 500)) {
+      if (!preserveChat && chatId && !effectiveSignal.aborted && !(e instanceof ModelRefusalError) && !e?.clientToolsUnsupported && !e?.clientToolsAccountDisabled && (status === 400 || status === 404 || status === 410 || status >= 500)) {
         logEvent('warn', 'core', 'chat.reset_on_error', `Session ${chatId} réinitialisée après erreur HTTP ${status || '?'} (${model}).`, { model, chatId, status });
         return await runChatStream(id, undefined);
       }
@@ -4670,6 +4704,9 @@ export async function streamGeneration({
   };
 
   try {
+    if ((projectId || preserveChat) && (agentId === undefined || agentId === null)) {
+      throw new Error('Ce modèle ne dispose pas d’un agent France Student pour cette conversation ou ce projet.');
+    }
     if (attachedFileIds.length && (agentId === undefined || agentId === null)) {
       // /v1/responses ne sait pas lire les fichiers /filesv2 : on force /chats/stream.
       const fallbackId = agentMap?.size ? agentMap.values().next().value : undefined;
@@ -4975,7 +5012,7 @@ export async function streamGenerationWithRefusalFallback({
       if (orphanChatId) {
         await cleanupOrphanChat(orphanChatId, model);
       }
-      if (error?.blockedModel) throw error;
+      if (error?.blockedModel || request.preserveChat) throw error;
       const isRefusal = error instanceof ModelRefusalError;
       const status = Number(error?.status ?? 0);
       const msg = String(error?.message ?? '');
@@ -5201,6 +5238,8 @@ export async function testModelsAvailability({
   timeoutMs = 18_000,
   signal = null,
   onProgress = null,
+  readRemainingBudget = null,
+  metaMap = null,
   streamImpl = streamGeneration,
   deleteChatImpl = deleteChat,
 } = {}) {
@@ -5211,6 +5250,9 @@ export async function testModelsAvailability({
     includeDenied,
   });
   const createdChats = new Set();
+  let chatsCleaned = 0;
+  let skippedForBudget = 0;
+  let budgetBlocked = false;
   const results = [];
   let sharedChatId = null;
 
@@ -5218,6 +5260,17 @@ export async function testModelsAvailability({
     for (let i = 0; i < ordered.length; i++) {
       if (signal?.aborted) break;
       const modelId = ordered[i];
+      if (!isQuotaExemptModel(modelId, metaMap?.get(modelId)) && readRemainingBudget) {
+        if (!budgetBlocked) {
+          const remaining = await readRemainingBudget();
+          if (signal?.aborted) break;
+          budgetBlocked = !Number.isFinite(remaining) || remaining <= (state?.cutoffPercent ?? 15);
+        }
+        if (budgetBlocked) {
+          skippedForBudget++;
+          continue;
+        }
+      }
       const t0 = Date.now();
       const attemptChatId = sharedChatId;
       let sawNewChatId = null;
@@ -5318,7 +5371,9 @@ export async function testModelsAvailability({
   } finally {
     if (cleanupChats && createdChats.size) {
       for (const cid of createdChats) {
-        try { await deleteChatImpl(state, cid); } catch { /* best effort */ }
+        try {
+          if (await deleteChatImpl(state, cid) !== false) chatsCleaned++;
+        } catch { /* Keep failed deletions visible in the summary. */ }
       }
     }
   }
@@ -5336,7 +5391,8 @@ export async function testModelsAvailability({
     availableCount,
     unavailableCount: results.length - availableCount,
     chatsCreated: createdChats.size,
-    chatsCleaned: cleanupChats ? createdChats.size : 0,
+    skippedForBudget,
+    chatsCleaned,
     results,
     testedAt: Date.now(),
   };

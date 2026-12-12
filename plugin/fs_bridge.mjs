@@ -1,8 +1,13 @@
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   FULL_CASCADE_MAX_FALLBACK_MODELS,
+  acquireGlobalSlot,
+  deleteChat,
+  downloadGeneratedImage,
+  fetchImageGenerationModels,
+  streamGeneration,
   loadState,
   fetchModelCatalog,
   fetchQuotaSnapshot,
@@ -273,7 +278,130 @@ function geminiPartsFromResult(result) {
   return parts;
 }
 
-export function createBridgeServer() {
+function imageRequestError(message, status = 400) {
+  return Object.assign(new Error(message), { status });
+}
+
+function isLocalImageClient(req) {
+  if (req.headers.origin || req.headers['sec-fetch-site']) return false;
+  const remote = String(req.socket.remoteAddress || '');
+  if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)) return false;
+  if (!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(String(req.headers.host || ''))) return false;
+  const expected = process.env.FS_BRIDGE_IMAGE_TOKEN;
+  if (!expected) return true;
+  const token = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer /i, ''));
+  const serverToken = Buffer.from(expected);
+  return token.length === serverToken.length && timingSafeEqual(token, serverToken);
+}
+
+function parseImageOptions(body) {
+  const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+  if (!prompt || prompt.length > 12_000) throw imageRequestError('Renseigne un prompt de 1 à 12 000 caractères.');
+  const count = body.n ?? 1;
+  if (!Number.isInteger(count) || count < 1 || count > 4) throw imageRequestError('n doit être compris entre 1 et 4.');
+  const format = body.response_format ?? 'b64_json';
+  if (!['b64_json', 'url'].includes(format)) throw imageRequestError('response_format attend b64_json ou url.');
+  if (body.model !== undefined && (typeof body.model !== 'string' || !body.model.trim() || body.model.length > 100)) {
+    throw imageRequestError('Identifiant de générateur invalide.');
+  }
+  if (body.size !== undefined && !['auto', '1024x1024', '1024x1536', '1536x1024'].includes(body.size)) {
+    throw imageRequestError('Taille non prise en charge.');
+  }
+  if (body.quality !== undefined && !['auto', 'standard', 'medium', 'high', 'hd'].includes(body.quality)) {
+    throw imageRequestError('Qualité non prise en charge.');
+  }
+  return { prompt, count, format, model: body.model || 'auto', size: body.size, quality: body.quality };
+}
+
+async function generateLocalImages(options, signal) {
+  const state = loadState();
+  const [images, agents] = await Promise.all([fetchImageGenerationModels(state), fetchAgentsAndModels(state)]);
+  if (options.model !== 'auto' && !images.models.some((model) => model.id === options.model)) {
+    throw imageRequestError('Ce générateur d’image ne figure pas dans le catalogue France Student.');
+  }
+  const eligible = agents.ids.filter((id) => agents.agentMap.has(id) && !isQuotaExemptModel(id, agents.metaMap?.get(id)));
+  if (!agents.available || !eligible.length) throw imageRequestError('Aucun agent France Student compatible disponible.', 503);
+  const items = [];
+  const lease = await acquireGlobalSlot(state, 'bridge-image-' + randomUUID(), signal);
+  try {
+    for (let i = 0; i < options.count; i++) {
+      const current = loadState();
+      if (current.credentialVersion !== state.credentialVersion) throw imageRequestError('Le compte France Student a changé.', 409);
+      const quota = await fetchQuotaSnapshot(current);
+      if (!Number.isFinite(quota.remainingPct) || quota.remainingPct <= (current.cutoffPercent ?? 15)) {
+        throw imageRequestError('Réserve FS atteinte ou budget inconnu.', 429);
+      }
+      const details = [options.size && options.size !== 'auto' ? `Format souhaité : ${options.size}.` : '',
+        options.quality && options.quality !== 'auto' ? `Qualité souhaitée : ${options.quality}.` : ''].filter(Boolean).join(' ');
+      const route = pickModel(`Génère une seule image : ${options.prompt}
+${details}`, eligible,
+        { ...current, imageModelPreference: options.model }, undefined, {
+          metaMap: agents.metaMap, imageModels: images.models,
+          imageGenMode: 'on', webSearchMode: 'off', canvasMode: 'off', quotaRemainingPct: quota.remainingPct,
+        });
+      if (route.needsApproval || !route.imageGenerationModel) throw imageRequestError('Le modèle demande une autorisation dans le panneau.', 403);
+      let temporaryId;
+      try {
+        const result = await streamGeneration({
+          state: current, model: route.model, agentMap: agents.agentMap, prompt: route.prompt,
+          enableImageGen: true, imageGenerationModel: route.imageGenerationModel, requireImageModel: true, enableWebSearch: false,
+          clientTools: [], signal, onChatId: (chatId) => { temporaryId = chatId; },
+        });
+        temporaryId ||= result.chatId;
+        const image = result.generatedImages?.find((item) => item.id && item.chatId && item.messageId && item.resultAvailable);
+        if (!image) throw imageRequestError('Le moteur n’a retourné aucune image téléchargeable.', 502);
+        const file = await downloadGeneratedImage(current, image.chatId, image.messageId, image.id, { signal });
+        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(file.contentType)
+            || file.bytes > 12 * 1024 * 1024) throw imageRequestError('Image trop volumineuse ou format inattendu.', 502);
+        items.push({ buffer: file.buffer, contentType: file.contentType, revised_prompt: image.revisedPrompt || undefined });
+      } finally {
+        if (temporaryId) await deleteChat(current, temporaryId).catch(() => {});
+      }
+    }
+    return { items };
+  } catch (error) {
+    if (!items.length || signal.aborted) throw error;
+    return { items, warning: `${items.length}/${options.count} images générées. ${String(error.message).slice(0, 170)}` };
+  } finally { lease.release(); }
+}
+
+async function readImageRequest(req) {
+  if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type'] || ''))) {
+    throw imageRequestError('Content-Type application/json requis.', 415);
+  }
+  if (Number(req.headers['content-length'] || 0) > 65_536) throw imageRequestError('Corps de requête trop volumineux.', 413);
+  let length = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > 65_536) throw imageRequestError('Corps de requête trop volumineux.', 413);
+    chunks.push(chunk);
+  }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw imageRequestError('JSON invalide.'); }
+  return parseImageOptions(body);
+}
+
+export async function generateMcpText({ task, model = 'fs-auto' }, signal) {
+  const state = loadState();
+  const [quota, bundle] = await Promise.all([getFreshQuota(state), getFreshBundle(state)]);
+  const { route, effectiveState } = await resolveBridgeRoute(model, task, state, bundle, quota);
+  if (!route.model || route.needsApproval) throw new Error('Choix du modèle à confirmer.');
+  const result = await streamGenerationWithRefusalFallback({
+    state: effectiveState, model: route.model, prompt: task, instructions: '',
+    fallbackChain: route.fallbackChain, mistralFallbackChain: route.mistralFallbackChain,
+    availableModels: bundle.ids, agentMap: bundle.agentMap, quotaRemainingPct: quota?.remainingPct,
+    quotaBypass: Boolean(route.quotaBypass), reasoningEffort: route.reasoningEffort,
+    clientTools: [], enableWebSearch: false, enableCanvas: false, signal,
+  });
+  if (!result.text) throw new Error('Réponse vide.');
+  return { model: result.model || route.model, response: result.text };
+}
+
+export function createBridgeServer({ imageGenerator = generateLocalImages } = {}) {
+  const imageCache = new Map();
+  let imageBusy = false;
   return http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -299,6 +427,41 @@ export function createBridgeServer() {
         quotaRemainingPct: quota?.remainingPct ?? null,
         virtualModels: VIRTUAL_MODELS.map((v) => v.id),
       });
+    }
+
+    if (pathname === '/v1/images/generations' || pathname.startsWith('/v1/images/result/')) {
+      res.removeHeader('Access-Control-Allow-Origin');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!isLocalImageClient(req)) return sendJson(res, 403, { error: { message: 'Client local ou jeton requis.' } });
+      for (const [id, file] of imageCache) if (file.expiry < Date.now()) imageCache.delete(id);
+      if (req.method === 'GET' && pathname.startsWith('/v1/images/result/')) {
+        const file = imageCache.get(pathname.split('/').at(-1));
+        if (!file) return sendJson(res, 404, { error: { message: 'Image expirée ou inconnue.' } });
+        res.writeHead(200, { 'Content-Type': file.contentType, 'X-Content-Type-Options': 'nosniff' });
+        return res.end(file.buffer);
+      }
+      if (pathname !== '/v1/images/generations' || req.method !== 'POST') {
+        return sendJson(res, 405, { error: { message: 'Méthode non prise en charge.' } });
+      }
+      if (imageBusy) return sendJson(res, 429, { error: { message: 'Une génération locale est déjà en cours.' } });
+      imageBusy = true;
+      const abort = new AbortController();
+      res.once('close', () => { if (!res.writableEnded) abort.abort(); });
+      try {
+        const options = await readImageRequest(req);
+        const result = await imageGenerator(options, AbortSignal.any([abort.signal, AbortSignal.timeout(600_000)]));
+        const data = (Array.isArray(result) ? result : result.items).map(({ buffer, contentType, revised_prompt }) => {
+          if (options.format === 'b64_json') return { b64_json: buffer.toString('base64'), revised_prompt };
+          const id = randomUUID();
+          if (imageCache.size >= 8) imageCache.delete(imageCache.keys().next().value);
+          imageCache.set(id, { buffer, contentType, expiry: Date.now() + 15 * 60_000 });
+          return { url: `http://${req.headers.host}/v1/images/result/${id}`, revised_prompt };
+        });
+        return sendJson(res, 200, { created: Math.floor(Date.now() / 1000), data, ...(result.warning ? { warning: result.warning } : {}) });
+      } catch (error) {
+        const code = error.status >= 400 && error.status <= 599 ? error.status : 502;
+        return sendJson(res, code, { error: { message: String(error.message || 'Échec de la génération').slice(0, 250) } });
+      } finally { imageBusy = false; }
     }
 
     // 1. OpenAI Models list: GET /v1/models

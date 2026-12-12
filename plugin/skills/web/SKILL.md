@@ -1,9 +1,8 @@
 ---
 name: web
-description: Lire une documentation ou URL en Markdown propre ou rechercher sur le web via fs_web, avec synthèse France Student optionnelle.
+description: Rechercher sur le Web avec France Student ou lire une URL publique.
 ---
 
-Appelle immédiatement l'outil MCP `fs_web` de France Student (`fs-atg`) :
-
-- **Lire une URL / documentation** : `fs_web({ action: "fetch", url: "https://...", question: "..." })`. Si `question` est renseigné, France Student lit la page et renvoie directement une synthèse courte pour économiser le quota Antigravity.
-- **Rechercher sur le web** : `fs_web({ action: "search", query: "...", limit: 6 })`.
+- Pour une recherche, appelle `fs_delegate` avec la demande exacte, `webSearch="on"`, `permissionMode="plan"` et `contextMode="minimal"`. Cite les sources retournées.
+- Pour lire une URL publique précise, appelle `fs_fetch` avec `url`. Si le texte est indisponible, indique l’erreur.
+- Si une recherche est encore en cours, utilise `fs_job_status` avec son `jobId`.

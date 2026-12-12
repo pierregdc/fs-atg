@@ -477,7 +477,7 @@ test('v2.9.1 raisonnement Auto, jauge liée au modèle choisi, panneau épuré e
   assert.match(mcpSrc, /registerTool\(\s*'fs_mcp_hub'/);
   assert.match(mcpSrc, /z\.enum\(\['auto',\s*'standard',\s*'deep',\s*'max'\]\)/);
 
-  // 5. Panneau épuré : textarea #task retirée, #wsTarget conservé, bouton Auto raisonnement, carte MCP FS présente
+  // 5. Panneau : les demandes générales partent d’Antigravity, #wsTarget conservé, bouton Auto raisonnement, carte MCP FS présente
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
   assert.doesNotMatch(html, /<textarea[^>]+id="task"/);
   assert.doesNotMatch(html, /id="quickLiveBtn"/);
@@ -611,7 +611,7 @@ test('v2.9.3 bouton Test IA : envoie "yo" dans 1 seule conversation partagée pu
 
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
   assert.match(html, /id="testModelsBtn"/);
-  assert.match(html, /id="quickTestAiBtn"/);
+  assert.doesNotMatch(html, /id="quickTestAiBtn"/);
   assert.match(html, /id="modelTestBar"/);
   assert.match(html, /\/api\/models\/test/);
 });
@@ -651,4 +651,35 @@ test('v2.12.0 stratégie quotas (Priorité FS / Mix / FS seul) + aperçu de gain
   assert.match(html, /data-strategy="fs_only"/);
   assert.match(html, /id="strategyHoldPopover"/);
   assert.match(html, /showStrategyHoldPopover/);
+});
+
+
+test('le bilan distingue une vraie exécution des étapes de la checklist', async () => {
+  const { createWorkspaceToolRunner } = await import('../tools_engine.mjs');
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'fs-atg-execution-'));
+  let checklist;
+  try {
+    const runner = createWorkspaceToolRunner({
+      workspaceRoot,
+      permissionMode: 'full',
+      onChecklist: (items) => { checklist = items; },
+    });
+    await runner.execute({
+      callId: 'write',
+      name: 'write_file',
+      arguments: { path: 'verify.cjs', content: "require('node:assert/strict').equal(6 * 7, 42); console.log('fixture-ok');" },
+    });
+    await runner.execute({ callId: 'command', name: 'run_command', arguments: { command: 'node verify.cjs' } });
+    await runner.execute({ callId: 'plan', name: 'run_command', arguments: { command: 'todo set "Écrire" "Vérifier"' } });
+    await runner.execute({ callId: 'step', name: 'run_command', arguments: { command: 'todo done 1' } });
+
+    assert.equal(runner.getFilesWritten().length, 1);
+    const commands = runner.getCommandsRun();
+    assert.equal(commands.length, 1);
+    assert.equal(commands[0].exitCode, 0);
+    assert.match(commands[0].output, /fixture-ok/);
+    assert.equal(checklist[0].status, 'done');
+  } finally {
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
 });

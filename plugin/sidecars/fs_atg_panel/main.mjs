@@ -1,3 +1,6 @@
+import { acquireProjectMutation, createProjectCheckpoint, listProjectCheckpoints, previewProjectRestore, restoreProjectCheckpoint } from '../../project_checkpoints.mjs';
+import { deferredStore, publicDeferredItems } from '../../deferred_work.mjs';
+import { accountActions, executeAccountAction } from './account.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -27,7 +30,9 @@ import {
   estimateTokens,
   fetchAgentsAndModels,
   fetchChatContext,
+  chatBudgetPercent,
   fetchImageGenerationModels,
+  downloadGeneratedImage,
   fetchModelCatalog,
   fetchQuotaSnapshot,
   fetchUserPersonalization,
@@ -79,7 +84,8 @@ import {
   readUpdateMeta,
 } from '../../updater.mjs';
 import { executeMediaAction } from '../../media_tools.mjs';
-import { installForTargets } from '../../cli.mjs';
+import { checkBetaModules } from '../../beta_checks.mjs';
+import { clientStatus, installForTargets } from '../../cli.mjs';
 import { clearLogs, countRecentErrors, logEvent, readLogs } from '../../logger.mjs';
 import {
   cancelBrowserLogin,
@@ -97,6 +103,9 @@ import {
 } from '../../memory_store.mjs';
 import {
   PERMISSION_MODES,
+  LIVE_PLAN_INSTRUCTIONS,
+  recordActivity, recordToolActivity,
+  isWriteRequested,
   createWorkspaceToolRunner,
   getUndoDiff,
   listUndoEntries,
@@ -165,8 +174,8 @@ function profileState(st, profile) {
   return { ...st, routingProfile };
 }
 
-function panelInstructions(executionMode, { useTools = false, reasoningEffort = 'deep', enableCanvas = false } = {}) {
-  if (useTools) return PANEL_TOOLS_INSTRUCTIONS;
+function panelInstructions(executionMode, { useTools = false, reasoningEffort = 'deep', enableCanvas = false, canTrackPlan = false } = {}) {
+  if (useTools) return canTrackPlan ? LIVE_PLAN_INSTRUCTIONS : PANEL_TOOLS_INSTRUCTIONS;
   const base = enableCanvas
     ? PANEL_CANVAS_INSTRUCTIONS
     : (executionMode === 'plan'
@@ -191,7 +200,6 @@ function normalizeDelegation(task, requestedMode, requestedProfile, requestedPer
 // ─── Ciblage explicite du projet (workspaceRoot) ─────────────────────────────
 // `lastWorkspaceRoot` reste le chemin mémorisé (compat). `workspaceRootConfirmed` indique qu'il a été
 // choisi explicitement (panneau ou fs_delegate MCP) : sans confirmation, aucune écriture silencieuse.
-const READ_ONLY_EXECUTION_MODES = new Set(['plan', 'patch', 'dry-run']);
 
 /** Erreur API portant un statut HTTP et un corps `{ ok: false, error, code, ... }`. */
 class ApiError extends Error {
@@ -226,14 +234,6 @@ function inspectWorkspacePath(raw) {
     return { input, root: '', valid: false, reason: 'not_found' };
   }
   return { input, root, valid: true, reason: null };
-}
-
-/** Vrai si la demande peut écrire sur disque (acceptEdits/full, hors /plan, /patch, /dry-run, outils locaux actifs). */
-function isWriteRequested(permissionMode, executionMode, useClientTools = true) {
-  const perm = PERMISSION_MODES.includes(permissionMode) ? permissionMode : 'acceptEdits';
-  if (useClientTools === false) return false;
-  if (READ_ONLY_EXECUTION_MODES.has(executionMode)) return false;
-  return perm === 'acceptEdits' || perm === 'full';
 }
 
 /** Vue publique du workspace mémorisé (exposée par /api/state, /api/settings, /api/workspace). */
@@ -325,21 +325,22 @@ function resolveTargetWorkspace(explicitRaw, st, { requireForWrite = false } = {
   return { root: view.workspaceRootValid ? resolve(view.workspaceRoot) : '', explicit: false, confirmed: false };
 }
 
-function panelModelKey(modelId) {
+function panelModelKey(modelId, projectId) {
   const m = String(modelId || '').trim().toLowerCase();
-  return m ? `panel::${m}` : 'panel';
+  return projectId ? `panel::project::${projectId}::${m}` : (m ? `panel::${m}` : 'panel');
 }
 
-async function preparePanelChat(st, modelId) {
+async function preparePanelChat(st, modelId, projectId, onCompacted) {
   if (st.reuseChat === false) return undefined;
-  const fullKey = panelModelKey(modelId);
+  const fullKey = panelModelKey(modelId, projectId);
   const chatId = st.directChats?.[fullKey];
   if (!chatId) return undefined;
   try {
     const context = await fetchChatContext(st, chatId);
-    const threshold = Number(st.contextCompactPercent ?? 80);
+    const threshold = Number(st.contextCompactPercent ?? 45);
     if (typeof context?.usagePercent === 'number' && context.usagePercent >= threshold) {
       await compactChatContext(st, chatId);
+      onCompacted();
     }
     return chatId;
   } catch (e) {
@@ -352,14 +353,16 @@ async function preparePanelChat(st, modelId) {
   }
 }
 
-function rememberPanelChat(chatId, modelId) {
+function rememberPanelChat(chatId, modelId, projectId) {
   if (!chatId) return;
   const st = loadState();
   if (st.reuseChat === false) return;
-  const fullKey = panelModelKey(modelId);
+  const fullKey = panelModelKey(modelId, projectId);
   st.directChats = { ...(st.directChats || {}), [fullKey]: chatId, panel: chatId };
   saveState(st);
 }
+
+let sessionContextCache = null;
 
 async function panelSession(action = 'status') {
   state = loadState();
@@ -373,13 +376,23 @@ async function panelSession(action = 'status') {
     logEvent('info', 'panel', 'session.new', 'Session du panneau réinitialisée.');
     return { chatId: null, usagePercent: null, message: 'La prochaine demande ouvrira une nouvelle session.' };
   }
-  if (!chatId) return { chatId: null, usagePercent: null, message: 'Aucune session active.' };
+  if (!chatId) {
+    sessionContextCache = null;
+    return { chatId: null, usagePercent: null, message: 'Aucune session active.' };
+  }
+  const version = state.credentialVersion;
+  if (action === 'status' && sessionContextCache?.chatId === chatId &&
+      sessionContextCache.version === version && Date.now() - sessionContextCache.at < 30_000) {
+    return sessionContextCache.result;
+  }
   if (action === 'compact') {
     await compactChatContext(state, chatId);
     logEvent('info', 'panel', 'session.compact', `Contexte panneau compacté (${chatId}).`, { chatId });
   }
   const context = await fetchChatContext(state, chatId).catch(() => ({}));
-  return { chatId, usagePercent: context?.usagePercent ?? null, message: null };
+  const result = { chatId, usagePercent: context?.usagePercent ?? null, message: null };
+  sessionContextCache = { chatId, version, at: Date.now(), result };
+  return result;
 }
 
 async function diagnosticsSnapshot() {
@@ -528,12 +541,14 @@ function publicView(j) {
   };
   return {
     jobId: j.id || j.jobId,
+    client: j.client,
     id: j.id || j.jobId,
     chatId: j.chatId ?? null,
     title: j.title,
     task: j.task || '',
     status: j.status,
     model: j.model,
+    requestedModel: j.explicitModel ?? null,
     route: j.routeReason,
     elapsedSec: (j.startedAt || j.createdAt) ? Math.max(0, Math.round((end - (j.startedAt || j.createdAt)) / 1000)) : 0,
     receivedChars: j.receivedChars || 0,
@@ -541,6 +556,12 @@ function publicView(j) {
     summary: j.summary,
     filesWritten: j.filesWritten ?? [],
     commandsRun: j.commandsRun ?? [],
+    activityLog: j.activityLog ?? [],
+    checklist: j.checklist ?? [],
+    checkpoint: j.checkpoint ?? null,
+    checkpointError: j.checkpointError ?? null,
+    workspaceRoot: j.workspaceRoot ?? null,
+    activityPhase: j.activityPhase ?? null,
     toolTurns: j.toolTurns ?? 0,
     permissionMode: j.permissionMode ?? null,
     reasoningEffort: j.reasoningEffort ?? null,
@@ -566,6 +587,9 @@ function publicView(j) {
     triggeredCapabilities: j.triggeredCapabilities ?? null,
     webSearchSources: j.webSearchSources ?? [],
     generatedImages: j.generatedImages ?? [],
+    imageJob: Boolean(j.imageJob),
+    imagePrompt: j.imagePrompt ?? null,
+    requestedImageModel: j.requestedImageModel ?? null,
     canvasDocuments: j.canvasDocuments ?? [],
     canvasPreview: j.canvasPreview ?? null,
     computerSteps: j.computerSteps ?? null,
@@ -599,7 +623,7 @@ function finishJob(job, status) {
   }
   const stored = {
     ...job,
-    response: String(job.response ?? '').slice(0, 120_000),
+    response: String(job.response ?? ''),
     summary: String(job.summary ?? '').slice(0, 400),
     thoughts: (job.thoughts || []).slice(-12),
   };
@@ -629,10 +653,14 @@ async function runJob(job) {
     state = profileState(loadState(), job.routingProfile);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'deep');
     state.reasoningEffort = effectiveEffort;
-    const wsRoot = job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || '';
+    const wsRoot = job.imageJob ? '' : (job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || '');
     const preUseTools = Boolean(state.useClientTools !== false && wsRoot && job.executionMode !== 'patch');
     const hasImages = Boolean(job.attachScreenshot || job.imagePaths?.length || job.liveComputerMode);
-    const route = pickModel(job.rawTask ?? job.task, ids, state, job.explicitModel, {
+    if (job.requestedImageModel && !imgBundle.models?.some((model) => model.id === job.requestedImageModel)) {
+      throw new Error('Le générateur choisi est indisponible. Actualise les modèles d’image.');
+    }
+    const routingState = job.imageJob ? { ...state, imageModelPreference: job.requestedImageModel || 'auto' } : state;
+    const route = pickModel(job.rawTask ?? job.task, ids, routingState, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
       imageModels: imgBundle?.models || null,
@@ -690,25 +718,38 @@ async function runJob(job) {
     job.quotaEstimate = estimateFsQuotaAfter({
       model: route.model,
       remainingPct: q?.remainingPct ?? null,
+      promptText: route.prompt,
+      hasTools: clientTools.length > 0,
+      routingProfile: job.routingProfile,
       reasoningEffort: job.reasoningEffort,
-      promptText: job.rawTask ?? job.task,
-      routingProfile: route.profile,
-      useClientTools: useTools,
+      enableWebSearch: Boolean(route.enableWebSearch),
     });
+    if (job.quotaEstimate?.label) {
+      job.thoughts.push(job.quotaEstimate.label);
+      job.thoughts = job.thoughts.slice(-20);
+    }
     const runner = clientTools.length
       ? createWorkspaceToolRunner({
         workspaceRoot: wsRoot,
         permissionMode: job.permissionMode,
         jobId: job.id,
-        onMutation: (list) => { job.filesWritten = list; },
-        onCommand: (list) => { job.commandsRun = list; },
+        onMutation: (list) => { recordActivity(job, 'Fichier modifié'); job.filesWritten = list; job.activityPhase = 'file_done'; },
+        onCommand: (list) => { recordActivity(job, 'Fin de commande · code ' + (list.at(-1)?.exitCode ?? 'inconnu')); job.commandsRun = list; job.activityPhase = 'command_done'; },
+        onChecklist: (list) => { job.checklist = list; job.activityPhase = 'plan'; },
       })
       : null;
 
     logEvent('info', 'panel', 'panel.job.start', `Démarrage job panneau ${job.id} (${route.model}).`, { jobId: job.id, model: route.model, tools: clientTools.length, reasoningEffort: job.reasoningEffort, triggers: job.triggeredCapabilities });
 
-    const usePersistent = job.executionMode !== 'dry-run' && state.reuseChat !== false;
-    const chatId = usePersistent ? await preparePanelChat(state, route.model) : undefined;
+    const explicitChat = job.resumeChatId && state.directChats?.[panelModelKey(route.model, job.projectId)] === job.resumeChatId
+      ? job.resumeChatId : undefined;
+    if (job.resumeChatId && !explicitChat) {
+      throw new Error('La conversation ne correspond plus au modèle retenu. Reprends-la ou démarre une nouvelle session.');
+    }
+    const usePersistent = !job.imageJob && job.executionMode !== 'dry-run' && state.reuseChat !== false;
+    const chatId = explicitChat || (usePersistent
+      ? await preparePanelChat(state, route.model, job.projectId, () => job.thoughts.push('Contexte de session compacté.'))
+      : undefined);
     if (chatId) job.chatId = chatId;
 
     let finalPrompt = route.prompt;
@@ -717,7 +758,7 @@ async function runJob(job) {
       const annex = buildTurn1Annex(wsRoot, { includeShortContext: Boolean(clientTools.length) });
       if (annex) finalPrompt += `\n\n${annex}`;
     }
-    let visionFileIds = [];
+    let visionFileIds = job.fsFileIds || [];
     if (job.attachScreenshot || job.imagePaths?.length) {
       const vision = await prepareVisionAttachments({
         job: { ...job, workspaceRoot: wsRoot || job.workspaceRoot },
@@ -727,7 +768,7 @@ async function runJob(job) {
         uploadFile: uploadFileToFs,
         onThought: (t) => { job.thoughts.push(t); job.thoughts = job.thoughts.slice(-20); },
       });
-      visionFileIds = vision.fileIds;
+      visionFileIds = [...new Set([...visionFileIds, ...vision.fileIds])];
       job.attachedFiles = vision.fileIds.length;
     }
     const visionLive = Boolean(job.liveComputerMode || visionFileIds.length);
@@ -736,12 +777,24 @@ async function runJob(job) {
 
     job.thoughts.push('En attente d’un créneau France Student partagé.');
     const lease = await acquireGlobalSlot(state, `panel-${job.id}`, ac.signal);
+    let releaseProject;
     job.slot = lease.index + 1;
     job.status = 'running';
+    job.activityPhase = 'working';
     job.startedAt = Date.now();
     let liveText = '';
     let result;
     try {
+      if (clientTools.length && isWriteRequested(job.permissionMode, job.executionMode, state.useClientTools)) {
+        releaseProject = await acquireProjectMutation(wsRoot, { wait: true, signal: ac.signal });
+        try {
+          job.checkpoint = await createProjectCheckpoint(wsRoot, { jobId: job.id, title: job.title });
+        } catch (error) {
+          job.checkpointError = error.message;
+          logEvent('warn', 'panel', 'checkpoint.skipped', error.message, { jobId: job.id });
+        }
+      }
+
       if (job.liveComputerMode && job.permissionMode !== 'plan') {
         const screenIdx = Number.isInteger(job.screenIndex) ? job.screenIndex : (Number(state.selectedScreenIndex ?? 0) || 0);
         const loopRes = await runAutonomousComputerLoop({
@@ -772,6 +825,7 @@ async function runJob(job) {
             signal: req.signal,
             onChatId: (cid) => { job.chatId = cid; },
             onText: (d) => {
+              job.activityPhase = 'response';
               job.receivedChars += d.length;
               liveText += d;
               job.summary = `[Computer Use] ${liveText.slice(-260)}`;
@@ -786,7 +840,7 @@ async function runJob(job) {
         flushThought();
         job.chatId = loopRes.chatId ?? job.chatId;
         job.model = loopRes.model ?? job.model;
-        if (usePersistent && loopRes.chatId) rememberPanelChat(loopRes.chatId, job.model || route.model);
+        if (usePersistent && loopRes.chatId) rememberPanelChat(loopRes.chatId, job.model || route.model, job.projectId);
         job.computerSteps = loopRes.steps;
         job.toolTurns = loopRes.stepsCount;
         job.response = String(loopRes.text || '').slice(0, 160_000);
@@ -795,19 +849,6 @@ async function runJob(job) {
         void fetchQuota(true).catch(() => null);
         finishJob(job, 'done');
         return;
-      }
-      job.quotaEstimate = estimateFsQuotaAfter({
-        model: route.model,
-        remainingPct: q?.remainingPct ?? null,
-        promptText: route.prompt,
-        hasTools: clientTools.length > 0,
-        routingProfile: job.routingProfile,
-        reasoningEffort: job.reasoningEffort,
-        enableWebSearch: Boolean(route.enableWebSearch),
-      });
-      if (job.quotaEstimate?.label) {
-        job.thoughts.push(job.quotaEstimate.label);
-        job.thoughts = job.thoughts.slice(-20);
       }
       try {
         result = await streamGenerationWithRefusalFallback({
@@ -821,11 +862,13 @@ async function runJob(job) {
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
-          instructions: panelInstructions(job.executionMode, { useTools: clientTools.length > 0, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+          instructions: panelInstructions(job.executionMode, { useTools: clientTools.length > 0, canTrackPlan: clientTools.includes('run_command'), reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
           fallbackInstructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
           fileIds: visionFileIds,
+          projectId: job.projectId,
           prompt: finalPrompt,
           chatId,
+          preserveChat: Boolean(explicitChat),
           clientTools,
           enableWebSearch: Boolean(route.enableWebSearch),
           enableCanvas: Boolean(route.enableCanvas),
@@ -839,16 +882,24 @@ async function runJob(job) {
             reasoningEffort: job.reasoningEffort,
             executionMode: job.executionMode,
           }),
-          onToolCall: ({ turn, name }) => {
+          onToolCall: ({ turn, name, args }) => {
+            recordToolActivity(job, name, args);
+            job.activityPhase = name === 'run_command' ? 'command'
+              : ['read_file', 'list_directory', 'search_files'].includes(name) ? 'read'
+              : ['edit_file', 'write_file'].includes(name) ? 'edit' : 'tool';
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);
           },
           onWebSearch: ({ status, queries, sourcesCount }) => {
+            recordActivity(job, status === 'completed' ? 'Recherche Web terminée' : status === 'failed' ? 'Recherche Web échouée' : 'Recherche Web lancée');
+            job.activityPhase = status === 'completed' ? 'web_done' : 'web';
             const label = queries?.length ? `Recherche Web : ${queries[0].slice(0, 60)}` : `Recherche Web (${status || 'actif'})`;
             job.thoughts.push(sourcesCount ? `${label} · ${sourcesCount} sources` : label);
             job.thoughts = job.thoughts.slice(-20);
           },
           onImageGenerated: (img) => {
+            recordActivity(job, 'Réception d’une image');
+            job.activityPhase = 'image';
             job.thoughts.push(`Image IA générée (${img.status || 'ok'})`);
             job.thoughts = job.thoughts.slice(-20);
           },
@@ -863,11 +914,13 @@ async function runJob(job) {
           signal: ac.signal,
           onChatId: (cid) => { job.chatId = cid; },
           onText: (d) => {
+            job.activityPhase = 'response';
             job.receivedChars += d.length;
             liveText += d;
             job.summary = liveText.slice(-300);
           },
           onReasoning: (d) => {
+            job.activityPhase = 'reasoning';
             thoughtBuf += d;
             if (thoughtBuf.includes('\n') || thoughtBuf.length > 240) flushThought();
           },
@@ -881,7 +934,7 @@ async function runJob(job) {
         });
       } catch (err) {
         const status = Number(err?.status ?? 0);
-        if (!err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId)) {
+        if (!explicitChat && !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId)) {
           job.thoughts.push('Plan B automatique : nouvel essai sur session neuve isolée…');
           result = await streamGenerationWithRefusalFallback({
             state,
@@ -898,6 +951,7 @@ async function runJob(job) {
             fileIds: visionFileIds,
             prompt: route.prompt,
             chatId: undefined,
+            projectId: job.projectId,
             clientTools: [],
             enableWebSearch: Boolean(route.enableWebSearch),
             enableCanvas: Boolean(route.enableCanvas),
@@ -909,11 +963,13 @@ async function runJob(job) {
             signal: ac.signal,
             onChatId: (cid) => { job.chatId = cid; },
             onText: (d) => {
+              job.activityPhase = 'response';
               job.receivedChars += d.length;
               liveText += d;
               job.summary = liveText.slice(-300);
             },
             onReasoning: (d) => {
+              job.activityPhase = 'reasoning';
               thoughtBuf += d;
               if (thoughtBuf.includes('\n') || thoughtBuf.length > 240) flushThought();
             },
@@ -923,12 +979,13 @@ async function runJob(job) {
         }
       }
     } finally {
+      await releaseProject?.();
       lease.release();
     }
     flushThought();
     job.chatId = result.chatId ?? job.chatId;
     job.model = result.model ?? job.model;
-    if (usePersistent && result.chatId) rememberPanelChat(result.chatId, job.model || route.model);
+    if (usePersistent && result.chatId) rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
     job.refusals = result.refusals ?? job.refusals ?? [];
     job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
     job.toolTurns = result.toolTurns ?? 0;
@@ -997,11 +1054,37 @@ function pump() {
 }
 
 const app = new SidecarApp();
+const deferred = deferredStore();
 
 app.page('/', () => new Response(readFileSync(join(__dirname, 'index.html'), 'utf-8'), {
   contentType: 'text/html; charset=utf-8',
   headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
 }));
+app.page('/account-panel.js', () => new Response(readFileSync(join(__dirname, 'account-panel.js'), 'utf-8'), {
+  contentType: 'text/javascript; charset=utf-8',
+  headers: { 'Cache-Control': 'no-store' },
+}));
+app.api('/api/fs-account', (data) => executeAccountAction(loadState(), data));
+app.api('/api/fs-project', async (data) => {
+  const snapshot = loadState();
+  const ws = workspaceView(snapshot);
+  if (!ws.workspaceRootConfirmed) throw new ApiError(400, 'WORKSPACE_REQUIRED', 'Confirme le dossier dans Accueil.');
+  const projectId = typeof data?.projectId === 'string' ? data.projectId.trim() : '';
+  const project = projectId ? await fsJson(snapshot, 'GET', `/projects/${encodeURIComponent(projectId)}`) : null;
+  if (projectId && !project?.id) throw new ApiError(404, 'PROJECT_NOT_FOUND', 'Projet France Student introuvable.');
+  const st = loadState();
+  if (st.credentialVersion !== snapshot.credentialVersion || st.lastWorkspaceRoot !== snapshot.lastWorkspaceRoot) {
+    throw new ApiError(409, 'WORKSPACE_CHANGED', 'Le compte ou le dossier a changé. Réessaie.');
+  }
+  const projects = { ...st.fsWorkspaceProjects };
+  if (project) projects[ws.workspaceRoot] = { id: project.id, name: project.name, credentialVersion: st.credentialVersion };
+  else delete projects[ws.workspaceRoot];
+  st.fsWorkspaceProjects = projects;
+  saveState(st);
+  return { ok: true, project };
+});
+app.api('/api/fs-account-actions', () => ({ actions: accountActions() }), 'GET');
+
 app.page('/favicon.ico', () => new Response(readFileSync(join(__dirname, 'favicon.ico')), { contentType: 'image/x-icon' }));
 
 app.api('/api/state', async () => {
@@ -1036,6 +1119,8 @@ app.api('/api/state', async () => {
   const useClientTools = state.useClientTools !== false;
   const wsView = workspaceView(state, { permissionMode: permMode, useClientTools });
   return {
+    fsWorkspaceProject: state.fsWorkspaceProjects?.[wsRoot]?.credentialVersion === state.credentialVersion
+      ? state.fsWorkspaceProjects?.[wsRoot] || null : null,
     uiMtime: (() => { try { return Math.round(statSync(join(__dirname, 'index.html')).mtimeMs); } catch { return 0; } })(),
     hasKey: credential.configured === true,
     credential,
@@ -1338,7 +1423,7 @@ app.api('/api/settings', (data) => {
   if (typeof data.showReasoning === 'boolean') state.showReasoning = data.showReasoning;
   if (data.reasoningEffort !== undefined) state.reasoningEffort = normalizeReasoningEffort(data.reasoningEffort, state.reasoningEffort || 'deep');
   if (typeof data.reuseChat === 'boolean') state.reuseChat = data.reuseChat;
-  if (typeof data.contextCompactPercent === 'number') state.contextCompactPercent = Math.max(50, Math.min(95, data.contextCompactPercent));
+  if (typeof data.contextCompactPercent === 'number') state.contextCompactPercent = Math.max(45, Math.min(95, data.contextCompactPercent));
   if (['minimal', 'targeted', 'smart'].includes(data.contextMode)) state.contextMode = data.contextMode;
   if (Array.isArray(data.allowedModels)) state.allowedModels = data.allowedModels.map((s) => String(s).trim()).filter(Boolean);
   if (Array.isArray(data.blockedModels)) state.blockedModels = data.blockedModels.map((s) => String(s).trim()).filter(Boolean);
@@ -1448,14 +1533,20 @@ app.api('/api/chats', async (data) => {
   state = loadState();
   const action = String(data?.action || 'list').toLowerCase();
   if (action === 'search' && data?.query) {
-    const res = await fsJson(state, 'GET', `/chats/search?q=${encodeURIComponent(String(data.query))}`);
+    const res = await fsJson(state, 'GET', `/chats/search?query=${encodeURIComponent(String(data.query))}`);
     const list = Array.isArray(res) ? res : (res?.data || res?.items || res?.chats || []);
     return { ok: true, chats: list.slice(0, 20) };
   }
   if (action === 'resume' && data?.chatId) {
-    state.directChats = { ...(state.directChats || {}), panel: String(data.chatId) };
-    saveState(state);
-    return { ok: true, chatId: String(data.chatId), message: 'Conversation reprise sur le panneau.' };
+    const chat = await fsJson(state, 'GET', `/chats/${encodeURIComponent(String(data.chatId))}`);
+    const { agentMap } = await fetchModels();
+    const model = [...agentMap].find(([, id]) => id === chat.agent?.id)?.[0];
+    if (!chat.id || !model) throw new ApiError(400, 'CHAT_AGENT_UNAVAILABLE', 'Le modèle de cette conversation est indisponible.');
+    const st = loadState();
+    const key = panelModelKey(model, chat.projectId);
+    st.directChats = { ...(st.directChats || {}), [key]: chat.id, panel: chat.id };
+    saveState(st);
+    return { ok: true, chatId: chat.id, title: chat.title, model, projectId: chat.projectId || null, message: 'Conversation prête à reprendre.' };
   }
   const res = await fsJson(state, 'GET', '/chats?limit=20');
   const list = Array.isArray(res) ? res : (res?.data || res?.items || res?.chats || []);
@@ -1542,6 +1633,68 @@ app.api('/api/config/import', (data) => {
   return { ok: true, applied };
 });
 
+// These read-only handlers ignore any action supplied in a query string.
+app.api('/api/tasks', () => workQueue({}), 'GET');
+app.api('/api/checkpoints', () => projectCheckpoints({ action: 'list' }), 'GET');
+app.api('/api/work-queue', workQueue);
+app.api('/api/project-checkpoints', projectCheckpoints);
+
+app.api('/api/quota-preview', data => {
+  const size = Math.max(1, Math.min(50000, Math.round(Number(data?.size) || 1000)));
+  return { estimate: estimateFsQuotaAfter({
+    model: String(data?.model || ''), remainingPct: data?.remainingPct,
+    promptText: 'x'.repeat(size), hasTools: Boolean(data?.tools),
+  }) };
+});
+
+async function workQueue(data) {
+  const st = loadState();
+  const items = (await deferred.list()).filter((item) => item.credentialVersion === st.credentialVersion);
+  const item = items.find(record => record.id === data?.id);
+  const visible = publicDeferredItems(items, [...readLiveJobs(), ...(st.history || [])]);
+  if (data?.action === 'cancel') {
+    return { ok: Boolean(['pending', 'paused'].includes(item?.status) && await deferred.cancel(item.id, item.status === 'paused')) };
+  }
+  if (['pause', 'resume'].includes(data?.action)) {
+    if (item?.status === 'team') {
+      const member = visible.find(team => team.id === item.id).members.find(agent => agent.jobId === data.jobId);
+      if (!member || !['queued', 'waiting', 'running'].includes(member.status)) return { ok: false };
+      await deferred.setAgentPause(item.id, member.jobId, data.action === 'pause');
+      return { ok: true };
+    }
+    return { ok: Boolean(item && await deferred[data.action](item.id)) };
+  }
+  if (data?.action === 'retry') {
+    if (item?.status !== 'failed' || !await deferred.retry(item.id)) return { ok: false };
+    return { ok: true };
+  }
+  await Promise.all(visible.filter(row => row.status === 'team').flatMap(team =>
+    team.members.map(async member => {
+      member.pauseRequested = await deferred.agentPaused(team.id, member.jobId);
+    })));
+  return { ok: true, items: visible };
+}
+
+async function projectCheckpoints(data) {
+  const st = loadState();
+  const workspace = workspaceView(st);
+  if (!workspace.workspaceRootConfirmed) {
+    throw new ApiError(400, 'WORKSPACE_REQUIRED', 'Confirme le dossier de projet dans Accueil.');
+  }
+  const action = data?.action ?? 'list';
+  if (action === 'list') return { ok: true, checkpoints: await listProjectCheckpoints(workspace.workspaceRoot) };
+  if (action === 'preview') return { ok: true, ...await previewProjectRestore(workspace.workspaceRoot, String(data.id || '')) };
+  if (action === 'restore' && data.confirmed === true) {
+    if (st.permissionMode === 'plan' || st.useClientTools === false) {
+      throw new ApiError(403, 'WRITE_DISABLED', 'Active les permissions d’édition avant la restauration.');
+    }
+    const result = await restoreProjectCheckpoint(workspace.workspaceRoot, String(data.id || ''), data.token);
+    logEvent('info', 'panel', 'checkpoint.restored', `Projet restauré · ${result.restored} fichier(s)`, { id: data.id });
+    return { ok: true, ...result };
+  }
+  throw new ApiError(400, 'CONFIRM_RESTORE', 'Vérifie l’aperçu puis confirme la restauration.');
+}
+
 app.api('/api/undo', (data) => {
   state = loadState();
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
@@ -1564,6 +1717,8 @@ app.api('/api/update', async (data) => {
   updateStatusCache = res;
   return res;
 });
+
+app.api('/api/beta-checks', async () => ({ checks: await checkBetaModules(loadState()) }));
 
 app.api('/api/health', async () => {
   state = loadState();
@@ -1591,6 +1746,8 @@ app.api('/api/session/reset-model', (data) => {
   }
   return { ok: true, removed: null, directChats: state.directChats || {} };
 });
+
+app.api('/api/cli-status', () => ({ clients: clientStatus() }));
 
 app.api('/api/cli-install', (data) => {
   const targets = data?.targets || 'auto';
@@ -1632,8 +1789,9 @@ app.api('/api/logs/clear', () => {
 
 app.api('/api/delegate', async (data) => {
   const rawInput = String(data?.task ?? '').trim();
+  const imageJob = typeof data.imageModel === 'string';
   // Workspace explicite envoyé par le panneau (`workspaceRoot`) ; invalide => 400. Sans lui, seul un workspace déjà confirmé sert de repli.
-  const explicitWs = String(data?.workspaceRoot ?? '').trim();
+  const explicitWs = imageJob ? '' : String(data?.workspaceRoot ?? '').trim();
   const rememberWs = (target) => {
     if (!target.explicit) return;
     const cur = loadState();
@@ -1644,22 +1802,22 @@ app.api('/api/delegate', async (data) => {
     }
   };
   // Instant local slash commands (FranceStudent_Desktop V.0.9 + project-frstcli parity)
-  const remM = /^\/remember\s+([\s\S]+)$/i.exec(rawInput);
+  const remM = !imageJob && /^\/remember\s+([\s\S]+)$/i.exec(rawInput);
   if (remM) {
     const target = resolveTargetWorkspace(explicitWs, loadState());
     rememberWs(target);
     const r = addProjectNote(target.root, remM[1]);
     return { ok: true, localAction: 'remember', message: `Note mémorisée (${r.total} au total).` };
   }
-  if (/^\/(?:compact|compacter)(?:\s|$)/i.test(rawInput)) {
+  if (!imageJob && /^\/(?:compact|compacter)(?:\s|$)/i.test(rawInput)) {
     const res = await panelSession('compact');
     return { ok: true, localAction: 'compact', message: res.message || 'Session compactée avec succès.' };
   }
-  if (/^\/(?:new|clear)$/i.test(rawInput)) {
+  if (!imageJob && /^\/(?:new|clear)$/i.test(rawInput)) {
     const res = await panelSession('new');
     return { ok: true, localAction: 'new', message: res.message || 'Nouvelle session prête.' };
   }
-  if (/^\/undo$/i.test(rawInput)) {
+  if (!imageJob && /^\/undo$/i.test(rawInput)) {
     // /undo modifie le disque : workspace explicite ou déjà confirmé obligatoire.
     const target = resolveTargetWorkspace(explicitWs, loadState(), { requireForWrite: true });
     rememberWs(target);
@@ -1667,7 +1825,15 @@ app.api('/api/delegate', async (data) => {
     return { ok: Boolean(res.ok), localAction: 'undo', message: res.ok ? `Annulé : ${res.undone.rel}` : (res.message || 'Rien à annuler.') };
   }
 
-  const delegation = normalizeDelegation(data.task, data.executionMode, data.routingProfile, data.permissionMode, data.reasoningEffort);
+  const requestedImageModel = imageJob && data.imageModel !== 'auto' ? data.imageModel.trim() : null;
+  if (imageJob && data.imageModel !== 'auto' && !requestedImageModel) {
+    throw new ApiError(400, 'INVALID_IMAGE_MODEL', 'Choisis un générateur d’image.');
+  }
+  if (!rawInput) throw new ApiError(400, 'EMPTY_TASK', 'Saisis une demande.');
+  const delegation = normalizeDelegation(
+    imageJob ? `Génère cette image : ${rawInput}` : data.task, imageJob ? 'generate' : data.executionMode, data.routingProfile,
+    imageJob ? 'plan' : data.permissionMode, data.reasoningEffort,
+  );
   if (!delegation.task) throw new Error('Tâche vide après les commandes locales.');
   const st = profileState(loadState(), delegation.routingProfile);
   st.reasoningEffort = normalizeReasoningEffort(delegation.reasoningEffort || st.reasoningEffort, 'deep');
@@ -1675,20 +1841,25 @@ app.api('/api/delegate', async (data) => {
   const effectivePerm = delegation.permissionMode || st.permissionMode;
   const writeRequested = isWriteRequested(effectivePerm, delegation.executionMode, st.useClientTools !== false);
   const target = resolveTargetWorkspace(explicitWs, st, { requireForWrite: writeRequested });
-  rememberWs(target);
+  if (!imageJob) rememberWs(target);
   const { ids, metaMap } = await fetchModels().catch(() => ({ ids: [], metaMap: new Map() }));
+  const imageModels = imageJob ? (await fetchImageModelsCached()).models : imageModelsCache?.models || DEFAULT_IMAGE_MODELS;
+  if (requestedImageModel && !imageModels?.some((model) => model.id === requestedImageModel)) {
+    throw new ApiError(400, 'INVALID_IMAGE_MODEL', 'Le générateur choisi est indisponible. Actualise les modèles d’image.');
+  }
+  const routingState = imageJob ? { ...st, imageModelPreference: requestedImageModel || 'auto' } : st;
   if (ids.length) {
-    const wsRoot = target.root;
+    const wsRoot = imageJob ? '' : target.root;
     const preUseTools = Boolean(st.useClientTools !== false && wsRoot && delegation.executionMode !== 'patch');
-    const route = pickModel(delegation.rawTask, ids, st, data.model || undefined, {
+    const route = pickModel(delegation.rawTask, ids, routingState, data.model || undefined, {
       approvedModel: data.approveModel || null,
       metaMap,
-      imageModels: imageModelsCache?.models || DEFAULT_IMAGE_MODELS,
+      imageModels,
       workspaceRoot: wsRoot,
       useClientTools: preUseTools,
-      webSearchMode: data.webSearch ?? null,
-      canvasMode: data.canvas ?? null,
-      imageGenMode: data.imageGen ?? null,
+      webSearchMode: imageJob ? 'off' : data.webSearch ?? null,
+      canvasMode: imageJob ? 'off' : data.canvas ?? null,
+      imageGenMode: imageJob ? 'on' : data.imageGen ?? null,
       quotaRemainingPct: typeof quotaCache?.remainingPct === 'number' ? quotaCache.remainingPct : null,
       cutoffPercent: st.cutoffPercent ?? 15,
     });
@@ -1711,6 +1882,16 @@ app.api('/api/delegate', async (data) => {
     state.history = (state.history || []).filter((h) => !(String(h.jobId || h.id || '') === approvalOf && h.status === 'needs_approval'));
     if (state.history.length !== before) saveState(state, { replaceHistory: true });
   }
+  const binding = st.fsWorkspaceProjects?.[target.root];
+  const boundProjectId = binding?.credentialVersion === st.credentialVersion ? binding?.id : null;
+  const projectId = imageJob ? null
+    : typeof data.projectId === 'string' ? data.projectId.trim() || null : boundProjectId;
+  if (projectId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(projectId)) {
+    throw new ApiError(400, 'INVALID_PROJECT', 'Identifiant de projet France Student invalide.');
+  }
+  const fsFileIds = !imageJob && Array.isArray(data.fsFileIds)
+    ? [...new Set(data.fsFileIds.filter((id) => typeof id === 'string' && /^[a-z0-9._-]{1,120}$/i.test(id)))].slice(0, 6)
+    : [];
   const firstLine = delegation.task.split('\n')[0];
   const job = {
     id: randomUUID().slice(0, 8),
@@ -1719,18 +1900,24 @@ app.api('/api/delegate', async (data) => {
     rawTask: delegation.rawTask,
     workspaceRoot: target.root || undefined,
     explicitModel: data.model || undefined,
+    projectId,
+    fsFileIds,
+    resumeChatId: !imageJob && typeof data.resumeChatId === 'string' ? data.resumeChatId : undefined,
     approveModel: data.approveModel || undefined,
     executionMode: delegation.executionMode,
     permissionMode: delegation.permissionMode,
     reasoningEffort: delegation.reasoningEffort,
     routingProfile: delegation.routingProfile,
-    webSearchMode: data.webSearch ?? undefined,
-    canvasMode: data.canvas ?? undefined,
-    imageGenMode: data.imageGen ?? undefined,
-    attachScreenshot: Boolean(data.attachScreenshot),
+    webSearchMode: imageJob ? 'off' : data.webSearch ?? undefined,
+    canvasMode: imageJob ? 'off' : data.canvas ?? undefined,
+    imageGenMode: imageJob ? 'on' : data.imageGen ?? undefined,
+    imageJob,
+    imagePrompt: imageJob ? rawInput : null,
+    requestedImageModel,
+    attachScreenshot: !imageJob && Boolean(data.attachScreenshot),
     screenIndex: Number.isInteger(Number(data.screenIndex)) && Number(data.screenIndex) >= 0 && data.screenIndex !== null && data.screenIndex !== '' ? Number(data.screenIndex) : undefined,
-    imagePaths: Array.isArray(data.imagePaths) ? data.imagePaths.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 6) : [],
-    liveComputerMode: typeof data.liveComputerMode === 'boolean' ? data.liveComputerMode : Boolean(loadState().liveComputerMode && data.attachScreenshot),
+    imagePaths: !imageJob && Array.isArray(data.imagePaths) ? data.imagePaths.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 6) : [],
+    liveComputerMode: !imageJob && (typeof data.liveComputerMode === 'boolean' ? data.liveComputerMode : Boolean(loadState().liveComputerMode && data.attachScreenshot)),
     status: 'queued',
     createdAt: Date.now(),
     receivedChars: 0,
@@ -1742,6 +1929,31 @@ app.api('/api/delegate', async (data) => {
   queue.push(job);
   pump();
   return { ok: true, jobId: job.id };
+});
+
+app.api('/api/image-result', async (data) => {
+  const id = String(data?.jobId || '');
+  const st = loadState();
+  const job = jobs.get(id) || st.history?.find((item) => String(item.id || item.jobId) === id);
+  const image = job?.generatedImages?.find((item) => item.id === data?.imageId && item.chatId && item.messageId);
+  if (!image) throw new ApiError(404, 'IMAGE_NOT_FOUND', 'Image indisponible pour cette demande.');
+  const result = await downloadGeneratedImage(st, image.chatId, image.messageId, image.id, { signal: AbortSignal.timeout(20_000) });
+  const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' }[result.contentType];
+  if (!extension || result.bytes > 15 * 1024 * 1024) {
+    throw new ApiError(422, 'UNSUPPORTED_IMAGE', 'Aperçu indisponible pour ce format ou cette taille.');
+  }
+  return { dataUrl: result.dataUrl, filename: `image-fs-${id}.${extension}` };
+});
+
+app.api('/api/mcp-diagnostics', async (data) => {
+  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true });
+  if (!data?.connectorId) {
+    return { connectors: connectors.map(({ id, name }) => ({ id, name })) };
+  }
+  if (!connectors.some(({ id }) => id === data.connectorId)) {
+    throw new ApiError(404, 'MCP_NOT_ENABLED', 'Ce connecteur MCP est indisponible ou désactivé.');
+  }
+  return executeMcpHubAction({ action: 'ping', connectorId: data.connectorId });
 });
 
 app.api('/api/mcp-hub', async (data) => {
@@ -1853,7 +2065,7 @@ app.api('/api/models/test', async (data) => {
   if (!credential.configured) {
     throw new ApiError(400, 'AUTH_REQUIRED', 'Connecte-toi à France Student avant de tester les IA.');
   }
-  const { ids, agentMap } = await fetchModels(true);
+  const { ids, agentMap, metaMap } = await fetchModels(true);
   const explicitModel = String(data?.model || '').trim();
   const includeDenied = Boolean(data?.includeDenied);
   const testEffort = normalizeReasoningEffort(data?.reasoningEffort || state.reasoningEffort || 'auto', 'auto');
@@ -1893,9 +2105,15 @@ app.api('/api/models/test', async (data) => {
   };
   void (async () => {
     try {
+      const testState = loadState();
       const summary = await testModelsAvailability({
-        state: loadState(),
+        state: testState,
+        metaMap,
         models: rawTargets,
+        readRemainingBudget: async () => {
+          const usage = await fsJson(testState, 'GET', '/user/usage', undefined, ac.signal).catch(() => null);
+          return chatBudgetPercent(usage);
+        },
         agentMap,
         prompt: 'yo',
         reasoningEffort: testEffort,
@@ -1935,10 +2153,11 @@ app.api('/api/models/test', async (data) => {
         unavailableCount: summary.unavailableCount,
         chatsCreated: summary.chatsCreated,
         chatsCleaned: summary.chatsCleaned,
+        skippedForBudget: summary.skippedForBudget,
         results: { ...resultsMap },
         error: null,
       };
-      logEvent('info', 'panel', 'models.test.done', `Test IA terminé : ${summary.availableCount}/${summary.total} dispo (${summary.chatsCreated} conv utilisée, nettoyée).`, {
+      logEvent('info', 'panel', 'models.test.done', `Test IA terminé : ${summary.availableCount}/${summary.total} dispo (${summary.chatsCreated} conv créée(s)).`, {
         available: summary.availableCount,
         total: summary.total,
         chatsCreated: summary.chatsCreated,

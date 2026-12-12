@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import test from 'node:test';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const nativeCommands = [
-  'send', 'plan', 'dry-run', 'low', 'medium', 'high',
-  'eco', 'fast', 'new', 'compact', 'diagnostics',
-];
+const nativeCommands = ['canvas', 'fs', 'patch', 'plan', 'quota', 'remember', 'undo', 'web'];
 
 test('les commandes France Student sont des skills Antigravity natifs', () => {
+  const packaged = readdirSync(join(root, 'plugin', 'skills'), { withFileTypes: true });
+  assert.deepEqual(packaged.filter((entry) => entry.isDirectory() && existsSync(join(root, 'plugin', 'skills', entry.name, 'SKILL.md'))).map((entry) => entry.name).sort(), nativeCommands);
   for (const command of nativeCommands) {
-    const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8');
+    const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
     assert.match(skill, new RegExp(`^---\\nname: ${command}\\n`, 'u'));
     assert.match(skill, /^description: .+/mu);
     assert.doesNotMatch(skill, /disable-slash-command:\s*true/u);
@@ -24,22 +23,13 @@ test('le panneau Antigravity ne possède plus sa propre autocomplétion slash', 
   assert.doesNotMatch(panel, /const SLASH_COMMANDS/u);
   assert.doesNotMatch(panel, /function updateCmdBar/u);
   assert.doesNotMatch(panel, /id="cmdBar"/u);
-  assert.match(panel, /commandes France Student sont disponibles dans le chat Antigravity/u);
+  assert.doesNotMatch(panel, /<textarea[^>]+id="task"/u);
 });
 
 test('les raccourcis de routage délèguent immédiatement, sans lecture native préalable', () => {
-  const directives = new Map([
-    ['send', '/send '],
-    ['plan', '/plan '],
-    ['dry-run', '/dry-run '],
-    ['low', '/low '],
-    ['medium', '/medium '],
-    ['high', '/high '],
-    ['eco', '/eco '],
-    ['fast', '/fast '],
-  ]);
+  const directives = new Map([['fs', '/fs '], ['plan', '/plan '], ['patch', '/patch ']]);
   for (const [command, directive] of directives) {
-    const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8');
+    const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(skill.includes(`\`${directive}\` + la demande exacte`));
     assert.match(skill, /Appelle immédiatement `fs_delegate`/u);
     assert.match(skill, /fs_job_status/u);

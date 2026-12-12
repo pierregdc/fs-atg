@@ -19,7 +19,7 @@ const runtimeEntries = new Set(['.fsatg_state.json', '.fsatg_live.json', '.fsatg
 fs.cpSync(src, dest, {
   recursive: true,
   force: true,
-  filter: (sourcePath) => !runtimeEntries.has(path.basename(sourcePath)),
+  filter: (sourcePath) => !runtimeEntries.has(path.basename(sourcePath)) && !path.basename(sourcePath).startsWith('.fsatg_live_'),
 });
 
 // Version 0.6.3 keeps only concise native slash commands and preserves state.

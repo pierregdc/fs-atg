@@ -30,21 +30,22 @@ Règles d'exécution :
 3. Quand `status: "done"` : présente directement un bilan court (fichiers `filesWritten`, commandes `commandsRun`, points d'attention). **Ne relis pas et ne réécris pas** les fichiers listés dans `filesWritten` : ils sont déjà sur le disque.
 4. Pour une suite de travail sur le même sujet, passe `parentJobId` au lieu de réexpliquer tout le contexte.
 
+Pour une demande explicitement différée, appelle `fs_schedule` avec la date ISO munie d’un fuseau ou le budget minimal. Préserve les permissions du projet. Pour une équipe demandée par l’utilisateur, appelle `fs_team` avec 2 à 4 rôles distincts et des analyses en lecture seule. Consulte le statut de chaque membre et rapporte ses résultats séparément. N’utilise pas d’équipe pour exécuter des écritures simultanées.
+
 ## 2. Commandes slash
 
 | Commande | Action |
 |---|---|
 | `/fs` | `fs_delegate` standard (écriture directe `workspaceRoot` + `/undo`) |
-| `/max` | `fs_delegate` avec `reasoningEffort="max"` (modèle Fort) |
 | `/plan` | `fs_delegate` avec `executionMode="plan"` et `permissionMode="plan"` (lecture seule) |
 | `/patch` | `fs_delegate` avec `executionMode="patch"` (patch ciblé) |
-| `/eco` | `fs_delegate` avec `routingProfile="eco"` |
 | `/undo` | `fs_undo` (annule atomiquement la dernière écriture) |
 | `/remember` | `fs_memory` (règle ou note projet persistante) |
 | `/quota` | `fs_quota` puis `fs_diagnostics` |
+| `/web` | Recherche via `fs_delegate` en lecture seule ou lecture d’URL publique via `fs_fetch` |
 | `/canvas` | `fs_canvas` (artifact HTML/SVG/Mermaid en aperçu live) |
-| `/computer` | `fs_computer` (captures, fenêtres, pilotage du bureau Windows) |
-| `/think` | `fs_thinking` (raisonnement structuré étape par étape) |
+
+Pour une demande de terminal, de bureau, de document, de diagnostic ou de recherche spécialisée, choisis l’outil adapté à l’intention.
 
 Boucle Vision Live : `fs_delegate` avec `attachScreenshot: true` (+ `screenIndex`) et `liveComputerMode: true` → exécute l'unique action `fs_computer` renvoyée → relance avec une nouvelle capture (≈ 10 tours max). Arrête-toi et demande confirmation avant tout paiement, suppression ou envoi de message.
 

@@ -155,6 +155,23 @@ export function mergeCodexTomlConfig(rawText, { serverPath = MCP_SERVER_PATH } =
   return (src.trimEnd() ? `${src.trimEnd()}\n\n` : '') + block + '\n';
 }
 
+export function clientStatus(targets = getClientTargets()) {
+  return targets.map(({ id, label, configPath, detectPaths, format, rootKey }) => {
+    const detected = detectPaths.some(path => existsSync(path));
+    let configured = false;
+    let invalid = false;
+    try {
+      if (existsSync(configPath)) {
+        const raw = readFileSync(configPath, 'utf8');
+        configured = format === 'toml'
+          ? /^\s*\[mcp_servers\.fs-atg\]\s*$/m.test(raw)
+          : Boolean(JSON.parse(raw || '{}')?.[rootKey || 'mcpServers']?.['fs-atg']);
+      }
+    } catch { invalid = true; }
+    return { id, label, detected, configured, invalid };
+  });
+}
+
 export function installForTargets({
   targets = 'auto',
   serverPath = MCP_SERVER_PATH,
@@ -178,6 +195,10 @@ export function installForTargets({
       mkdirSync(dirname(target.configPath), { recursive: true });
       const hadFile = existsSync(target.configPath);
       const prev = hadFile ? readFileSync(target.configPath, 'utf-8') : '';
+      if (target.format === 'json' && prev.trim()) {
+        const parsed = JSON.parse(prev);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Configuration JSON incompatible.');
+      }
       if (hadFile && prev.trim()) {
         copyFileSync(target.configPath, `${target.configPath}.bak`);
       }
@@ -232,14 +253,13 @@ async function main() {
   if (cmd === 'status') {
     const st = loadState();
     const cred = await apiCredentialStatus(st);
-    const all = getClientTargets();
+    const all = clientStatus();
     console.log('\n=== Statut France Student [ATG] ===');
     console.log(`Auth : ${cred.configured ? `OK (${cred.mode})` : 'Non connecté'}`);
     console.log(`Serveur MCP : ${MCP_SERVER_PATH}`);
     console.log('Clients détectés / configurés :');
     for (const t of all) {
-      const detected = t.detectPaths.some((p) => existsSync(p));
-      const configured = existsSync(t.configPath) && readFileSync(t.configPath, 'utf-8').includes('fs-atg');
+      const { detected, configured } = t;
       console.log(`  - ${t.label.padEnd(22)} détecté: ${detected ? 'oui' : 'non'} | fs-atg: ${configured ? 'configuré' : 'non'}`);
     }
     return;

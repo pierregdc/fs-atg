@@ -25,12 +25,12 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
   assert.ok(CHROME_WRITE_ACTIONS.includes('click'));
   assert.ok(CHROME_ACTIONS.includes('inbox'));
 
-  // 1. Archive ZIP téléchargeable & manifest MV3 v1.2.0 valides
+  // 1. Archive ZIP téléchargeable & manifest MV3 v1.3.0 valides
   assert.ok(existsSync(CHROME_EXTENSION_ZIP_PATH), 'fs-atg-chrome-extension.zip manquant');
   assert.ok(statSync(CHROME_EXTENSION_ZIP_PATH).size > 40_000, 'Archive ZIP trop petite');
   const manifest = JSON.parse(readFileSync(join(REPO_DIR, 'chrome-extension', 'manifest.json'), 'utf-8'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.version, '1.3.0');
   assert.ok(manifest.permissions.includes('alarms'));
   assert.ok(manifest.host_permissions.includes('http://127.0.0.1/*'));
 
@@ -66,7 +66,7 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        extVersion: '1.2.0',
+        extVersion: '1.3.0',
         readOnly: false,
         tabsCount: 4,
         activeTab: { id: 42, title: 'App Locale', url: 'http://localhost:3000' },
@@ -83,7 +83,7 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
     const pollPromise = fetch(`http://127.0.0.1:${testPort}/ext/poll`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ extVersion: '1.2.0', waitMs: 4000 }),
+      body: JSON.stringify({ extVersion: '1.3.0', waitMs: 4000 }),
     }).then((r) => r.json());
 
     const execPromise = executeChromeAction({ action: 'debug_page', failedOnly: true }, { port: testPort, permissionMode: 'acceptEdits' });

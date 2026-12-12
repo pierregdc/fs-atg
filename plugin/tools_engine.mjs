@@ -25,6 +25,28 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const UNDO_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_undo');
 
+export function recordActivity(job, label) {
+  const events = job.activityLog ??= [];
+  if (events.at(-1)?.label === label) return;
+  events.push({ at: Date.now(), label });
+  if (events.length > 30) events.shift();
+}
+
+export function recordToolActivity(job, name, args) {
+  if (name === 'run_command' && /^todo(?:\s|$)/i.test(String(args?.command || '').trim())) return;
+  const labels = {
+    read_file: 'Lecture du fichier', list_directory: 'Exploration du dossier',
+    search_files: 'Recherche dans le projet', edit_file: 'Modification du fichier',
+    write_file: 'Écriture du fichier', run_command: 'Lancement d’une commande',
+  };
+  const file = String(args?.path || args?.file_path || '').split(/[\\/]/).pop();
+  const detail = file && ['read_file', 'edit_file', 'write_file', 'list_directory'].includes(name)
+    ? ' · ' + redactSecrets(clipText(file, 80)) : '';
+  recordActivity(job, (labels[name] || 'Appel d’un outil') + detail);
+}
+
+export const LIVE_PLAN_INSTRUCTIONS = 'Pour une tâche complexe, commence par un plan public de 2 à 5 actions adaptées au projet avec run_command et todo set "Objectif concret" "Vérification", puis todo start <n> et todo done <n> au fil du travail. Pour un jeu, adapte les étapes au dossier existant : composants de scène, contrôles, règles, test jouable. Recherche seulement si nécessaire et ajuste le plan avec todo add si besoin. Décris des actions vérifiables et marque une étape terminée après l’avoir réalisée.';
+
 export const PERMISSION_MODES = Object.freeze(['plan', 'acceptEdits', 'full']);
 export const READ_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files']);
 
@@ -79,9 +101,16 @@ const NODE_EVAL_FLAGS = new Set(['-e', '-p', '--eval', '--print']);
 const WINDOWS_SWITCH_RE = /^\/[a-z?]{1,10}$/i;
 const SENSITIVE_ENV_RE = /TOKEN|SECRET|KEY|PASSWORD|PASSWD|CREDENTIAL/i;
 
+const READ_ONLY_EXECUTION_MODES = new Set(['plan', 'patch', 'dry-run']);
+
+export function isWriteRequested(permissionMode, executionMode, useClientTools = true) {
+  const perm = PERMISSION_MODES.includes(permissionMode) ? permissionMode : 'acceptEdits';
+  return useClientTools !== false && !READ_ONLY_EXECUTION_MODES.has(executionMode) && perm !== 'plan';
+}
+
 /** Returns fixed tool array for the active permission & execution mode. */
 export function toolsForPermissionMode(permissionMode = 'acceptEdits', executionMode = 'generate') {
-  if (executionMode === 'plan' || executionMode === 'dry-run' || executionMode === 'patch' || permissionMode === 'plan') {
+  if (READ_ONLY_EXECUTION_MODES.has(executionMode) || permissionMode === 'plan') {
     return READ_TOOLS;
   }
   if (permissionMode === 'full') return FULL_TOOLS;
@@ -687,7 +716,7 @@ function matchGlobSimple(relPath, pattern) {
 }
 
 /** Creates an isolated, permission-enforced workspace tool runner for one delegation job. */
-export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', jobId = null, onMutation, onCommand }) {
+export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', jobId = null, onMutation, onCommand, onChecklist }) {
   const freshness = new FreshnessTracker();
   const mutations = new Map();
   const commandsRun = [];
@@ -968,8 +997,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     // Virtual in-process `todo` checklist (project-frstcli parity — zero shell)
     if (/^todo(?:\s|$)/i.test(rawCmd)) {
       const out = runVirtualTodo(rawCmd);
-      commandsRun.push({ command: rawCmd.slice(0, 140), exitCode: 0, durationMs: 0 });
-      onCommand?.([...commandsRun]);
+      onChecklist?.(todoItems.map((item) => ({ ...item, text: redactSecrets(clipText(item.text, 500)) })));
       return `exit=0 (0ms)\n${out}`;
     }
 
@@ -1003,7 +1031,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     }
     const durationMs = Date.now() - t0;
     const digested = redactSecrets(digestCommandOutput(combined, 12_000));
-    commandsRun.push({ command: String(command).slice(0, 140), exitCode, durationMs });
+    commandsRun.push({ command: String(command).slice(0, 140), exitCode, durationMs, output: clipText(digested, 2000) });
     onCommand?.([...commandsRun]);
     return `exit=${exitCode} (${durationMs}ms)\n${digested || '(aucune sortie)'}`;
   }

@@ -5,7 +5,7 @@ import * as browser from "./browser.js";
 import * as cdp from "./cdp.js";
 
 export const DEFAULT_ATG_PORT = 52010;
-const EXT_VERSION = chrome.runtime?.getManifest?.()?.version || "1.2.0";
+const EXT_VERSION = chrome.runtime?.getManifest?.()?.version || "1.3.0";
 
 let polling = false;
 let connected = false;

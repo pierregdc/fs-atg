@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { spawn, ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { FranceStudentClient } from './api';
 import { QuotaGuard } from './quota';
@@ -7,27 +10,165 @@ import { classifyTier, ExecutionMode, routeConfig, RoutingProfile, Tier } from '
 
 const LOGO_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAASzSURBVGhD7VhbjF1jFP6m1dZdoo2G0NaYurTSqHPO3mudkRiioWlKCEGlLuGJEiIRlxeJNwkRqTQVjBAVE52aObP/9Z/21GSIoYJU6INbiw6pUGXKVMt0ZK2953bOmenLXM7D/pL1cvbeZ3/f/r/1r7V+IEWKFClSpEhRBcuKJyGI1iDouAncfUL55VpFnZFldzlI3gfLf2B/BCwlUDFEU+fxdk9NQskF0fmg6HWQ/AWWgZi8CRgAu16E7kVkO+qx0s0pf3z6sKRlNoLiuWB5DOT2xWTlX7DrActrYNkElp/j1bBre0HRQ8i0L0Bm46zyv5tCDMxAxp8J9reD5bOYtBwFy+9gvwWhv8LygP3p4ML1IBGQ/DG0MiQ7EMotCNvmA0/OKP/3yUQdQncqAr8K7Apg+dOIkxwGy3sgdxsyhXnAgN53Nsg9AXIbQO2XIpC7Qe4jsKitjoLdAZBsRhitQGPbKeUvmnjokoeyDOReActPZgty/SD3NUL/IEgW2crYvYV5YFkPloNg+Qfk3kTQOhfc1oBQHgXJbrD028qR/AjyG0DbLkJT53Hlr50YZD6ZhdDfB3J7jBB7/eq/gqIXwIUL0eDmgPzjCISNfChPJ6ujvtck7gNFz5qtNOFzfinYvRxbzmx1CCzfguSOyRHBLbo9qmWUkL5su3k451bbFqlJyfJ5ksiaE38Pkx+KPrDvQl5ythpqG9tyXWf8USyHNqGpWbfbCYYK0ESMiXSD/FUJURXTl2ydgzuNEiknPxj9thr6tdlfg6A0F2FhMVg+teskbyX1YoIxSoDvQrZUH3tcyfjxCI8XmgMlBFEWLDumVkBYmm8FKV+8ESzfH+OrjxW9yMu9aDT7TYOAQZBcm1ipnOAxwv2ArFuO3DvnTK+AzLbTwO6LSoJjhe1gWtQ2WqGbdgEKcivNEhVkq4ZW4qdMuKImBOhL456nnGxlkOsFddyAJV/OtmdrQkC4dTHIWoRKwpWhK7DTeilFbQjwa6sQHS9+Q7Z4sT1bEwLYvVqF5FihSbzLqrFi2gUsalb/f1OF6Hjxi80RiqkXIN1o3LZgqI8P/XXDU1jV0CKnVXfEb9rcyTPxFtzWMDWtBEcdCYFDIO9AUWjdpSYjyUvW38eDzUjy2krvAkkrSHrATps8/W0f2K9D4K4Eu+1DHa41c5MhQNtpcveDZQ/IHR5up+V5ZOUCE6K1gNzbcaNmheoIyG81q2iLvHzzwuQ/1iNw65K5Yv+QUHbfIfR3TU47rVARuegSkCVsPOfGA81XIHkA+WihtcIZdx4ougfsnrP+XlfP0DITl5XqQe4RULQblAw0OidrVc61L5088sOoM9+SWw0WtVQ8UsZfsAuB3Gotsh2faI5oDNQh33oGSO4EuQ+HR0p/AOy2IJCrp2akHIWWmWhsOysmJTtHDPX7ze86qGQKJ5q1wuIKkA5DSljtYkctH4OjNfFuNrVD/WgMHqvo8M5eE1NF6Jy7FyTNIPdGYrfB5O5B6B42u03vsUoZ1OeazEqYhsbJEQdbchChzsBtDZMzMk4M6sw2eiZE8kEyYupqvItcRz5J5ho9WixHU+fJCKO1IHeziUqRIkWKFClSVOJ/3Vji70GskJcAAAAASUVORK5CYII=';
 
-export class PanelProvider implements vscode.WebviewViewProvider {
+export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   private view?: vscode.WebviewView;
   private pending?: NodeJS.Timeout;
   private autoQuotaTimer?: NodeJS.Timeout;
   private attached: string[] = [];
+  private sidecarProc?: ChildProcess;
+  private sidecarUrl?: string;
+  private sidecarStarting?: Promise<string>;
 
   constructor(
     private readonly client: FranceStudentClient,
     private readonly quota: QuotaGuard,
     private readonly orch: Orchestrator,
+    private readonly extensionPath?: string,
   ) {
     orch.onDidChange(() => this.push());
     quota.onDidChange(() => this.push());
     vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('francestudent')) { orch.pump(); this.push(); } });
   }
 
+  dispose() {
+    if (this.autoQuotaTimer) { clearInterval(this.autoQuotaTimer); this.autoQuotaTimer = undefined; }
+    if (this.sidecarProc) {
+      try { this.sidecarProc.kill(); } catch { /* ignore */ }
+      this.sidecarProc = undefined;
+    }
+    this.sidecarUrl = undefined;
+  }
+
+  private async ensureSidecarUrl(): Promise<string> {
+    if (this.sidecarUrl && this.sidecarProc && !this.sidecarProc.killed) return this.sidecarUrl;
+    if (this.sidecarStarting) return this.sidecarStarting;
+
+    const hostScript = this.extensionPath ? path.join(this.extensionPath, 'sidecar_host.mjs') : '';
+    if (!hostScript || !fs.existsSync(hostScript)) {
+      throw new Error(`sidecar_host.mjs introuvable : ${hostScript}`);
+    }
+
+    this.sidecarStarting = new Promise<string>((resolve, reject) => {
+      const nodeBin = process.platform === 'win32' ? 'node.exe' : 'node';
+      const proc = spawn(nodeBin, [hostScript], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: { ...process.env },
+      });
+      this.sidecarProc = proc;
+
+      let stderr = '';
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try { proc.kill(); } catch { /* ignore */ }
+          this.sidecarStarting = undefined;
+          reject(new Error(`Timeout démarrage sidecar v2.20.0. ${stderr.slice(0, 300)}`));
+        }
+      }, 20_000);
+
+      proc.stdout?.on('data', (chunk: Buffer) => {
+        const text = chunk.toString('utf8');
+        const m = /FSATG_PANEL_URL=(http:\/\/127\.0\.0\.1:\d+\/)/.exec(text);
+        if (m && !settled) {
+          settled = true;
+          clearTimeout(timer);
+          this.sidecarUrl = m[1];
+          this.sidecarStarting = undefined;
+          resolve(m[1]);
+        }
+      });
+
+      proc.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+
+      proc.on('exit', (code) => {
+        this.sidecarProc = undefined;
+        this.sidecarUrl = undefined;
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          this.sidecarStarting = undefined;
+          reject(new Error(`Sidecar arrêté (code ${code}). ${stderr.slice(0, 300)}`));
+        }
+      });
+    });
+
+    return this.sidecarStarting;
+  }
+
+  private renderIframeHtml(url: string): string {
+    return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http://127.0.0.1:*; style-src 'unsafe-inline';" />
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1016; }
+    iframe { border: none; width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <iframe src="${url}" allow="clipboard-read; clipboard-write"></iframe>
+</body>
+</html>`;
+  }
+
+  private renderStatusHtml(message: string, isError = false): string {
+    const safe = message.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c));
+    return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <style>
+    html, body { margin: 0; padding: 20px; background: #0d1016; color: #e5e7eb; font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }
+    .box { border: 1px solid ${isError ? '#7f1d1d' : '#1f2937'}; background: ${isError ? '#1f1215' : '#111827'}; border-radius: 10px; padding: 14px; line-height: 1.5; }
+    button { margin-top: 10px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div>${safe}</div>
+    ${isError ? '<button id="retry">Réessayer</button><script>const vscode = acquireVsCodeApi(); document.getElementById("retry").onclick = () => vscode.postMessage({ type: "retrySidecar" });</script>' : ''}
+  </div>
+</body>
+</html>`;
+  }
+
+  private async mountModernPanel(view: vscode.WebviewView) {
+    view.webview.html = this.renderStatusHtml('Chargement de France Student [ATG] v2.20.0…');
+    try {
+      const url = await this.ensureSidecarUrl();
+      if (this.view === view) {
+        view.webview.html = this.renderIframeHtml(url);
+      }
+    } catch (err) {
+      const msg = (err as Error)?.message || String(err);
+      if (this.view === view) {
+        view.webview.html = this.renderStatusHtml(`Impossible de démarrer l'interface v2.20.0 : ${msg}`, true);
+      }
+    }
+  }
+
   resolveWebviewView(view: vscode.WebviewView) {
     this.view = view;
     view.webview.options = { enableScripts: true };
+    view.webview.onDidReceiveMessage(m => {
+      if (m?.type === 'retrySidecar') {
+        void this.mountModernPanel(view);
+        return;
+      }
+      return this.onMessage(m);
+    });
+    const hostScript = this.extensionPath ? path.join(this.extensionPath, 'sidecar_host.mjs') : '';
+    if (hostScript && fs.existsSync(hostScript)) {
+      void this.mountModernPanel(view);
+      return;
+    }
     view.webview.html = panelHtml(randomUUID().replace(/-/g, ''));
-    view.webview.onDidReceiveMessage(m => this.onMessage(m));
     if (!this.autoQuotaTimer) {
       this.autoQuotaTimer = setInterval(() => {
         if (this.view?.visible) this.quota.snapshot().catch(() => undefined);

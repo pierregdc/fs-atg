@@ -1,3 +1,5 @@
+import { deferredStore, publicDeferredItems } from './deferred_work.mjs';
+import { acquireProjectMutation, createProjectCheckpoint } from './project_checkpoints.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, resolve } from 'node:path';
@@ -56,7 +58,7 @@ import {
   runAutonomousComputerLoop,
   VISION_LIVE_INSTRUCTIONS,
 } from './fs_core.mjs';
-import { LOG_PATH, countRecentErrors, logEvent, readLogs } from './logger.mjs';
+import { redactSecrets, LOG_PATH, countRecentErrors, logEvent, readLogs } from './logger.mjs';
 import {
   addProjectNote,
   buildTurn1Annex,
@@ -70,6 +72,9 @@ import {
 } from './memory_store.mjs';
 import {
   PERMISSION_MODES,
+  LIVE_PLAN_INSTRUCTIONS,
+  recordActivity, recordToolActivity,
+  isWriteRequested,
   clipText,
   createWorkspaceToolRunner,
   listUndoEntries,
@@ -104,6 +109,7 @@ const FINAL = new Set(['done', 'error', 'cancelled', 'needs_approval']);
 const EXECUTION_MODES = new Set(['generate', 'apply', 'plan', 'patch', 'dry-run']);
 const ROUTING_PROFILES = new Set(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']);
 const jobs = new Map();
+const deferred = deferredStore();
 const running = new Map();
 const queue = [];
 const listeners = new Set();
@@ -149,7 +155,7 @@ async function prepareDirectChat(st, baseKey, modelId) {
   if (!chatId) return undefined;
   try {
     const context = await fetchChatContext(st, chatId);
-    const threshold = Number(st.contextCompactPercent ?? 80);
+    const threshold = Number(st.contextCompactPercent ?? 45);
     if (typeof context?.usagePercent === 'number' && context.usagePercent >= threshold) {
       await compactChatContext(st, chatId);
     }
@@ -365,12 +371,14 @@ function publicView(j) {
   };
   return {
     jobId: j.id || j.jobId,
+    client: j.client,
     id: j.id || j.jobId,
     chatId: j.chatId ?? null,
     title: j.title,
     task: j.task || '',
     status: j.status,
     model: j.model,
+    requestedModel: j.explicitModel ?? null,
     route: j.routeReason,
     planB: Boolean(j.planB),
     elapsedSec: (j.startedAt || j.createdAt) ? Math.max(0, Math.round((end - (j.startedAt || j.createdAt)) / 1000)) : 0,
@@ -379,6 +387,13 @@ function publicView(j) {
     summary: j.summary,
     filesWritten: j.filesWritten ?? [],
     commandsRun: j.commandsRun ?? [],
+    activityLog: j.activityLog ?? [],
+    checklist: j.checklist ?? [],
+    checkpoint: j.checkpoint ?? null,
+    checkpointError: j.checkpointError ?? null,
+    teamId: j.teamId ?? null,
+    workspaceRoot: j.workspaceRoot ?? null,
+    activityPhase: j.activityPhase ?? null,
     toolTurns: j.toolTurns ?? 0,
     permissionMode: j.permissionMode ?? null,
     reasoningEffort: j.reasoningEffort ?? null,
@@ -432,13 +447,13 @@ function mcpCompactView(j, verbose = false) {
   const filesWritten = Array.isArray(j.filesWritten) && j.filesWritten.length
     ? j.filesWritten.map(({ path, action, added, removed, undoId }) => ({ path, action, added, removed, ...(undoId ? { undoId } : {}) }))
     : undefined;
-  const commandsRun = Array.isArray(j.commandsRun) && j.commandsRun.length ? j.commandsRun : undefined;
-  const isFsOnly = loadState().quotaStrategy === 'fs_only';
-  const maxResponseChars = filesWritten ? (isFsOnly ? 1400 : 2200) : (isFsOnly ? 4000 : 6000);
-  const responseCompacted = rawResponse.length > maxResponseChars;
-  const responseText = responseCompacted
-    ? `${rawResponse.slice(0, maxResponseChars)}\n… [tronqué pour économiser le quota Antigravity : ${rawResponse.length} car. au total, passe verbose=true pour le détail]`
-    : rawResponse;
+  const commandsRun = Array.isArray(j.commandsRun) ? j.commandsRun.map(({ command, exitCode, durationMs }) => ({ command, exitCode, durationMs })) : [];
+  const execution = {
+    filesChanged: filesWritten?.length ?? 0,
+    commandsExecuted: commandsRun.length,
+    commandsFailed: commandsRun.filter(({ exitCode }) => Number.isInteger(exitCode) && exitCode !== 0).length,
+  };
+  const responseText = rawResponse;
   return {
     jobId: j.id ?? j.jobId,
     ...(j.chatId ? { chatId: j.chatId } : {}),
@@ -452,10 +467,16 @@ function mcpCompactView(j, verbose = false) {
     ...(j.generatedImages?.length ? { generatedImages: j.generatedImages } : {}),
     ...(j.canvasPreview ? { canvasPreview: j.canvasPreview } : {}),
     ...(filesWritten ? { filesWritten } : {}),
-    ...(commandsRun ? { commandsRun } : {}),
+    execution,
+    ...(j.checkpoint ? { checkpoint: j.checkpoint } : {}),
+    ...(j.checkpointError ? { checkpointError: j.checkpointError } : {}),
+    ...(j.explicitModel ? { requestedModel: j.explicitModel } : {}),
+    ...(j.routeReason ? { route: j.routeReason } : {}),
+    ...(j.checklist?.length ? { checklist: j.checklist } : {}),
+    ...(commandsRun.length ? { commandsRun } : {}),
     ...(j.planB ? { planB: true } : {}),
     ...(j.partsResponses?.length ? { partsResponses: j.partsResponses } : (responseText ? { response: responseText } : {})),
-    ...(responseCompacted ? { responseCompacted: true, fullChars: rawResponse.length } : {}),
+
     ...(j.error ? { error: j.error } : {}),
     ...(j.planBRecommended ? { planBRecommended: true, planBHint: j.planBHint } : {}),
     ...(j.refusals?.length ? { refusals: j.refusals } : {}),
@@ -464,7 +485,7 @@ function mcpCompactView(j, verbose = false) {
   };
 }
 
-function finishJob(job, status) {
+function finishJob(job, status, { pumpAfter = true } = {}) {
   job.status = status;
   job.endedAt = Date.now();
   running.delete(job.id);
@@ -498,15 +519,32 @@ function finishJob(job, status) {
   }
   const stored = {
     ...job,
-    response: String(job.response ?? '').slice(0, 120_000),
+    response: String(job.response ?? ''),
     summary: String(job.summary ?? '').slice(0, 400),
     thoughts: (job.thoughts || []).slice(-12),
   };
   if (job.workspaceRoot) st.lastWorkspaceRoot = resolve(job.workspaceRoot);
+  if (job.teamId) {
+    void deferred.setAgentPause(job.teamId, job.id, false).catch(() => {});
+    void deferred.recordMember(job.teamId, publicDeferredItems([{
+      id: job.teamId, status: 'team', members: [{ jobId: job.id }],
+    }], [stored])[0].members[0]).catch((error) => {
+      logEvent('warn', 'mcp', 'team.record_failed', error.message);
+    });
+  }
   st.history = [stored, ...(st.history || []).filter((h) => String(h?.jobId || h?.id || '') !== String(job.id))].slice(0, HISTORY_LIMIT);
   saveState(st);
   notify();
-  pump();
+  if (pumpAfter) pump();
+}
+
+async function waitForAgent(job, signal) {
+  if (!job.teamId) return;
+  while (await deferred.agentPaused(job.teamId, job.id)) {
+    signal.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+  signal.throwIfAborted();
 }
 
 async function runJob(job) {
@@ -523,17 +561,22 @@ async function runJob(job) {
   };
 
   try {
+    await waitForAgent(job, ac.signal);
     const st = profileState(loadState(), job.routingProfile);
     const [q, { ids, agentMap, metaMap }, imgBundle] = await Promise.all([
       fetchQuotaSnapshot(st),
       fetchAgentsAndModels(st),
       fetchImageGenerationModels(st).catch(() => ({ models: [] })),
     ]);
+    if (job.requestedImageModel && !imgBundle?.models?.some((model) => model.id === job.requestedImageModel)) {
+      throw new Error(`Modèle d’image FS indisponible : ${job.requestedImageModel}. Consulte fs_catalog.`);
+    }
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || st.reasoningEffort, 'deep');
     st.reasoningEffort = effectiveEffort;
     const preUseTools = Boolean(st.useClientTools !== false && job.workspaceRoot && !job.planB && job.executionMode !== 'patch');
     const hasImages = Boolean(job.attachScreenshot || job.imagePaths?.length || job.liveComputerMode);
-    const route = pickModel(job.rawTask ?? job.task, ids, st, job.explicitModel, {
+    const routingState = job.requestedImageModel ? { ...st, imageModelPreference: job.requestedImageModel } : st;
+    const route = pickModel(job.rawTask ?? job.task, ids, routingState, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
       imageModels: imgBundle?.models || null,
@@ -593,6 +636,7 @@ async function runJob(job) {
     const lease = await acquireGlobalSlot(st, `mcp-${job.id}`, ac.signal);
     job.slot = lease.index + 1;
     job.status = 'running';
+    job.activityPhase = 'working';
     job.startedAt = Date.now();
     notify();
 
@@ -602,14 +646,18 @@ async function runJob(job) {
       return {
         onChatId: (cid) => { job.chatId = cid; },
         onText: (d) => {
+          job.activityPhase = 'response';
           job.receivedChars += d.length;
           liveText += d;
           job.summary = `${labelPrefix}${liveText.slice(-300)}`;
           if (Date.now() - lastPush > 600) { lastPush = Date.now(); notify(); }
         },
         onReasoning: (d) => {
+          const phaseChanged = job.activityPhase !== 'reasoning';
+          job.activityPhase = 'reasoning';
           thoughtBuf += d;
           if (thoughtBuf.includes('\n') || thoughtBuf.length > 240) { flushThought(); notify(); }
+          else if (phaseChanged) notify();
         },
         onRetry: ({ from, to, reason, attempt }) => {
           job.refusals = [...(job.refusals ?? []), { model: from, reason, retryModel: to }];
@@ -622,6 +670,7 @@ async function runJob(job) {
       };
     };
 
+    let releaseProject;
     try {
       // Plan B par morceaux : chaque petit bloc est généré indépendamment sur un chat neuf.
       if (Array.isArray(job.parts) && job.parts.length) {
@@ -726,14 +775,25 @@ async function runJob(job) {
           workspaceRoot: job.workspaceRoot,
           permissionMode: effectivePerm,
           jobId: job.id,
-          onMutation: (list) => { job.filesWritten = list; notify(); },
-          onCommand: (list) => { job.commandsRun = list; notify(); },
+          onMutation: (list) => { recordActivity(job, 'Fichier modifié'); job.filesWritten = list; job.activityPhase = 'file_done'; notify(); },
+          onCommand: (list) => { recordActivity(job, 'Fin de commande · code ' + (list.at(-1)?.exitCode ?? 'inconnu')); job.commandsRun = list; job.activityPhase = 'command_done'; notify(); },
+          onChecklist: (list) => { job.checklist = list; job.activityPhase = 'plan'; notify(); },
         })
         : null;
 
       const key = directSessionKey(job);
       // Reuse the persistent France Student discussion whenever the same model is used for this scope (including standalone/plan/Ministral chats), while keeping distinct models in separate discussions.
-      const usePersistentChat = !job.planB && job.executionMode !== 'dry-run' && st.reuseChat !== false;
+      if (clientTools.length && isWriteRequested(effectivePerm, job.executionMode, st.useClientTools)) {
+        releaseProject = await acquireProjectMutation(job.workspaceRoot, { wait: true, signal: ac.signal });
+        try {
+          job.checkpoint = await createProjectCheckpoint(job.workspaceRoot, { jobId: job.id, title: job.title });
+        } catch (error) {
+          job.checkpointError = error.message;
+          logEvent('warn', 'mcp', 'checkpoint.skipped', error.message, { jobId: job.id });
+        }
+        notify();
+      }
+      const usePersistentChat = !job.teamId && !job.planB && job.executionMode !== 'dry-run' && st.reuseChat !== false;
       const chatId = usePersistentChat ? await prepareDirectChat(st, key, route.model) : undefined;
       if (chatId) job.chatId = chatId;
 
@@ -814,7 +874,8 @@ async function runJob(job) {
           : (job.executionMode === 'patch'
             ? PATCH_INSTRUCTIONS
             : (job.planB ? PLAN_B_PART_INSTRUCTIONS : NATURAL_INSTRUCTIONS)));
-      const baseInstructions = clientTools.length ? CLIENT_TOOLS_INSTRUCTIONS : fallbackBaseInstructions;
+      const toolsInstructions = clientTools.includes('run_command') ? LIVE_PLAN_INSTRUCTIONS : CLIENT_TOOLS_INSTRUCTIONS;
+      const baseInstructions = clientTools.length ? toolsInstructions : fallbackBaseInstructions;
       let visionFileIds = [];
       if (job.attachScreenshot || job.imagePaths?.length) {
         const vision = await prepareVisionAttachments({
@@ -834,6 +895,7 @@ async function runJob(job) {
 
       let result;
       try {
+        await waitForAgent(job, ac.signal);
         result = await streamGenerationWithRefusalFallback({
           state: st,
           model: route.model,
@@ -857,24 +919,35 @@ async function runJob(job) {
           imageGenerationModel: route.imageGenerationModel || undefined,
           reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
           syncReasoning: true,
-          executeToolCall: runner ? (call) => runner.execute(call) : null,
+          executeToolCall: runner ? async call => {
+            await waitForAgent(job, ac.signal);
+            return runner.execute(call);
+          } : null,
           maxToolTurns: computeAdaptiveToolTurns({
             routingProfile: job.routingProfile,
             reasoningEffort: job.reasoningEffort,
             executionMode: job.executionMode,
           }),
-          onToolCall: ({ turn, name }) => {
+          onToolCall: ({ turn, name, args }) => {
+            recordToolActivity(job, name, args);
+            job.activityPhase = name === 'run_command' ? 'command'
+              : ['read_file', 'list_directory', 'search_files'].includes(name) ? 'read'
+              : ['edit_file', 'write_file'].includes(name) ? 'edit' : 'tool';
             job.thoughts.push(`Outil #${turn} : ${name}`);
             job.thoughts = job.thoughts.slice(-20);
             notify();
           },
           onWebSearch: ({ status, queries, sourcesCount }) => {
+            recordActivity(job, status === 'completed' ? 'Recherche Web terminée' : status === 'failed' ? 'Recherche Web échouée' : 'Recherche Web lancée');
+            job.activityPhase = status === 'completed' ? 'web_done' : 'web';
             const label = queries?.length ? `Recherche Web : ${queries[0].slice(0, 60)}` : `Recherche Web (${status || 'actif'})`;
             job.thoughts.push(sourcesCount ? `${label} · ${sourcesCount} sources` : label);
             job.thoughts = job.thoughts.slice(-20);
             notify();
           },
           onImageGenerated: (img) => {
+            recordActivity(job, 'Réception d’une image');
+            job.activityPhase = 'image';
             job.thoughts.push(`Image IA générée (${img.status || 'ok'})`);
             job.thoughts = job.thoughts.slice(-20);
             notify();
@@ -975,6 +1048,7 @@ async function runJob(job) {
       job.usage = result.usage;
       finishJob(job, 'done');
     } finally {
+      await releaseProject?.();
       lease.release();
     }
   } catch (e) {
@@ -1038,7 +1112,7 @@ const server = new McpServer({ name: 'fs-atg', version: CONNECTOR_VERSION });
 
 server.registerTool('fs_delegate', {
   title: 'Déléguer à France Student [ATG]',
-  description: 'Délègue à France Student : avec workspaceRoot (acceptEdits/full), lit/écrit/teste sur disque (/undo) et renvoie un bilan compact. Routage : eco+standard (léger), auto+deep (GPT Sol backend / Claude Sonnet UI), quality+max (lourd).',
+  description: 'Délègue à France Student : avec workspaceRoot (acceptEdits/full), lit/écrit/teste sur disque (/undo) et renvoie la réponse complète et les actions effectuées. Routage : eco+standard (léger), auto+deep (GPT Sol backend / Claude Sonnet UI), quality+max (lourd).',
   inputSchema: {
     task: z.string().min(3).describe('Consigne claire (commandes /plan /patch /eco /max /opus /sonnet /gpt /astra acceptées).'),
     workspaceRoot: z.string().optional().describe('Chemin absolu du workspace (active outils locaux selon permissionMode).'),
@@ -1054,6 +1128,7 @@ server.registerTool('fs_delegate', {
     routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('auto (défaut), eco/fast (léger), quality/security/refactor (lourd).'),
     webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Recherche Web France Student.'),
     canvas: z.enum(['auto', 'on', 'off']).optional().describe('Canvas/Artefacts live.'),
+    imageModel: z.string().trim().min(1).max(100).optional().describe('ID exact du générateur France Student, disponible via fs_catalog. Active la génération dans le flux chat FS et remplace la préférence pour cette demande.'),
     imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Génération d’images IA.'),
     planB: z.boolean().optional().describe('Plan B (session isolée / parts).'),
     parts: z.array(z.string().min(3)).max(6).optional().describe('Sous-tâches Plan B (2–6).'),
@@ -1065,14 +1140,15 @@ server.registerTool('fs_delegate', {
     liveComputerMode: z.boolean().optional().describe('Boucle Computer Use autonome.'),
     maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Max étapes Computer Use (défaut 6).'),
   },
-}, async (a) => {
+}, delegateTask);
+
+async function delegateTask(a, { teamId, jobId } = {}) {
+  if (a.imageModel && a.imageGen === 'off') throw new Error('Choisis un modèle d’image ou désactive la génération, selon la demande.');
   const delegation = normalizedDelegation(a.task, a.executionMode, a.routingProfile, a.permissionMode, a.reasoningEffort);
   if (!delegation.task && !a.parts?.length) throw new Error('Consigne vide après les commandes locales.');
   const stNow = loadState();
   const effPerm = delegation.permissionMode || (PERMISSION_MODES.includes(stNow.permissionMode) ? stNow.permissionMode : 'acceptEdits');
-  const writeRequested = stNow.useClientTools !== false
-    && !['plan', 'patch', 'dry-run'].includes(delegation.executionMode)
-    && (effPerm === 'acceptEdits' || effPerm === 'full');
+  const writeRequested = isWriteRequested(effPerm, delegation.executionMode, stNow.useClientTools);
   const target = resolveMcpWorkspace(a.workspaceRoot, stNow, { requireForWrite: writeRequested });
   if (target.explicit) {
     // Stockage explicite : le chemin devient le workspace confirmé (partagé avec le panneau via /api/state).
@@ -1087,7 +1163,9 @@ server.registerTool('fs_delegate', {
   const waitSec = typeof a.waitSeconds === 'number' ? Math.max(0, Math.min(130, a.waitSeconds)) : 110;
   const firstLine = (delegation.task || a.parts?.[0] || '').split('\n')[0];
   const job = {
-    id: randomUUID().slice(0, 8),
+    client: process.env.FS_ATG_IDE || "antigravity",
+    id: jobId || randomUUID().slice(0, 8),
+    teamId,
     title: `${ATG} ${firstLine.slice(0, 70)}${firstLine.length > 70 ? '…' : ''}`,
     task: delegation.task || a.parts?.join(' ; '),
     rawTask: delegation.rawTask,
@@ -1104,7 +1182,8 @@ server.registerTool('fs_delegate', {
     routingProfile: delegation.routingProfile,
     webSearchMode: a.webSearch ?? undefined,
     canvasMode: a.canvas ?? undefined,
-    imageGenMode: a.imageGen ?? undefined,
+    imageGenMode: a.imageModel ? 'on' : a.imageGen ?? undefined,
+    requestedImageModel: a.imageModel,
     planB: Boolean(a.planB || a.parts?.length),
     parts: Array.isArray(a.parts) && a.parts.length ? a.parts.slice(0, 6) : undefined,
     attachScreenshot: Boolean(a.attachScreenshot),
@@ -1139,6 +1218,139 @@ server.registerTool('fs_delegate', {
     });
   }
   return asCompactText({ jobId: job.id, status: job.status, next: 'Appelle fs_job_status avec waitSeconds=120.' });
+}
+
+function deferredView(records) {
+  const st = loadState();
+  return publicDeferredItems(
+    records.filter((item) => item.credentialVersion === st.credentialVersion),
+    [...jobs.values(), ...(st.history || [])],
+  );
+}
+
+server.registerTool('fs_schedule', {
+  title: 'Tâches différées France Student',
+  description: 'Programme, liste ou annule une tâche. Les tâches se déclenchent lorsque le serveur MCP fonctionne et que la réserve FS le permet.',
+  inputSchema: {
+    action: z.enum(['create', 'list', 'cancel']),
+    task: z.string().trim().min(3).max(16_000).optional(),
+    workspaceRoot: z.string().optional(),
+    runAt: z.string().optional().describe('Date ISO 8601 avec fuseau explicite, ex. 2026-12-13T10:00:00+01:00. Omettre pour attendre uniquement le budget.'),
+    minBudget: z.number().min(0).max(100).optional(),
+    permissionMode: z.enum(['plan', 'acceptEdits']).default('plan'),
+    id: z.string().optional(),
+  },
+}, async (args) => {
+  const st = loadState();
+  if (args.action === 'list') return asCompactText(deferredView(await deferred.list()).filter((item) => item.status !== 'team'));
+  if (args.action === 'cancel') {
+    const item = (await deferred.list()).find((record) => record.id === args.id && record.credentialVersion === st.credentialVersion);
+    return asCompactText({ cancelled: Boolean(item?.status === 'pending' && await deferred.cancel(item.id)) });
+  }
+  if (!args.task) throw new Error('Une consigne est requise.');
+  if (!(await apiCredentialStatus(st)).configured) throw new Error('Connecte France Student avant de programmer une tâche.');
+  if (args.permissionMode === 'acceptEdits' && (st.permissionMode === 'plan' || st.useClientTools === false)) {
+    throw new Error('L’édition doit être autorisée dans les réglages actuels.');
+  }
+  if (args.runAt && !/(?:Z|[+-]\d{2}:\d{2})$/i.test(args.runAt)) throw new Error('Indique le fuseau horaire de la date.');
+  const runAt = args.runAt ? Date.parse(args.runAt) : Date.now();
+  if (!Number.isFinite(runAt)) throw new Error('Date de lancement invalide.');
+  const target = resolveMcpWorkspace(args.workspaceRoot, st, { requireForWrite: args.permissionMode === 'acceptEdits' });
+  const task = await deferred.createSchedule({
+    title: redactSecrets(args.task.split('\n')[0].slice(0, 120)),
+    task: args.task, runAt, minBudget: args.minBudget, workspaceRoot: target.root || undefined,
+    permissionMode: args.permissionMode, credentialVersion: st.credentialVersion,
+  });
+  return asCompactText(deferredView([task])[0]);
+});
+
+let checkingDeferred = false;
+async function dispatchDeferred() {
+  if (checkingDeferred) return;
+  checkingDeferred = true;
+  try {
+    const st = loadState();
+    const due = (await deferred.list()).filter((item) => item.status === 'pending'
+      && item.credentialVersion === st.credentialVersion && item.runAt <= Date.now());
+    if (!due.length) return;
+    const quota = await fetchQuotaSnapshot(st).catch(() => null);
+    if (!Number.isFinite(quota?.remainingPct)) return;
+    for (const item of due.slice().reverse()) {
+      if (quota.remainingPct <= (st.cutoffPercent ?? 15) || quota.remainingPct < (item.minBudget ?? 0)) continue;
+      if (!await deferred.claim(item.id)) continue;
+      try {
+        const current = loadState();
+        if (current.credentialVersion !== item.credentialVersion) throw new Error('Le compte France Student a changé.');
+        if (item.permissionMode === 'acceptEdits' && (current.permissionMode === 'plan' || current.useClientTools === false)) {
+          throw new Error('L’édition n’est plus autorisée.');
+        }
+        const result = await delegateTask({
+          task: item.task, permissionMode: item.permissionMode, workspaceRoot: item.workspaceRoot,
+          executionMode: item.permissionMode === 'plan' ? 'plan' : 'apply', waitSeconds: 0,
+          attachScreenshot: false, liveComputerMode: false,
+        }, { jobId: item.id.slice(0, 16) });
+        const { jobId } = JSON.parse(result.content[0].text);
+        await deferred.finish(item, 'submitted', { jobId });
+      } catch (error) {
+        await deferred.finish(item, 'failed', { error: redactSecrets(String(error.message)).slice(0, 240) });
+      }
+      break; // Actualiser le budget avant la prochaine demande différée.
+    }
+  } catch (error) {
+    logEvent('warn', 'mcp', 'schedule.tick_failed', error.message);
+  } finally { checkingDeferred = false; }
+}
+
+server.registerTool('fs_team', {
+  title: 'Équipe France Student avec suivi individuel',
+  description: 'Lance 2 à 4 analyses isolées en lecture seule, chacune avec sa consigne, son état, son modèle et son résultat. La file globale limite le parallélisme.',
+  inputSchema: {
+    action: z.enum(['create', 'list', 'status', 'cancel']),
+    id: z.string().optional(),
+    title: z.string().trim().min(1).max(120).optional(),
+    workspaceRoot: z.string().optional(),
+    members: z.array(z.object({
+      role: z.string().trim().min(1).max(44),
+      task: z.string().trim().min(3).max(12_000),
+      model: z.string().max(120).optional(),
+    })).min(2).max(4).optional(),
+  },
+}, async (args) => {
+  const st = loadState();
+  if (args.action !== 'create') {
+    const teams = deferredView(await deferred.list()).filter((item) => item.status === 'team');
+    if (args.action === 'list') return asCompactText(teams);
+    const team = teams.find((item) => item.id === args.id);
+    if (!team) throw new Error('Équipe introuvable.');
+    if (args.action === 'cancel') {
+      for (const member of team.members) cancelLocalJob(member.jobId, false);
+      pump();
+      return asCompactText({ cancelled: true, id: team.id });
+    }
+    return asCompactText(team);
+  }
+  if (!args.members?.length) throw new Error('Décris au moins deux rôles et leurs tâches.');
+  if (!(await apiCredentialStatus(st)).configured) throw new Error('Connecte France Student avant de lancer une équipe.');
+  const target = resolveMcpWorkspace(args.workspaceRoot, st, { requireForWrite: false });
+  const members = args.members.map((member) => ({
+    jobId: randomUUID().slice(0, 8), role: member.role, status: 'queued',
+  }));
+  const team = await deferred.createTeam({
+    title: args.title || 'Équipe France Student', credentialVersion: st.credentialVersion, members,
+  });
+  for (const [index, member] of args.members.entries()) {
+    try {
+      await delegateTask({
+        task: `Rôle : ${member.role}. Demande : ${member.task}`,
+        workspaceRoot: target.root || undefined, executionMode: 'plan', permissionMode: 'plan',
+        model: member.model, contextMode: 'minimal', waitSeconds: 0,
+        attachScreenshot: false, liveComputerMode: false,
+      }, { teamId: team.id, jobId: members[index].jobId });
+    } catch (error) {
+      await deferred.recordMember(team.id, { jobId: members[index].jobId, status: 'error', error: redactSecrets(String(error.message)).slice(0, 240) });
+    }
+  }
+  return asCompactText(deferredView(await deferred.list()).find((item) => item.id === team.id));
 });
 
 server.registerTool('fs_job_status', {
@@ -1219,10 +1431,19 @@ server.registerTool('fs_catalog', {
   title: 'Catalogue France Student',
   description: 'Découvre seulement par GET /models, /metrics/chat-streams, /skills, /projects, /mcp/servers ou /filesv2.',
   inputSchema: {
-    resource: z.enum(['all', 'models', 'streams', 'capacity', 'skills', 'projects', 'mcpServers', 'files']).default('all'),
+    resource: z.enum(['all', 'models', 'images', 'streams', 'capacity', 'skills', 'projects', 'mcpServers', 'files']).default('all'),
   },
 }, async ({ resource }) => {
   const st = loadState();
+  if (resource === 'images') {
+    const { models, activeModel, source } = await fetchImageGenerationModels(st);
+    return asCompactText({
+      models: models.map(({ id, name, tier }) => ({ id, name, tier })),
+      activeModel,
+      source,
+      ...(models.length ? { fs_delegate: { task: 'Génère une image de…', imageModel: activeModel || models[0].id } } : {}),
+    });
+  }
   if (resource === 'models') {
     const [models, agents, imageModels] = await Promise.all([
       fetchModelCatalog(st),
@@ -1251,22 +1472,22 @@ server.registerTool('fs_cancel', {
   description: 'Annule un job en file ou en cours.',
   inputSchema: { jobId: z.string() },
 }, async ({ jobId }) => {
-  const job = jobs.get(jobId);
-  if (job) {
-    if (job.status === 'queued') {
-      const idx = queue.indexOf(job);
-      if (idx >= 0) queue.splice(idx, 1);
-      finishJob(job, 'cancelled');
-    } else {
-      if (job.chatId) {
-        const st = loadState();
-        void fsJson(st, 'POST', `/chats/${job.chatId}/stream/cancel`).catch(() => {});
-      }
-      running.get(jobId)?.abort();
-    }
-  }
+  cancelLocalJob(jobId);
   return asCompactText({ ok: true });
 });
+
+function cancelLocalJob(jobId, pumpAfter = true) {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  if (job.status === 'queued') {
+    const idx = queue.indexOf(job);
+    if (idx >= 0) queue.splice(idx, 1);
+    finishJob(job, 'cancelled', { pumpAfter });
+  } else {
+    if (job.chatId) void fsJson(loadState(), 'POST', `/chats/${encodeURIComponent(job.chatId)}/stream/cancel`).catch(() => {});
+    running.get(jobId)?.abort();
+  }
+}
 
 server.registerTool('fs_undo', {
   title: 'Annuler une modification (/undo) [ATG]',
@@ -1633,3 +1854,5 @@ if (loadState().chromeExtensionEnabled) {
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
+
+setInterval(() => { void dispatchDeferred(); }, 20_000).unref();

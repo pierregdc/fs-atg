@@ -47,7 +47,7 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
   - **Vision Live / Computer Use** → `gpt-6.1-terra` ;
   - **Algorithmes complexes, concurrence, maths** → `gpt-6.2-astra` ;
   - **Architecture multi-fichiers lourde / sécurité critique** → `claude-opus-5-5` (réservé aux gros chantiers, évité sous `30 %` de budget via `opusEconomyGuard`, sauf `/opus` ou `/heavy`). Le repli en cas d'erreur (`pickFallbackModel`) reste borné au palier (un échec en `light` ne saute jamais vers Opus). `fs_bridge.mjs` applique la même logique sur le dernier tour `User:` (+ détection d'images), et `agents/france-student.md` impose la règle à l'agent natif.
-- **Agent principal natif Antigravity (`agents/france-student.md`)** : sélectionnable directement comme agent principal dans Antigravity App et `/agents` dans Antigravity CLI (`model: flash` côté enveloppe Antigravity, délégation complète vers France Student). Workflow complet : `fs_delegate` immédiat avec `workspaceRoot` + `contextMode="minimal"`, suivi via `fs_job_status`, pas de relecture des fichiers listés dans `filesWritten`, commandes `/fs`, `/max`, `/plan`, `/patch`, `/eco`, `/undo`, `/remember`, `/quota`, `/canvas`, `/computer`, `/think`, accord explicite avant tout `needs_approval`, et bascule native transparente pendant un cooldown `IA non dispo`.
+- **Agent principal natif Antigravity (`agents/france-student.md`)** : sélectionnable directement comme agent principal dans Antigravity App et `/agents` dans Antigravity CLI (`model: flash` côté enveloppe Antigravity, délégation complète vers France Student). Workflow complet : `fs_delegate` immédiat avec `workspaceRoot` + `contextMode="minimal"`, suivi via `fs_job_status`, pas de relecture des fichiers listés dans `filesWritten`, commandes `/fs`, `/plan`, `/patch`, `/undo`, `/remember`, `/quota`, `/canvas`, `/web`, accord explicite avant tout `needs_approval`, et bascule native transparente pendant un cooldown `IA non dispo`.
 - **Bridge local Gemini API & OpenAI (`fs_bridge.mjs`)** : expose France Student sur `http://127.0.0.1:52000` avec appels d’outils natifs (`functionDeclarations` ↔ `functionCall` / `tool_calls`) et respect strict du hors-quota à `0 %`, compatible avec le **`/model` picker natif d’Antigravity CLI** (`customModelsConfig`, via `node fs_bridge.mjs --print-cli-config`) et le **SDK Python Antigravity** (`LocalOpenAIAgentConfig`).
   > **Limite officielle** : le Model Picker graphique d’Antigravity App n’accepte pas de modèles personnalisés. Les modèles virtuels du bridge (`fs-auto`, `fs-quality`, `fs-max`, `fs-eco`, `fs-hors-quota`) ne sont donc utilisables que dans Antigravity CLI et le SDK Python. Dans l’App, passe par l’agent principal `france-student`.
 - **Contrôle strict par modèle (`Oui` / `À demander` / `Non`)** :
@@ -67,6 +67,16 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
 - **Historique étendu (50 tâches)**, télémétrie modèles (tok/s, TTFT, taux de succès, badge `Instable`), et suivi des économies de tokens Antigravity.
 
 ---
+
+## Tâches différées, équipes et restauration
+
+Depuis Antigravity, `fs_schedule` accepte une consigne, une date ISO avec fuseau et un budget minimal. La tâche est conservée sur disque et peut être annulée tant qu’elle attend. Le serveur MCP doit être actif au moment de la soumission. L’édition est facultative et dépend des permissions du dossier. Une soumission interrompue n’est pas rejouée automatiquement.
+
+`fs_team` lance de deux à quatre analyses en lecture seule. Les membres ont chacun un rôle, un modèle, un état et un résultat, sous la même limite de parallélisme. Le panneau affiche les tâches différées et les équipes sous **Accueil**.
+
+FS-ATG crée un point avant les tâches qui peuvent modifier un dossier confirmé. Les liens, fichiers sensibles reconnus, dépendances et dossiers de build sont exclus. La limite est de 3 000 fichiers et 32 Mo par point. En cas d’échec de la création, le bilan l’indique et les protections d’écriture ordinaires restent disponibles. La restauration passe par un aperçu daté et une confirmation explicite, puis crée un point de secours.
+
+Le bridge HTTP local expose `POST /v1/images/generations` avec `prompt`, `model` (ID officiel ou `auto`), `n` de 1 à 4 et `response_format` (`b64_json` ou `url`). Les URL sont locales et expirent au bout de 15 minutes. Le bridge vérifie la réserve FS à chaque image. La taille et la qualité sont des indications au générateur. Définis `FS_BRIDGE_IMAGE_TOKEN` pour exiger un jeton Bearer sur ces routes image.
 
 ## Outils MCP exposés (`mcp_server.mjs`)
 

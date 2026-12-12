@@ -1,3 +1,4 @@
+import { setupResearch, selection, resetSelection, startMission, collectSources } from "./lib/mission.js";
 // © France Student — Panneau latéral : chat, historique, mode agent navigateur.
 import {
   ApiError, uploadFile, ensureOriginRule, setChatTitle, WEB_ORIGIN, DEFAULT_API, getToken, forgetToken, getUserName, firstName, listAgents, listChats, getChat,
@@ -6,7 +7,7 @@ import {
 import { md } from "./lib/markdown.js";
 import * as cdp from "./lib/cdp.js";
 import {
-  READ_ACTIONS, WRITE_ACTIONS, parseCommand, execute, describe, captureTab, INSTRUCTIONS_BLOCK, overlayShow, overlayHide,
+  READ_ACTIONS, WRITE_ACTIONS, parseCommand, execute, describe, settle, captureTab, INSTRUCTIONS_BLOCK, overlayShow, overlayHide,
 } from "./lib/browser.js";
 import { SENSITIVE, buildPrompt, review } from "./lib/reviewer.js";
 
@@ -53,7 +54,7 @@ function stopRun() {
   if (!state.busy) return;
   state.abort?.abort();
   state.cancelConfirm?.();
-  if (state.chatId) cancelStream(state.chatId);
+  if (state.chatId && state.inMainStream) cancelStream(state.chatId);
 }
 
 // ---------- Réglages ----------
@@ -94,6 +95,7 @@ function newAssistant() {
   return { node, render(t) { node.innerHTML = md(t); scrollDown(); } };
 }
 function clearChat() {
+  resetSelection();
   el.messages.querySelectorAll(":scope > :not(#empty)").forEach((n) => n.remove());
   el.empty.hidden = false;
   state.chatId = null;
@@ -108,6 +110,10 @@ function setActivity(text) {
 
 function setBusy(b) {
   state.busy = b;
+  for (const id of ["btn-history", "btn-settings", "model-btn", "t-agent", "t-web", "t-page"]) $(id).disabled = b;
+  el.tAgent.disabled = b || selection().tabs.length > 0;
+  $("research").hidden = b;
+  $("mode-bar").inert = b;
   el.send.hidden = b;
   el.stop.hidden = !b;
   setActivity(b ? "Réflexion…" : null);
@@ -131,7 +137,7 @@ const GUIDE_STEPS = [
   { t: "Bienvenue", html: "<p>Cet assistant utilise ton compte France Student. Voici l'essentiel en 4 étapes.</p><ol><li>Garde un onglet <b>ia.francestudent.org</b> ouvert et connecté.</li><li>Si l'écran de connexion revient, connecte-toi sur le site puis clique sur <b>J'ai terminé, vérifier</b>.</li></ol>" },
   { t: "Ouvrir l'assistant", html: "<ol><li>Clique sur l'icône <b>France Student</b> dans la barre de Chrome.</li><li>Tu ne la vois pas ? Clique sur le puzzle, puis sur la punaise à côté de France Student.</li><li>Raccourci : <b>Ctrl+Maj+F</b> (Cmd+Maj+F sur Mac).</li></ol>" },
   { t: "Poser une question", html: "<ol><li>Choisis le modèle en bas, à côté de son logo.</li><li>L'icône page ajoute le contenu de la page ouverte.</li><li>L'icône globe autorise la recherche web.</li><li>Clic droit sur une page : résumer ou expliquer un texte sélectionné.</li></ol>" },
-  { t: "Le mode agent", html: "<p>Coche <b>Agent</b> pour que l'IA lise la page, clique et saisit à ta place. Choisis ensuite le mode : <b>Manuel</b> (tu valides tout), <b>Semi-auto</b> (un second modèle trie) ou <b>Auto</b>.</p><p>Ce mode doit être activé sur ton compte par France Student (outils côté client). Si tu vois une erreur 403, une aide s'affiche.</p>" },
+  { t: "Le mode agent", html: "<p>Coche <b>Agent</b> pour que l’IA lise la page, clique et saisisse à ta place. Choisis ensuite le mode : <b>Manuel</b> (tu valides tout), <b>Semi-auto</b> (un second modèle trie) ou <b>Auto</b>.</p><p>Ce mode doit être activé sur ton compte par France Student (outils côté client). Si tu vois une erreur 403, une aide s'affiche.</p>" },
 ];
 let guideStep = 0;
 function renderGuide() {
@@ -282,7 +288,7 @@ async function loadAgents() {
 
 // ---------- Confirmations du mode agent ----------
 
-function confirmAction(text, host, why) {
+function confirmAction(text, host, why, onceOnly = false) {
   return new Promise((resolve) => {
     const box = addNode("confirm", "");
     state.cancelConfirm = () => { box.remove(); state.cancelConfirm = null; resolve("no"); };
@@ -298,7 +304,7 @@ function confirmAction(text, host, why) {
     };
     mk("Autoriser", "once");
     mk("Refuser", "no");
-    if (host) mk(`Toujours sur ${host}`, "site");
+    if (host && !onceOnly) mk(`Toujours sur ${host}`, "site");
     if (why) {
       const w = document.createElement("p");
       w.className = "why";
@@ -360,35 +366,52 @@ async function handleToolCall(tc) {
     return fail(`Action inconnue « ${action} ».`);
 
   try {
+    const actionLabels = {
+      click: "Clic", type: "Saisie", select: "Sélection", press: "Touche clavier",
+      goto: "Navigation", newtab: "Nouvel onglet", read: "Lecture de la page",
+      scroll: "Défilement", tabs: "Liste des onglets", switch: "Changement d’onglet",
+      wait: "Attente", screenshot: "Capture de la page",
+    };
+    const host = ["goto", "newtab"].includes(action) ? hostOf(args.url) : "";
+    const end = state.mission.step([actionLabels[action] || "Outil navigateur", host].filter(Boolean).join(" · "));
+    const result = await performBrowserAction(action, args, callId, fail);
+    end(!result.isError);
+    return result;
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+async function performBrowserAction(action, args, callId, fail) {
+  try {
     if (state.ctx.tabId == null) await pickTab();
     await refreshOverlay();
-    let line = summarize(action, args, null);
+
     setActivity("Utilise le navigateur…");
     if (WRITE_ACTIONS.has(action)) {
       if (state.settings.readonly) {
-        addNode("action ko", undefined, `${line} — refusé (lecture seule)`);
+        addNode("action ko", undefined, "Action refusée en lecture seule.");
         return fail("Mode lecture seule : l'utilisateur n'autorise aucune action.");
       }
       let info = null;
       if (["click", "type", "select"].includes(action)) info = await describe(state.ctx.tabId, Number(args.ref)).catch(() => null);
       if (info?.secret && action === "type") {
-        addNode("action ko", undefined, `${line} — refusé (champ sensible)`);
+        addNode("action ko", undefined, "Saisie refusée dans un champ sensible.");
         return fail("Saisie refusée : champ mot de passe ou carte bancaire. L'utilisateur doit le remplir lui-même.");
       }
-      line = summarize(action, args, info);
+      const line = summarize(action, args, info);
       const tab = await chrome.tabs.get(state.ctx.tabId).catch(() => null);
       const host = ["goto", "newtab"].includes(action) ? hostOf(args.url) : info?.host || hostOf(tab?.url);
       const mode = state.settings.mode;
       const trusted = host && state.settings.allowHosts.includes(host);
       let decision = "ask";
       let why = "";
-      let tag = "";
-      if (mode === "auto") { decision = "allow"; tag = "auto"; }
-      else if (trusted) { decision = "allow"; tag = "site validé"; }
+      const sensitive = action === "eval" || action === "press" || args.submit ||
+        SENSITIVE.test([info?.label, info?.href, args.url, args.text].join(" "));
+      if (sensitive) why = "Cette action nécessite ton accord explicite.";
+      else if (mode === "auto") decision = "allow";
+      else if (trusted && mode !== "manual") decision = "allow";
       else if (mode === "semi") {
-        if (SENSITIVE.test(`${info?.label || ""} ${info?.href || ""} ${args.url || ""} ${args.text || ""}`)) {
-          why = "L'action touche à un envoi, un paiement, une suppression ou un compte.";
-        } else {
           setActivity("Vérification de l'action…");
           const r = await review({
             agentId: pickReviewer(),
@@ -399,23 +422,22 @@ async function handleToolCall(tc) {
           state.reviewChatId = r.chatId || state.reviewChatId;
           decision = r.decision;
           why = r.reason;
-          if (decision === "allow") tag = "vérifié";
           setActivity("Utilise le navigateur…");
-        }
       }
       if (decision === "ask") {
-        const d = await confirmAction(`Le modèle veut : ${line}`, host, why);
+        await state.mission.checkpoint();
+        const d = await confirmAction(`Le modèle veut : ${line}`, host, why, sensitive || mode === "manual");
         if (d === "no") {
           addNode("action ko", undefined, `${line} — refusé`);
           return fail("Action refusée par l'utilisateur.");
         }
         if (d === "site" && host) await saveSettings({ allowHosts: [...new Set([...state.settings.allowHosts, host])] });
-      } else if (tag) line = `${line} (${tag})`;
+      }
     }
+    await state.mission.checkpoint();
     let out = await execute(action, args, state.ctx);
     await refreshOverlay(); // la page a pu se recharger ou l'onglet de travail a changé
     if (out.length > MAX_OUTPUT) out = out.slice(0, MAX_OUTPUT) + "\n[…coupé : demande une zone plus précise]";
-    addNode("action ok", undefined, line);
     return { callId, output: out };
   } catch (e) {
     addNode("action ko", undefined, `${action} — ${e.message}`);
@@ -448,6 +470,7 @@ async function consume(res) {
         break;
       case "response.web_search_call.searching":
         setActivity("Recherche sur le web…");
+        if (!out.searchEnd) out.searchEnd = state.mission?.step("Recherche Web lancée");
         break;
       case "response.output_text.delta":
         bubble = bubble || newAssistant();
@@ -462,8 +485,10 @@ async function consume(res) {
           out.text = m.content;
           bubble.render(out.text);
         }
+        out.node = bubble?.node;
         out.toolCalls = Array.isArray(m.toolCalls) ? m.toolCalls : [];
         out.chatId = data.chat_id || out.chatId;
+        out.searchEnd?.(true);
         out.done = true;
         return out;
       }
@@ -522,14 +547,13 @@ document.addEventListener("paste", (e) => { const fs = [...(e.clipboardData?.fil
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
 
-async function run(content, displayText, chipText) {
+async function run(content, displayText, chipText, googleQuery) {
   const fileIds = state.attachments.map((a) => a.id);
   const names = state.attachments.map((a) => a.name);
-  state.attachments = []; renderAtts();
-  const s = state.settings;
+  const sources = selection();
   const agent = currentAgent();
   if (!agent) return notice("Aucun modèle disponible.", true);
-  const agentOn = el.tAgent.checked && isAgentCapable(agent);
+  const agentOn = !sources.tabs.length && el.tAgent.checked && isAgentCapable(agent);
   const tools = agentOn ? ["run_command"] : undefined;
   let primedNow = false;
   if (agentOn && !state.primed) { primedNow = true; content = `${INSTRUCTIONS_BLOCK}\n\n---\nDemande de l'utilisateur :\n${content}`; state.primed = true; }
@@ -541,18 +565,45 @@ async function run(content, displayText, chipText) {
   if (chipText) { addNode("chip-ctx", undefined, chipText); }
   setBusy(true);
   state.abort = new AbortController();
-  if (agentOn) {
-    await pickTab();
-    if (state.ctx.tabId != null) cdp.ensure(state.ctx.tabId).catch(() => {});
-    await refreshOverlay();
-    state.beat = setInterval(refreshOverlay, 5000);
-  }
-
-  let first = true;
+  const signal = state.abort.signal;
+  let answer = "";
+  let previousTurn;
+  let failedTurns = 0;
+  let synthesize;
   let toolResults = null;
   const shotIds = [];
+  if (agentOn || sources.tabs.length || el.tWeb.checked) {
+    state.mission = startMission(addNode("mission-wrap"), signal);
+  }
   try {
+    if (sources.tabs.length) {
+      ({ content, synthesize } = await collectSources(sources, content, agent.id, state.mission, signal));
+      resetSelection();
+      el.tAgent.disabled = true;
+    }
+    if (agentOn) {
+      if (googleQuery) {
+        const finishSearch = state.mission.step("Ouverture de Google");
+        const url = "https://www.google.com/search?q=" + encodeURIComponent(googleQuery);
+        const tab = await chrome.tabs.create({ url });
+        state.ctx.tabId = tab.id;
+        await settle(tab.id);
+        await state.mission.checkpoint();
+        const loaded = await chrome.tabs.get(tab.id);
+        if (loaded.status !== "complete" || new URL(loaded.url).hostname !== "www.google.com") {
+          throw new Error("Termine l’ouverture de Google dans l’onglet puis relance la recherche.");
+        }
+        finishSearch(true);
+      } else {
+        await pickTab();
+      }
+      if (state.ctx.tabId != null) cdp.ensure(state.ctx.tabId).catch(() => {});
+      await refreshOverlay();
+      state.beat = setInterval(refreshOverlay, 5000);
+    }
     for (let step = 0; step < MAX_STEPS; step++) {
+      await state.mission?.checkpoint();
+      signal.throwIfAborted();
       let body;
       if (!state.chatId) {
         body = { agentId: agent.id, initialContent: content, enableWebSearch: el.tWeb.checked };
@@ -565,31 +616,49 @@ async function run(content, displayText, chipText) {
         if (fileIds.length) body.files = fileIds;
       }
       if (tools) body.clientTools = tools;
-      if (tools && step === 0) addNode("chip-ctx", undefined, `Agent : outils navigateur envoyés à ${agent.name || agent.model}${content.includes("Extension navigateur France Student") ? " + consignes" : " (sans consignes : chat déjà entamé)"}`);
+      const endTurn = synthesize ? synthesize() : state.mission?.step(
+        step === 0 ? "Analyse de la demande" : "Analyse des résultats");
+      state.inMainStream = true;
       const res = await chatStream(state.chatId, body, state.abort.signal);
+      if (step === 0 && fileIds.length) {
+        state.attachments = state.attachments.filter(file => !fileIds.includes(file.id));
+        renderAtts();
+      }
       const out = await consume(res);
+      state.inMainStream = false;
       if (out.chatId) state.chatId = out.chatId;
-      first = false;
+      if (previousTurn?.text && previousTurn.text === out.text) previousTurn.node?.remove();
+      previousTurn = out;
+      endTurn?.(out.done && !out.error && !out.cancelled);
       if (out.error) {
         notice(out.error.message || "Erreur du service.", true);
         if (out.error.account_disabled) notice("Ton compte a été désactivé par la modération.", true);
         break;
       }
-      if (out.cancelled) { notice("Génération arrêtée."); break; }
+      if (out.cancelled) { state.abort.abort(); notice("Génération arrêtée."); break; }
+      if (out.toolCalls.length && !agentOn) throw new Error("Outil indisponible en lecture seule.");
       if (!out.toolCalls.length) {
-        if (tools && step === 0) addNode("chip-ctx", undefined, "Agent : le modèle n'a appelé aucun outil (le serveur ne les a peut-être pas transmis).");
+        answer = out.text;
+        if (tools && step === 0) notice("Le modèle a répondu sans appeler les outils de navigation.");
         break;
       }
       toolResults = [];
       for (const tc of out.toolCalls) {
         if (state.abort.signal.aborted) break;
+        await state.mission?.checkpoint();
         toolResults.push(await handleToolCall(tc));
-        if (state.ctx.shot) {
+        if (state.ctx.shot && !signal.aborted) {
+          await state.mission?.checkpoint();
           try { shotIds.push(await uploadFile(state.ctx.shot, "capture.jpg")); } catch (_) {}
           state.ctx.shot = null;
         }
       }
       if (state.abort.signal.aborted) { notice("Arrêté."); break; }
+      failedTurns = toolResults.length && toolResults.every(result => result.isError) ? failedTurns + 1 : 0;
+      if (failedTurns >= 3) {
+        notice("Mission interrompue après trois tours sans action réussie. Vérifie la page et les autorisations.", true);
+        break;
+      }
       if (step === MAX_STEPS - 1) notice(`Limite de ${MAX_STEPS} étapes atteinte.`);
     }
   } catch (e) {
@@ -599,8 +668,13 @@ async function run(content, displayText, chipText) {
       if (e?.status === 401) { forgetToken(); setGate(false); }
     }
   } finally {
-    await clearOverlay();
+    state.inMainStream = false;
+    state.mission?.finish(answer);
+    state.mission = null;
+    state.ctx.shot = null;
+    await clearOverlay().catch(() => {});
     cdp.detachAll();
+    if (primedNow && !state.chatId) state.primed = false;
     if (primedNow && state.chatId) setChatTitle(state.chatId, displayText).catch(() => {});
     if (state.reviewChatId) { deleteChat(state.reviewChatId).catch(() => {}); state.reviewChatId = null; }
     setBusy(false);
@@ -609,9 +683,16 @@ async function run(content, displayText, chipText) {
   }
 }
 
-async function send(text) {
+async function send(text, googleQuery) {
   text = (text ?? el.input.value).trim();
-  if (!text || state.busy) return;
+  if (!text || state.busy || state.preparing) return;
+  state.preparing = true;
+  try {
+    await prepareSend(text, googleQuery);
+  } finally { state.preparing = false; }
+}
+
+async function prepareSend(text, googleQuery) {
   if (!(await getToken().catch(() => null))) return setGate(false);
   el.input.value = "";
   autosize();
@@ -627,7 +708,13 @@ async function send(text) {
       notice(`Capture non jointe : ${e.message}`, true);
     }
   }
-  await run(content, text, chip);
+  if (googleQuery) {
+    if (!el.tAgent.checked || !isAgentCapable(currentAgent()) || selection().tabs.length) {
+      return notice("Active un modèle compatible avec le mode agent.", true);
+    }
+    content += "\nLis la page de résultats Google ouverte. Consulte les résultats pertinents, compare les sources et cite uniquement les pages réellement consultées. Signale les limites de ta recherche.";
+  }
+  await run(content, text, chip, googleQuery);
 }
 
 // ---------- Historique ----------
@@ -718,7 +805,7 @@ function refreshAtgBadge() {
     if ($("atg-dot")) $("atg-dot").classList.toggle("on", on);
     if ($("s-atg-status")) {
       $("s-atg-status").textContent = on
-        ? `Pont ATG connecté (extension v${res.extVersion || "1.2.0"})`
+        ? `Pont ATG connecté (extension v${res.extVersion || "1.3.0"})`
         : `Pont ATG en attente (${res?.lastError || "lance Antigravity / fs-atg"})`;
     }
   });
@@ -820,6 +907,7 @@ function autosize() {
 }
 
 async function consumePending() {
+  if (state.busy || state.preparing || selection().tabs.length) return;
   const { pendingPrompt } = await chrome.storage.session.get("pendingPrompt");
   if (!pendingPrompt || Date.now() - pendingPrompt.at > 30000) return;
   await chrome.storage.session.remove("pendingPrompt");
@@ -829,6 +917,21 @@ async function consumePending() {
 }
 
 async function init() {
+  setupResearch(async query => {
+    if (state.busy || state.preparing) return;
+    if (state.attachments.length || el.tPage.checked || el.input.value.trim()) {
+      notice("Envoie ou efface ton brouillon et les pièces jointes avant la recherche.", true);
+      return;
+    }
+    if (state.settings.readonly) return notice("La navigation Google nécessite de quitter le mode lecture seule.", true);
+    if (!el.tAgent.checked) {
+      el.tAgent.checked = true;
+      await onToggleAgent();
+    }
+    if (!el.tAgent.checked || selection().tabs.length) return;
+    $("research").open = false;
+    await send("Recherche sur Google : " + query, query);
+  });
   ensureOriginRule();
   await loadSettings();
   el.tPage.checked = state.settings.tPage;
