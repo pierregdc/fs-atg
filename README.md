@@ -129,35 +129,6 @@ node install.mjs
 
 ---
 
-## Résultats concrets
-
-Comparatifs obtenus sur des tâches complètes d'interface et de logique générées via `fs_delegate` :
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/chess-fs.png" alt="Jeu d'échecs généré avec France Student"><br>
-      <sub><b>Avec France Student [ATG]</b> · Échecs complets, plateau soigné &amp; logique valide</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/chess-antigravity.png" alt="Jeu d'échecs généré sans délégation"><br>
-      <sub><b>Sans délégation</b> · Rendu brut basique</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/calc-fs.png" alt="Calculatrice générée avec France Student"><br>
-      <sub><b>Avec France Student [ATG]</b> · Calculatrice moderne, finitions &amp; ergonomie</sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/calc-antigravity.png" alt="Calculatrice générée sans délégation"><br>
-      <sub><b>Sans délégation</b> · Layout minimaliste</sub>
-    </td>
-  </tr>
-</table>
-
----
-
 ## Routage intelligent (12 catégories)
 
 Chaque tâche est analysée localement et routée selon son domaine et le palier choisi ([voir la matrice complète](docs/ROUTING_MATRIX.md)) :
