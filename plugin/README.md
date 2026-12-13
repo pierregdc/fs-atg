@@ -1,6 +1,6 @@
-# France Student [ATG] (`fs-atg` v2.20.0)
+# France Student [ATG] (`fs-atg` v2.20.1)
 
-Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js sombre aux couleurs France Student, **curseur de puissance GPU**, **onglet MCP dédié**, **Apparence personnalisable BÊTA**, **Auto-Updater GitHub** et **Computer Use autonome**).
+Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js avec **8 thèmes** dont **Full Black**, **Mode Liquid Glass** translucide, **curseur de puissance GPU**, **onglet MCP dédié**, **Auto-Updater GitHub** et **Computer Use autonome**).
 
 Il délègue l’exploration, la planification, l’édition atomique de code (`/undo`), le raisonnement approfondi, la création d’artifacts Canvas, la génération d’images IA, le pilotage bureau Windows (*Computer Use* + boucle Vision Live) et les recherches web directement aux modèles France Student afin d’économiser le quota Antigravity.
 
@@ -13,9 +13,10 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
 
 ---
 
-## Nouveautés / Mises à jour — Changelog v2.20.0
+## Nouveautés / Mises à jour — Changelog v2.20.1
 
-- **Refonte UI complète & fluide** : interface sombre épurée France Student en **4 onglets** (**Accueil**, **Modèles**, **MCP**, **Réglages**), suppression des doublons et transitions GPU 60 fps.
+- **8 thèmes & vrai Mode Glass** : **Bleu FS**, **Ardoise**, **Minuit**, **Full Black** (OLED), **Gris**, **Rouge**, **Vert** et **Jaune**, avec harmonisation complète des boutons, pilules, focus et anneaux d'accent ; le **Mode Glass** garde le fond du thème actif et floute/réfracte les cartes et le dock flottant.
+- **Refonte UI complète & fluide** : interface sombre épurée en **4 onglets** (**Accueil**, **Modèles**, **MCP**, **Réglages**), suppression des doublons et transitions GPU 60 fps.
 - **Curseur de puissance Blanc → Bleu (`22 px`)** : sélection **Léger / Standard / Élevé / Ultra**, mode **Auto** grisé qui choisit seul le palier adapté, bulle flottante pendant le glissement et tiroir **Personnalisé** pour choisir une autre IA texte ou un modèle **Image IA**.
 - **Routage spécialisé & futurs modèles** : attribution par point fort (**Claude Opus 5.5** Code/UI, **Claude Fable 5.2** Rédaction, **GPT-6.2 Astra** Maths/Backend/API, **Mistral 0 %** à part) + correctif UUID pour la génération/téléchargement d’images.
 - **Onglet `MCP` & étiquettes `BÊTA`** : onglet dédié aux connecteurs MCP vérifiés, avec badge **`BÊTA`** sur les fonctions récentes/externes (**Apparence & Couleur d’accent** dans Réglages et passerelles Hub MCP).

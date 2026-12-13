@@ -64,7 +64,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
           settled = true;
           try { proc.kill(); } catch { /* ignore */ }
           this.sidecarStarting = undefined;
-          reject(new Error(`Timeout démarrage sidecar v2.20.0. ${stderr.slice(0, 300)}`));
+          reject(new Error(`Timeout démarrage sidecar v2.20.1. ${stderr.slice(0, 300)}`));
         }
       }, 20_000);
 
@@ -139,7 +139,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   }
 
   private async mountModernPanel(view: vscode.WebviewView) {
-    view.webview.html = this.renderStatusHtml('Chargement de France Student [ATG] v2.20.0…');
+    view.webview.html = this.renderStatusHtml('Chargement de France Student [ATG] v2.20.1…');
     try {
       const url = await this.ensureSidecarUrl();
       if (this.view === view) {
@@ -148,7 +148,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
       if (this.view === view) {
-        view.webview.html = this.renderStatusHtml(`Impossible de démarrer l'interface v2.20.0 : ${msg}`, true);
+        view.webview.html = this.renderStatusHtml(`Impossible de démarrer l'interface v2.20.1 : ${msg}`, true);
       }
     }
   }

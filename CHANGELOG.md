@@ -1,6 +1,13 @@
-﻿# Changelog
+# Changelog
 
 Historique des versions de **France Student [ATG]** (s-atg).
+
+## v2.20.1
+
+- **8 thèmes & vrai Mode Glass** : ajout de **Full Black** (OLED), **Gris**, **Rouge**, **Vert** et **Jaune** en plus de **Bleu FS**, **Ardoise** et **Minuit**, avec harmonisation complète des boutons, pilules, focus et anneaux d'accent ; le **Mode Glass** conserve le fond du thème choisi et floute/réfracte les cartes et le dock flottant.
+- **Correctif** : le panneau Tâches et équipes et la Restauration du projet se chargent avec le service à jour (routes `/api/tasks`, `/api/checkpoints`).
+- **Panneau compte** : opérations explicites, conversations paginées par 20, retour OAuth contrôlé.
+- **GitHub & Visuels** : refonte complète du `README.md` avec captures Retina actualisées, présentation des thèmes et comparatifs visuels ; historique déplacé dans ce fichier.
 
 ## v2.20.0
 

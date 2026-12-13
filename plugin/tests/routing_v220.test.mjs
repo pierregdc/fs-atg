@@ -30,7 +30,7 @@ const {
 const ALL_POOL = DEFAULT_AGENTS.map((a) => a.model);
 
 test('v2.20.0 Ultra répartit Fable (rédaction), Opus (code/UI), Astra (maths/API/web) et Sunburst (images 4K)', () => {
-  assert.equal(CONNECTOR_VERSION, '2.20.0');
+  assert.equal(CONNECTOR_VERSION, '2.20.1');
   const ultraState = { ...DEFAULT_STATE, reasoningEffort: 'max', routingProfile: 'quality' };
 
   // 1. Rédaction & synthèse -> Claude Fable 5.2
@@ -117,7 +117,7 @@ test('v2.20.0 mode Personnalisé (preferredModel) force le modèle choisi et bas
   assert.equal(pickModel('Corrige une typo dans README.md', ALL_POOL, { ...autoFreeState, mistralFirstForSimple: false }, undefined, { quotaRemainingPct: 80 }).tier, 'light');
   assert.equal(pickModel('Corrige le bug SQL dans endpoint API', ALL_POOL, autoFreeState, undefined, { quotaRemainingPct: 80 }).tier, 'medium');
   assert.equal(pickModel('Refonte complète d architecture multi-fichiers et sécurité', ALL_POOL, autoFreeState, undefined, { quotaRemainingPct: 80 }).tier, 'heavy');
-  assert.match(html, /v2\.20\.0/);
+  assert.match(html, /v2\.20\.1/);
   assert.doesNotMatch(html, /radial-gradient/i);
 });
 

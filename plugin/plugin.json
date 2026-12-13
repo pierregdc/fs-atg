@@ -2,7 +2,7 @@
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
   "description": "France Student pour Antigravity. Délégation, suivi des tâches, modèles texte et image, quotas et connecteurs MCP.",
-  "version": "2.20.0",
+  "version": "2.20.1",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
     "Utilise /fs pour déléguer cette modification à France Student",

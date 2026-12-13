@@ -51,6 +51,9 @@
     if (status === 429) return 'Trop de demandes. Réessaie dans quelques instants.';
     if (status === 400) return 'Vérifie les informations demandées et réessaie.';
     if (status >= 500) return 'France Student est momentanément indisponible.';
+    if (error instanceof TypeError || error instanceof SyntaxError) {
+      return 'Impossible de lire la réponse du service. Réessaie dans un instant.';
+    }
     return message && !message.includes('{') ? message : 'Impossible de charger ces données.';
   }
 
@@ -100,10 +103,14 @@
     loading = (async () => {
       try {
         const response = await api('/api/fs-account-actions');
-        actions = new Map(response.actions.map((action) => [action.id, action]));
-        const groups = [...new Set(response.actions.map((action) => action.group))];
+        const catalog = Array.isArray(response?.actions) ? response.actions.filter(action =>
+          typeof action?.id === 'string' && typeof action.group === 'string' &&
+          typeof action.label === 'string' && Array.isArray(action.fields)
+        ) : [];
+        if (!catalog.length) throw new Error('Le catalogue des actions est indisponible pour le moment.');
+        actions = new Map(catalog.map(action => [action.id, action]));
+        const groups = [...new Set(catalog.map(action => action.group))];
         ui.group.replaceChildren(...groups.map((group) => option(group, group)));
-        if (!actions.size) throw new Error('Aucune action disponible.');
         setBusy(false);
         ui.status.textContent = '';
         showActions({ load: true });
