@@ -132,20 +132,7 @@ Le panneau latéral vérifie automatiquement les mises à jour sur `pierregdc/fs
    npm ci
    ```
    Le panneau n'a pas de dépendances npm propres. Son module `sidecar_sdk` est fourni par l'hôte Antigravity : ne l'installe pas avec npm et ne lance pas `main.mjs` directement avec Node pour tester le panneau.
-3. Dans le fichier `mcp_config.json` du plugin, remplace le chemin par le chemin absolu sur ta machine. Exemple complet pour un compte Windows nommé `alice` (les `/` évitent d'avoir à doubler les antislashs en JSON) :
-
-   ```json
-   {
-     "mcpServers": {
-       "fs-atg": {
-         "command": "node",
-         "args": [
-           "C:/Users/alice/.gemini/config/plugins/fs-atg/mcp_server.mjs"
-         ]
-       }
-     }
-   }
-   ```
+3. Exécute `node install_files.mjs .` dans le dossier du plugin. La commande crée `mcp_config.json` si nécessaire et corrige le chemin `<HOME>` d’une ancienne installation. Les configurations existantes sont conservées.
 
 4. Active le plugin dans Antigravity. Ouvre **France Student [ATG]**, puis clique sur **Connexion navigateur** ou renseigne ta clé ou ton jeton.
 

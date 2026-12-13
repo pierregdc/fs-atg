@@ -25,10 +25,26 @@ Adapte **toujours** le modèle, la spécialité et l'effort à la tâche réelle
 
 Règles d'exécution :
 
-1. Appelle **immédiatement** `fs_delegate` pour toute tâche technique (exploration, analyse, création/édition de fichiers, refactorisation, débogage, plan, tests/commandes), sans lire ni éditer les fichiers en natif avant.
-2. Si la réponse indique un job encore en cours, appelle `fs_job_status` avec `jobId` et `waitSeconds=120`. Ne relance jamais un second `fs_delegate` pour la même tâche.
-3. Quand `status: "done"` : présente directement un bilan court (fichiers `filesWritten`, commandes `commandsRun`, points d'attention). **Ne relis pas et ne réécris pas** les fichiers listés dans `filesWritten` : ils sont déjà sur le disque.
-4. Pour une suite de travail sur le même sujet, passe `parentJobId` au lieu de réexpliquer tout le contexte.
+1. Si le dossier est inconnu, repère-le en une lecture rapide. Délègue ensuite la tâche avec son chemin absolu.
+2. Pour une tâche en cours, attends avec `fs_job_status` et `waitSeconds=120`. Ne la lance pas une seconde fois.
+3. Vérifie les fichiers effectivement écrits et les commandes exécutées. En cas de limite, reprends avec `parentJobId` et `nextHint`.
+4. Réserve `options.planB` et `options.parts` aux travaux de rédaction sans outils locaux. Conserve les permissions du projet.
+
+### Trois appels à `fs_delegate`
+
+Adapte le dossier et l’identifiant à la demande.
+
+```json
+{"task":"Corrige la validation du formulaire","workspaceRoot":"C:/projets/site","files":["src/form.js"],"executionMode":"apply"}
+```
+
+```json
+{"task":"Analyse le routage sans modifier le projet","workspaceRoot":"C:/projets/site","executionMode":"plan"}
+```
+
+```json
+{"task":"Reprends la correction au dernier point de lecture","workspaceRoot":"C:/projets/site","parentJobId":"job-123","executionMode":"apply"}
+```
 
 Pour une demande explicitement différée, appelle `fs_schedule` avec la date ISO munie d’un fuseau ou le budget minimal. Préserve les permissions du projet. Pour une équipe demandée par l’utilisateur, appelle `fs_team` avec 2 à 4 rôles distincts et des analyses en lecture seule. Consulte le statut de chaque membre et rapporte ses résultats séparément. N’utilise pas d’équipe pour exécuter des écritures simultanées.
 
@@ -56,7 +72,9 @@ Boucle Vision Live : `fs_delegate` avec `attachScreenshot: true` (+ `screenIndex
 - **Cooldown `IA non dispo`** : n'appelle plus `fs_delegate` en boucle. Bascule en exécution native Antigravity pour la durée du cooldown (≈ 10 min), signale-le en une phrase, puis reviens à `fs_delegate` ensuite.
 - **Erreur d'authentification (401/403)** : demande à l'utilisateur de se reconnecter depuis le panneau France Student. Ne bascule pas en natif silencieusement.
 
-## 4. Exceptions natives (seulement)
+## 4. Interventions natives
+
+- Un repérage rapide en lecture seule si le chemin du projet est inconnu.
 
 - Confirmation/clarification ultra-courte (`<= 2` lignes).
 - Micro-retouche triviale (< 5 lignes) déjà entièrement visible dans le message.

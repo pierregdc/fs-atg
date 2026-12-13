@@ -18,6 +18,14 @@ import { DEFAULT_STATE, MCP_TOOL_CATALOG } from '../fs_core.mjs';
 const PLUGIN_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const REPO_DIR = join(PLUGIN_DIR, '..');
 
+test('Manifest Chrome du dépôt', { skip: !existsSync(join(REPO_DIR, 'chrome-extension')) && !existsSync(join(REPO_DIR, '.git')) && 'Plugin installé seul' }, () => {
+  const manifest = JSON.parse(readFileSync(join(REPO_DIR, 'chrome-extension', 'manifest.json'), 'utf-8'));
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, '1.3.0');
+  assert.ok(manifest.permissions.includes('alarms'));
+  assert.ok(manifest.host_permissions.includes('http://127.0.0.1/*'));
+});
+
 test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte de réception, sécurité plan & archive ZIP', async () => {
   assert.ok(MCP_TOOL_CATALOG.some((t) => t.name === 'fs_chrome'));
   assert.ok(CHROME_READ_ACTIONS.includes('debug_page'));
@@ -28,12 +36,6 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
   // 1. Archive ZIP téléchargeable & manifest MV3 v1.3.0 valides
   assert.ok(existsSync(CHROME_EXTENSION_ZIP_PATH), 'fs-atg-chrome-extension.zip manquant');
   assert.ok(statSync(CHROME_EXTENSION_ZIP_PATH).size > 40_000, 'Archive ZIP trop petite');
-  const manifest = JSON.parse(readFileSync(join(REPO_DIR, 'chrome-extension', 'manifest.json'), 'utf-8'));
-  assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '1.3.0');
-  assert.ok(manifest.permissions.includes('alarms'));
-  assert.ok(manifest.host_permissions.includes('http://127.0.0.1/*'));
-
   // 2. Enregistrement MCP & carte UI dans le panneau
   const mcpSrc = readFileSync(join(PLUGIN_DIR, 'mcp_server.mjs'), 'utf-8');
   assert.match(mcpSrc, /registerTool\(\s*'fs_chrome'/);

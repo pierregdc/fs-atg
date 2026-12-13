@@ -194,10 +194,17 @@ export function installForTargets({
     try {
       mkdirSync(dirname(target.configPath), { recursive: true });
       const hadFile = existsSync(target.configPath);
-      const prev = hadFile ? readFileSync(target.configPath, 'utf-8') : '';
+      const prev = hadFile ? readFileSync(target.configPath, 'utf-8').replace(/^\uFEFF/, '') : '';
       if (target.format === 'json' && prev.trim()) {
         const parsed = JSON.parse(prev);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Configuration JSON incompatible.');
+      }
+      if (targets === 'auto' && target.id === 'antigravity' && prev.trim()) {
+        const existing = JSON.parse(prev).mcpServers?.['fs-atg'];
+        if (existing && !JSON.stringify(existing).includes('<HOME>')) {
+          results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: true });
+          continue;
+        }
       }
       if (hadFile && prev.trim()) {
         copyFileSync(target.configPath, `${target.configPath}.bak`);

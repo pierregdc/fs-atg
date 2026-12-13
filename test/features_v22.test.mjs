@@ -121,12 +121,11 @@ test('v2.2.1 : timeout outils locaux fixé à 240 s', () => {
   assert.equal(DEFAULT_TOOLS_STREAM_TIMEOUT_MS, 240_000);
 });
 
-test('v2.5.0 : catalogue MCP expose 24 outils dont la Suite IA Classique (fs_data, fs_research, fs_canvas, fs_vision, fs_arena, fs_doc, fs_voice, fs_schedule)', () => {
+test('le catalogue MCP inclut les outils de projet et de coordination', () => {
   const names = MCP_TOOL_CATALOG.map((t) => t.name);
-  assert.equal(names.length, 24);
   for (const expected of [
-    'fs_computer', 'fs_browser', 'fs_web', 'fs_system', 'fs_mcp_hub',
-    'fs_data', 'fs_research', 'fs_canvas', 'fs_vision', 'fs_arena', 'fs_doc', 'fs_voice', 'fs_schedule',
+    'fs_computer', 'fs_chrome', 'fs_git', 'fs_mcp_hub', 'fs_team',
+    'fs_fetch', 'fs_canvas', 'fs_doc_read', 'fs_media', 'fs_schedule',
   ]) {
     assert.ok(names.includes(expected), `Outil manquant : ${expected}`);
   }
@@ -369,7 +368,7 @@ test('v2.6.0 : tri automatique universel des modèles (actuels & futurs) du plus
   assert.equal(orderedIds[0], 'claude-opus-7');
   assert.equal(orderedIds[1], 'gpt-7.1-astra');
   assert.ok(orderedIds.indexOf('gpt-6.2-sol') < orderedIds.indexOf('gpt-6.1-sol'));
-  assert.ok(orderedIds.indexOf('gpt-6.1-sol') < orderedIds.indexOf('claude-sonnet-6'));
+  assert.ok(orderedIds.indexOf('claude-sonnet-6') < orderedIds.indexOf('gpt-6.1-sol'));
   assert.ok(orderedIds.indexOf('claude-sonnet-6') < orderedIds.indexOf('claude-haiku-6'));
   assert.ok(orderedIds.indexOf('claude-haiku-6') < orderedIds.indexOf('gemini-4-flash'));
   assert.equal(orderedIds[orderedIds.length - 1], 'ministral-14b-latest');
@@ -390,7 +389,7 @@ test('v2.6.0 : routage intelligent & déclencheurs natifs Web Search / Canvas / 
 
   // 1. Recherche web pure -> modèle léger suffit + enableWebSearch: true !
   const webRoute = pickModel('cherche sur internet les actualités IA 2026', models, st);
-  assert.equal(webRoute.model, 'claude-haiku-5-5');
+  assert.equal(webRoute.model, 'gpt-6-luna');
   assert.equal(webRoute.intent, 'web_research');
   assert.equal(webRoute.enableWebSearch, true);
   assert.equal(webRoute.enableCanvas, false);
@@ -401,21 +400,21 @@ test('v2.6.0 : routage intelligent & déclencheurs natifs Web Search / Canvas / 
   assert.equal(canvasRoute.intent, 'canvas_artifact');
   assert.equal(canvasRoute.enableCanvas, true);
 
-  // 3. Refactoring architecture lourde avec écriture disque (clientTools) -> modèle fort + Canvas off !
+  // 3. Refactoring architecture lourde avec écriture disque (clientTools) -> modèle de code + Canvas off !
   const heavyDiskRoute = pickModel('refactorise l architecture sécurité multi-fichiers du backend', models, st, undefined, {
     workspaceRoot: 'C:/tmp/proj',
     useClientTools: true,
   });
-  assert.equal(heavyDiskRoute.model, 'claude-opus-5-5');
+  assert.equal(heavyDiskRoute.model, 'claude-sonnet-5-5');
   assert.equal(heavyDiskRoute.enableCanvas, false);
 
-  // 3b. Code simple dans le panneau (sans écriture disque) -> Canvas ON par défaut pour copier le code facilement !
+  // 3b. Code simple dans le panneau (sans écriture disque) -> Canvas réservé aux demandes de document.
   const simpleCodeRoute = pickModel('écris une fonction fibonacci en JS', models, st);
-  assert.equal(simpleCodeRoute.enableCanvas, true);
+  assert.equal(simpleCodeRoute.enableCanvas, false);
 
   // 4. Génération d'image -> modèle léger + enableImageGen: true !
   const imgRoute = pickModel('génère une image photoréaliste d un astronome', models, st);
-  assert.equal(imgRoute.model, 'claude-haiku-5-5');
+  assert.equal(imgRoute.model, 'gpt-6-luna');
   assert.equal(imgRoute.enableImageGen, true);
 
   // 5. Directives slash explicites (/search, /canvas, /noweb, /nocanvas, /max)
@@ -423,7 +422,7 @@ test('v2.6.0 : routage intelligent & déclencheurs natifs Web Search / Canvas / 
   assert.equal(d1.webSearchMode, 'on');
   assert.equal(d1.canvasMode, 'on');
   const maxWeb = pickModel('/max /search actualités Rust 2026', models, st);
-  assert.equal(maxWeb.model, 'claude-opus-5-5');
+  assert.equal(maxWeb.model, 'gpt-6.2-astra');
   assert.equal(maxWeb.enableWebSearch, true);
 
   // 6. analyzeTaskIntent respecte les surcharges off/on

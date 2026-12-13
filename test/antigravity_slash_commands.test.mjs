@@ -26,12 +26,12 @@ test('le panneau Antigravity ne possède plus sa propre autocomplétion slash', 
   assert.doesNotMatch(panel, /<textarea[^>]+id="task"/u);
 });
 
-test('les raccourcis de routage délèguent immédiatement, sans lecture native préalable', () => {
+test('les raccourcis autorisent un repérage rapide avant de déléguer', () => {
   const directives = new Map([['fs', '/fs '], ['plan', '/plan '], ['patch', '/patch ']]);
   for (const [command, directive] of directives) {
     const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(skill.includes(`\`${directive}\` + la demande exacte`));
-    assert.match(skill, /Appelle immédiatement `fs_delegate`/u);
+    assert.match(skill, /Si le dossier est inconnu.*lecture rapide.*Appelle `fs_delegate`/u);
     assert.match(skill, /fs_job_status/u);
   }
 });

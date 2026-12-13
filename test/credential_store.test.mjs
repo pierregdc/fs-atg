@@ -25,7 +25,11 @@ test('trousseau Windows : écrit, lit et efface un secret de test isolé', async
   const target = `${CREDENTIAL_TARGET}.Test.${process.pid}.${Date.now()}`;
   const secret = 'fs-atg-test-secret-only';
   try {
-    await deleteCredential(target);
+    try { await deleteCredential(target); }
+    catch (error) {
+      if (/Win32 5\b/.test(error.message)) return t.skip('Accès au trousseau refusé par Windows');
+      throw error;
+    }
     const stored = await writeCredential(secret, target);
     assert.equal(stored.available, true);
     const read = await readCredential(target);

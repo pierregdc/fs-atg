@@ -23,7 +23,7 @@ import { workspaceHash } from './memory_store.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
-export const UNDO_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_undo');
+export const UNDO_DIR = join(process.env.FS_ATG_STATE_DIR?.trim() || join(__dirname, 'sidecars', 'fs_atg_panel'), '.fsatg_undo');
 
 export function recordActivity(job, label) {
   const events = job.activityLog ??= [];
@@ -45,7 +45,21 @@ export function recordToolActivity(job, name, args) {
   recordActivity(job, (labels[name] || 'Appel d’un outil') + detail);
 }
 
-export const LIVE_PLAN_INSTRUCTIONS = 'Pour une tâche complexe, commence par un plan public de 2 à 5 actions adaptées au projet avec run_command et todo set "Objectif concret" "Vérification", puis todo start <n> et todo done <n> au fil du travail. Pour un jeu, adapte les étapes au dossier existant : composants de scène, contrôles, règles, test jouable. Recherche seulement si nécessaire et ajuste le plan avec todo add si besoin. Décris des actions vérifiables et marque une étape terminée après l’avoir réalisée.';
+export function buildToolInstructions({ clientTools, workspaceRoot, files, maxToolTurns, platform = process.platform }) {
+  const os = platform === 'win32' ? 'Windows (PowerShell)' : platform === 'darwin' ? 'macOS' : platform === 'linux' ? 'Linux' : platform;
+  const paths = [workspaceRoot, ...(files || []).slice(0, 6)].filter(Boolean).join(' · ');
+  return [
+    `${os} · ${paths} · ${maxToolTurns} tours d’outils au maximum.`,
+    'Repère les fichiers avec search_files (literal: ou regex:, context 0–3) ou list_directory. Lis les gros fichiers par plages de 150 lignes au plus avec read_file (start_line, end_line).',
+    clientTools.includes('edit_file')
+      ? 'Si une modification est demandée, utilise edit_file ou write_file directement sur disque dès que possible, idéalement avant la fin du 4e tour. Évite Canvas et les patchs à recopier.'
+      : 'Lecture seule. Présente tes conclusions sans modifier le projet.',
+    clientTools.includes('run_command')
+      ? 'run_command lance un programme autorisé directement, sans shell, powershell, cmd, bash, curl, grep, head, sed, |, && ni ;. Le suivi todo est facultatif.'
+      : 'Aucune commande système disponible. Utilise uniquement les outils fournis.',
+    'Indique les changements et les vérifications réellement effectués, ainsi que tout blocage.',
+  ].join('\n');
+}
 
 export const PERMISSION_MODES = Object.freeze(['plan', 'acceptEdits', 'full']);
 export const READ_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files']);
@@ -71,10 +85,11 @@ export const FULL_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_
 
 export const SENSITIVE_FILE_RE = /^(\.env.*|\.npmrc|\.netrc|\.pgpass|(id_rsa|id_ed25519|credentials|secrets?)(\..*)?|.*\.(pem|key|p12|pfx|kdbx|keystore|jks))$/i;
 
-const MAX_READ_BYTES = 512 * 1024;
-const MAX_WRITE_BYTES = 512 * 1024;
+// The panel itself exceeds 512 KiB. Keep search, editing and undo on the same limit.
+const MAX_READ_BYTES = 1024 * 1024;
+const MAX_WRITE_BYTES = MAX_READ_BYTES;
 const MAX_UNDO_ENTRIES = 30;
-const MAX_UNDO_SNAPSHOT_BYTES = 256 * 1024;
+const MAX_UNDO_SNAPSHOT_BYTES = MAX_WRITE_BYTES;
 const SNIFF_BYTES = 4096;
 const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage', '.frst-tmp']);
 
@@ -632,9 +647,9 @@ function normalizeToolCallArgs(name, rawArgs) {
     case 'list_directory':
       return { path: a.path || '.', depth: Math.min(3, Math.max(1, Number(a.depth) || 2)) };
     case 'read_file': {
-      const start = a.start_line ?? a.offset;
+      const start = a.start_line ?? a.startLine ?? a.offset;
       const limit = a.limit != null ? Number(a.limit) : null;
-      const end = a.end_line ?? (start != null && limit != null ? Number(start) + limit - 1 : undefined);
+      const end = a.end_line ?? a.endLine ?? (start != null && limit != null ? Number(start) + limit - 1 : undefined);
       return { path: a.path, start_line: start != null ? Number(start) : undefined, end_line: end != null ? Number(end) : undefined };
     }
     case 'search_files':
@@ -642,6 +657,8 @@ function normalizeToolCallArgs(name, rawArgs) {
         query: a.query,
         path: a.path || '.',
         glob: a.glob,
+        regex: a.regex,
+        context: Math.min(3, Math.max(0, Math.trunc(Number(a.context ?? a.context_lines) || 0))),
         max_results: Math.min(100, Math.max(1, Number(a.max_results) || 50)),
       };
     case 'edit_file':
@@ -842,28 +859,29 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     }
     const allLines = text.split(/\r?\n/);
     const s = Math.max(1, start_line ?? 1);
-    const e = Math.min(allLines.length, end_line ?? (s + 159));
-    freshness.record(rel, text, partial && (s > 1 || e < allLines.length));
+    const e = Math.min(allLines.length, end_line ?? (s + 149));
     const slice = allLines.slice(s - 1, e).map((l, idx) => `${s + idx}\t${l}`).join('\n');
     const note = e < allLines.length ? `\n[Lignes ${s}-${e} sur ${allLines.length}]` : '';
+    freshness.record(rel, text, s > 1 || e < allLines.length || slice.length > 8_000);
     return clipText(slice + note, 8_000);
   }
 
-  function runSearchFiles({ query, path: relPath, glob, max_results }) {
+  function runSearchFiles({ query, path: relPath, glob, max_results, context, regex }) {
     if (!query || !String(query).trim()) throw new Error('Requête search_files vide.');
     const qRaw = String(query);
     let filesOnly = false;
     let qClean = qRaw;
     if (qClean.startsWith('files:')) { filesOnly = true; qClean = qClean.slice(6); }
     let matcher;
-    if (qClean.startsWith('literal:')) {
-      const lit = qClean.slice(8).toLowerCase();
+    if (regex === false || qClean.startsWith('literal:')) {
+      const lit = qClean.replace(/^literal:/, '').toLowerCase();
       matcher = (line) => line.toLowerCase().includes(lit);
     } else {
       try {
         const rx = new RegExp(qClean.startsWith('regex:') ? qClean.slice(6) : qClean, 'i');
         matcher = (line) => rx.test(line);
       } catch {
+        if (regex === true || qClean.startsWith('regex:')) throw new Error('Expression régulière invalide.');
         const lit = qClean.toLowerCase();
         matcher = (line) => line.toLowerCase().includes(lit);
       }
@@ -882,13 +900,15 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
       if (SENSITIVE_FILE_RE.test(name)) return;
       if (globRx && !globRx.test(name)) return;
       let text;
-      try { text = readSafeUtf8(fileAbs, 256 * 1024); } catch { return; }
+      try { text = readSafeUtf8(fileAbs); } catch { return; }
       const fileRel = relative(rootAbs, fileAbs).replace(/\\/g, '/');
       const lines = text.split(/\r?\n/);
       for (let i = 0; i < lines.length && totalMatches < max_results; i++) {
         if (matcher(lines[i])) {
-          const hits = grouped.get(fileRel) || [];
-          hits.push(`${i + 1}: ${lines[i].trim().slice(0, 140)}`);
+          const hits = grouped.get(fileRel) || new Map();
+          for (let n = Math.max(0, i - context); n <= Math.min(lines.length - 1, i + context); n++) {
+            hits.set(n, `${fileRel}:${n + 1}: ${lines[n].trim().slice(0, 180)}`);
+          }
           grouped.set(fileRel, hits);
           totalMatches += 1;
           if (filesOnly) break;
@@ -916,7 +936,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
     if (!grouped.size) return 'Aucune correspondance.';
     const out = [];
     for (const [f, hits] of grouped.entries()) {
-      out.push(filesOnly ? f : `${f}\n${hits.map((h) => `  ${h}`).join('\n')}`);
+      out.push(filesOnly ? f : [...hits.values()].join('\n'));
     }
     return clipText(out.join('\n'), 6_500);
   }

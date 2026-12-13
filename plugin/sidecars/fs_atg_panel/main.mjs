@@ -103,7 +103,7 @@ import {
 } from '../../memory_store.mjs';
 import {
   PERMISSION_MODES,
-  LIVE_PLAN_INSTRUCTIONS,
+  buildToolInstructions,
   recordActivity, recordToolActivity,
   isWriteRequested,
   createWorkspaceToolRunner,
@@ -125,6 +125,10 @@ import {
 } from '../../chrome_bridge.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+function serviceMtime() {
+  try { return statSync(fileURLToPath(import.meta.url)).mtimeMs; } catch { return 0; }
+}
+const loadedServiceMtime = serviceMtime();
 
 let state = loadState();
 let quotaCache = null;
@@ -155,7 +159,6 @@ let modelTestState = {
   error: null,
 };
 
-const PANEL_TOOLS_INSTRUCTIONS = ``;
 
 const PANEL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
@@ -174,8 +177,7 @@ function profileState(st, profile) {
   return { ...st, routingProfile };
 }
 
-function panelInstructions(executionMode, { useTools = false, reasoningEffort = 'deep', enableCanvas = false, canTrackPlan = false } = {}) {
-  if (useTools) return canTrackPlan ? LIVE_PLAN_INSTRUCTIONS : PANEL_TOOLS_INSTRUCTIONS;
+function panelInstructions(executionMode, { reasoningEffort = 'deep', enableCanvas = false } = {}) {
   const base = enableCanvas
     ? PANEL_CANVAS_INSTRUCTIONS
     : (executionMode === 'plan'
@@ -555,6 +557,7 @@ function publicView(j) {
     response: j.response ?? j.summary ?? '',
     summary: j.summary,
     filesWritten: j.filesWritten ?? [],
+    ...(j.nextHint ? { toolLimitReached: Boolean(j.toolLimitReached), filesRead: j.filesRead ?? [], nextHint: j.nextHint } : {}),
     commandsRun: j.commandsRun ?? [],
     activityLog: j.activityLog ?? [],
     checklist: j.checklist ?? [],
@@ -603,6 +606,11 @@ function finishJob(job, status) {
   running.delete(job.id);
   jobs.delete(job.id);
   state = loadState();
+  if (job.toolLimitReached && job.chatId) {
+    for (const [key, id] of Object.entries(state.directChats || {})) {
+      if (id === job.chatId) delete state.directChats[key];
+    }
+  }
   if (status === 'done') {
     job.antigravitySavings = estimateAntigravityJobSavings(job, { waitedInline: false, partsCount: 1 });
     recordAntigravitySavings(state, job.antigravitySavings, { isZeroQuota: isQuotaExemptModel(job.model) });
@@ -772,6 +780,7 @@ async function runJob(job) {
       job.attachedFiles = vision.fileIds.length;
     }
     const visionLive = Boolean(job.liveComputerMode || visionFileIds.length);
+    const maxToolTurns = computeAdaptiveToolTurns(job);
     const visionSuffix = visionLive ? VISION_LIVE_INSTRUCTIONS : '';
     job.inputEstimateTokens = estimateTokens(finalPrompt);
 
@@ -862,8 +871,10 @@ async function runJob(job) {
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
-          instructions: panelInstructions(job.executionMode, { useTools: clientTools.length > 0, canTrackPlan: clientTools.includes('run_command'), reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
-          fallbackInstructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+          instructions: (clientTools.length
+            ? buildToolInstructions({ clientTools, workspaceRoot: wsRoot, files: job.files, maxToolTurns })
+            : panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) })) + visionSuffix,
+          fallbackInstructions: panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
           fileIds: visionFileIds,
           projectId: job.projectId,
           prompt: finalPrompt,
@@ -877,11 +888,7 @@ async function runJob(job) {
           reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
           syncReasoning: true,
           executeToolCall: runner ? (call) => runner.execute(call) : null,
-          maxToolTurns: computeAdaptiveToolTurns({
-            routingProfile: job.routingProfile,
-            reasoningEffort: job.reasoningEffort,
-            executionMode: job.executionMode,
-          }),
+          maxToolTurns,
           onToolCall: ({ turn, name, args }) => {
             recordToolActivity(job, name, args);
             job.activityPhase = name === 'run_command' ? 'command'
@@ -934,7 +941,7 @@ async function runJob(job) {
         });
       } catch (err) {
         const status = Number(err?.status ?? 0);
-        if (!explicitChat && !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId)) {
+        if (!clientTools.length && !explicitChat && !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId)) {
           job.thoughts.push('Plan B automatique : nouvel essai sur session neuve isolée…');
           result = await streamGenerationWithRefusalFallback({
             state,
@@ -947,7 +954,7 @@ async function runJob(job) {
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: q?.remainingPct ?? null,
             agentMap,
-            instructions: panelInstructions(job.executionMode, { useTools: false, reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+            instructions: panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
             fileIds: visionFileIds,
             prompt: route.prompt,
             chatId: undefined,
@@ -985,10 +992,14 @@ async function runJob(job) {
     flushThought();
     job.chatId = result.chatId ?? job.chatId;
     job.model = result.model ?? job.model;
-    if (usePersistent && result.chatId) rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
+    if (usePersistent && !result.toolLimitReached && result.chatId) rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
     job.refusals = result.refusals ?? job.refusals ?? [];
     job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
     job.toolTurns = result.toolTurns ?? 0;
+    if (result.nextHint) {
+      Object.assign(job, { toolLimitReached: result.toolLimitReached, filesRead: result.filesRead, nextHint: result.nextHint });
+      if (result.toolLimitReached) job.error = `Limite de ${job.toolTurns} tours atteinte. ${job.nextHint}`;
+    }
     job.webSearchSources = result.webSearchSources ?? [];
     job.generatedImages = result.generatedImages ?? [];
     job.canvasDocuments = result.canvasDocuments ?? [];
@@ -1027,7 +1038,7 @@ async function runJob(job) {
     job.usage = result.usage;
     quotaCache = null;
     void fetchQuota(true).catch(() => null);
-    finishJob(job, 'done');
+    finishJob(job, job.toolLimitReached ? 'error' : 'done');
   } catch (e) {
     flushThought();
     if (ac.signal.aborted) finishJob(job, 'cancelled');
@@ -1121,6 +1132,8 @@ app.api('/api/state', async () => {
   return {
     fsWorkspaceProject: state.fsWorkspaceProjects?.[wsRoot]?.credentialVersion === state.credentialVersion
       ? state.fsWorkspaceProjects?.[wsRoot] || null : null,
+    panelRevision: 2,
+    serviceStale: serviceMtime() !== loadedServiceMtime,
     uiMtime: (() => { try { return Math.round(statSync(join(__dirname, 'index.html')).mtimeMs); } catch { return 0; } })(),
     hasKey: credential.configured === true,
     credential,

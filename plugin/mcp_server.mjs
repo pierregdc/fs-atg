@@ -72,7 +72,7 @@ import {
 } from './memory_store.mjs';
 import {
   PERMISSION_MODES,
-  LIVE_PLAN_INSTRUCTIONS,
+  buildToolInstructions,
   recordActivity, recordToolActivity,
   isWriteRequested,
   clipText,
@@ -88,12 +88,9 @@ import { executeWebFetch } from './web_fetch.mjs';
 import { executeDocRead } from './doc_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from './git_tools.mjs';
 import { MEDIA_ACTIONS, executeMediaAction } from './media_tools.mjs';
-import { BLENDER_ACTIONS, executeBlenderAction } from './blender_tools.mjs';
+import { BLENDER_ACTIONS, executeBlenderAction, findBlenderExecutable } from './blender_tools.mjs';
 import { MCP_HUB_ACTIONS, executeMcpHubAction } from './mcp_hub.mjs';
 import { CHROME_ACTIONS, ensureChromeBridgeServer, executeChromeAction } from './chrome_bridge.mjs';
-
-// Vide pour les modèles avec clientTools natifs (évite les faux refus « agent externe » sur GPT-6 Sol/Luna).
-const CLIENT_TOOLS_INSTRUCTIONS = '';
 
 const NATURAL_INSTRUCTIONS = `Réponds de façon directe et concise en français (pas de blabla), avec le code complet si demandé.`;
 
@@ -257,14 +254,16 @@ function profileState(st, profile) {
 function buildNaturalPrompt(basePrompt, job, st, hasPersistentChat, { useTools = false } = {}) {
   const mode = contextModeOf(job, st);
   let next = basePrompt;
-  if (job.parentId && !hasPersistentChat) {
+  if (job.parentId) {
     const parent = st.history?.find((h) => (h.id || h.jobId) === job.parentId);
-    if (parent) {
-      const snippet = clipText(parent.response || parent.summary || '', 1200);
+    if (parent && (!parent.workspaceRoot || parent.workspaceRoot === job.workspaceRoot)) {
+      if (parent.nextHint) next += `\nReprise : ${parent.nextHint}\nFichiers lus : ${(parent.filesRead || []).join(', ')}`;
+      if (parent.nextHint && parent.task) next += `\nObjectif précédent : ${clipText(parent.task, 1200)}`;
+      const snippet = hasPersistentChat ? '' : clipText(parent.response || parent.summary || '', 1200);
       if (snippet) next = `Contexte précédent :\n${snippet}\n\nNouvelle demande : ${next}`;
     }
   }
-  if (job.workspaceRoot && job.files?.length) {
+  if (!job.planB && !useTools && job.workspaceRoot && job.files?.length) {
     let remaining = 24_000;
     const chunks = [];
     for (const rel of job.files.slice(0, 6)) {
@@ -281,11 +280,11 @@ function buildNaturalPrompt(basePrompt, job, st, hasPersistentChat, { useTools =
     }
     if (chunks.length) next += `\n\n${chunks.join('\n\n')}`;
   }
-  if (job.workspaceRoot && !hasPersistentChat) {
+  if (!job.planB && job.workspaceRoot && !hasPersistentChat) {
     try { observePromptSignals(job.workspaceRoot, basePrompt); } catch { /* ignore */ }
     const annex = buildTurn1Annex(job.workspaceRoot, { includeShortContext: Boolean(useTools || mode === 'smart'), task: job.task });
     if (annex) next += `\n\n${annex}`;
-  } else if (job.workspaceRoot && mode === 'smart') {
+  } else if (!job.planB && job.workspaceRoot && mode === 'smart') {
     const index = formatWorkspaceSymbolIndex(workspaceSymbolIndex(job.workspaceRoot, 30), 2_000);
     if (index) next += `\n\nAperçu de structure :\n${index}`;
     else {
@@ -354,6 +353,7 @@ async function diagnosticsSnapshot() {
     models: { ...models, lastCheckedAt: diagnosticState.lastModelsAt, error: diagnosticState.lastModelsError },
     quota: quota ? { remainingPct: quota.remainingPct ?? null, resetAt: quota.resetAt ?? null } : null,
     mcp: { ...connectorSnapshot(st), activeJobs: jobs.size, queuedJobs: queue.length },
+    blenderPath: findBlenderExecutable() || null,
     antigravityQuota: ANTIGRAVITY_QUOTA_VISIBILITY,
     session: { savedChatReference: Boolean(session.chatId), usagePercent: session.usagePercent ?? null },
     autoDelegate: st.autoDelegate !== false,
@@ -386,6 +386,7 @@ function publicView(j) {
     response: j.response ?? j.summary ?? '',
     summary: j.summary,
     filesWritten: j.filesWritten ?? [],
+    ...(j.nextHint ? { toolLimitReached: Boolean(j.toolLimitReached), filesRead: j.filesRead ?? [], nextHint: j.nextHint } : {}),
     commandsRun: j.commandsRun ?? [],
     activityLog: j.activityLog ?? [],
     checklist: j.checklist ?? [],
@@ -461,6 +462,7 @@ function mcpCompactView(j, verbose = false) {
     model: j.model,
     ...(j.permissionMode ? { permissionMode: j.permissionMode } : {}),
     ...(j.toolTurns ? { toolTurns: j.toolTurns } : {}),
+    ...(j.nextHint ? { toolLimitReached: Boolean(j.toolLimitReached), filesRead: j.filesRead ?? [], nextHint: j.nextHint } : {}),
     ...(j.computerSteps?.length ? { computerSteps: j.computerSteps.length } : {}),
     ...(j.triggeredCapabilities ? { triggeredCapabilities: j.triggeredCapabilities } : {}),
     ...(j.webSearchSources?.length ? { webSearchSources: j.webSearchSources.slice(0, 8) } : {}),
@@ -516,6 +518,11 @@ function finishJob(job, status, { pumpAfter = true } = {}) {
     logEvent('warn', 'mcp', 'job.cancelled', `Job ${job.id} annulé.`, { jobId: job.id, model: job.model });
   } else if (status === 'needs_approval') {
     logEvent('info', 'mcp', 'job.needs_approval', `Job ${job.id} en attente de confirmation utilisateur (${job.model}).`, { jobId: job.id, model: job.model });
+  }
+  if (job.toolLimitReached && job.chatId) {
+    for (const [key, id] of Object.entries(st.directChats || {})) {
+      if (id === job.chatId) delete st.directChats[key];
+    }
   }
   const stored = {
     ...job,
@@ -874,8 +881,10 @@ async function runJob(job) {
           : (job.executionMode === 'patch'
             ? PATCH_INSTRUCTIONS
             : (job.planB ? PLAN_B_PART_INSTRUCTIONS : NATURAL_INSTRUCTIONS)));
-      const toolsInstructions = clientTools.includes('run_command') ? LIVE_PLAN_INSTRUCTIONS : CLIENT_TOOLS_INSTRUCTIONS;
-      const baseInstructions = clientTools.length ? toolsInstructions : fallbackBaseInstructions;
+      const maxToolTurns = computeAdaptiveToolTurns(job);
+      const baseInstructions = clientTools.length
+        ? buildToolInstructions({ clientTools, workspaceRoot: job.workspaceRoot, files: job.files, maxToolTurns })
+        : fallbackBaseInstructions;
       let visionFileIds = [];
       if (job.attachScreenshot || job.imagePaths?.length) {
         const vision = await prepareVisionAttachments({
@@ -910,7 +919,7 @@ async function runJob(job) {
           instructions,
           fallbackInstructions,
           prompt: local.prompt,
-   fileIds: visionFileIds,
+          fileIds: visionFileIds,
           chatId,
           clientTools,
           enableWebSearch: Boolean(route.enableWebSearch),
@@ -923,11 +932,7 @@ async function runJob(job) {
             await waitForAgent(job, ac.signal);
             return runner.execute(call);
           } : null,
-          maxToolTurns: computeAdaptiveToolTurns({
-            routingProfile: job.routingProfile,
-            reasoningEffort: job.reasoningEffort,
-            executionMode: job.executionMode,
-          }),
+          maxToolTurns,
           onToolCall: ({ turn, name, args }) => {
             recordToolActivity(job, name, args);
             job.activityPhase = name === 'run_command' ? 'command'
@@ -966,7 +971,7 @@ async function runJob(job) {
         });
       } catch (err) {
         const status = Number(err?.status ?? 0);
-        const canIsolatePlanB = !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId) && !job.planB;
+        const canIsolatePlanB = !clientTools.length && !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId) && !job.planB;
         if (!canIsolatePlanB) throw err;
         // Repli Plan B automatique immédiat sur chat neuf isolé (sans outils client si ceux-ci ont bloqué)
         job.planB = true;
@@ -1005,10 +1010,14 @@ async function runJob(job) {
       flushThought();
       job.chatId = result.chatId ?? job.chatId;
       job.model = result.model ?? job.model;
-      if (usePersistentChat && result.chatId) rememberDirectChat(key, result.chatId, job.model || route.model);
+      if (usePersistentChat && !result.toolLimitReached && result.chatId) rememberDirectChat(key, result.chatId, job.model || route.model);
       job.refusals = result.refusals ?? job.refusals ?? [];
       job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
       job.toolTurns = result.toolTurns ?? 0;
+      if (result.nextHint) {
+        Object.assign(job, { toolLimitReached: result.toolLimitReached, filesRead: result.filesRead, nextHint: result.nextHint });
+        if (result.toolLimitReached) job.error = `Limite de ${job.toolTurns} tours atteinte. ${job.nextHint}`;
+      }
       job.webSearchSources = result.webSearchSources ?? [];
       job.generatedImages = result.generatedImages ?? [];
       job.canvasDocuments = result.canvasDocuments ?? [];
@@ -1046,7 +1055,7 @@ async function runJob(job) {
       }
       job.summary = job.response.slice(0, 400);
       job.usage = result.usage;
-      finishJob(job, 'done');
+      finishJob(job, job.toolLimitReached ? 'error' : 'done');
     } finally {
       await releaseProject?.();
       lease.release();
@@ -1062,9 +1071,9 @@ async function runJob(job) {
         || status === 401
         || status === 403
         || /aucune cl[ée] api|session france student|aucun mod[èe]le hors-quota|r[ée]gl[ée] sur « non »/i.test(errMsg);
-      if (!deterministicFailure) {
+      if (!deterministicFailure && !job.workspaceRoot && job.executionMode !== 'apply') {
         job.planBRecommended = true;
-        job.planBHint = 'Relance en Plan B par petits blocs avec fs_delegate({ task, planB: true, parts: [...] }).';
+        job.planBHint = 'Pour du texte sans accès au disque, utilise planB et parts.';
       }
       job.refusals = e.refusals ?? job.refusals ?? [];
       job.attemptedModels = e.attemptedModels ?? job.attemptedModels;
@@ -1110,37 +1119,46 @@ function waitFor(id, ms) {
 const asCompactText = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }] });
 const server = new McpServer({ name: 'fs-atg', version: CONNECTOR_VERSION });
 
+const delegationFields = {
+  task: z.string().min(3).describe('Consigne claire (commandes /plan /patch /eco /max /opus /sonnet /gpt /astra acceptées).'),
+  workspaceRoot: z.string().optional().describe('Chemin absolu du workspace (active outils locaux selon permissionMode).'),
+  files: z.array(z.string()).optional().describe('Chemins relatifs à cibler dans le projet.'),
+  executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate (outils) ou plan/patch/dry-run (lecture seule).'),
+  parentJobId: z.string().optional().describe('Suite d’un job précédent.'),
+  model: z.string().optional(),
+  approveModel: z.string().optional().describe('Modèle « À demander » approuvé par l’utilisateur.'),
+  imageModel: z.string().trim().min(1).max(100).optional().describe('Identifiant du générateur renvoyé par fs_catalog.'),
+  waitSeconds: z.number().min(0).max(130).optional().describe('Attente intégrée (défaut 110s, max 130s).'),
+};
+const advancedFields = {
+  priority: z.number().int().min(0).max(9).optional(),
+  contextMode: z.enum(['minimal', 'targeted', 'smart']).optional().describe('minimal recommandé.'),
+  permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge : plan, acceptEdits (/undo) ou full (+ run_command).'),
+  reasoningEffort: z.enum(['auto', 'standard', 'deep', 'max']).optional().describe('auto (adaptatif), standard (simple), deep (code), max (complexe).'),
+  routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('auto (défaut), eco/fast (léger), quality/security/refactor (lourd).'),
+  webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Recherche Web France Student.'),
+  canvas: z.enum(['auto', 'on', 'off']).optional().describe('Canvas/Artefacts live.'),
+  imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Génération d’images IA.'),
+  planB: z.boolean().optional().describe('Texte seul, session isolée sans accès au disque.'),
+  parts: z.array(z.string().min(3)).max(6).optional().describe('Blocs de texte sans accès au disque.'),
+  verbose: z.boolean().optional(),
+  attachScreenshot: z.boolean().optional().describe('Joint une capture d’écran Windows.'),
+  screenIndex: z.number().int().min(0).optional().describe('Index écran (0 = principal).'),
+  imagePaths: z.array(z.string()).max(6).optional().describe('Images locales à joindre.'),
+  liveComputerMode: z.boolean().optional().describe('Boucle Computer Use autonome.'),
+  maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Max étapes Computer Use (défaut 6).'),
+};
+// Existing clients still send advanced keys at the top level. Validate both forms.
+const flatDelegation = z.object({ ...delegationFields, ...advancedFields });
+
 server.registerTool('fs_delegate', {
   title: 'Déléguer à France Student [ATG]',
-  description: 'Délègue à France Student : avec workspaceRoot (acceptEdits/full), lit/écrit/teste sur disque (/undo) et renvoie la réponse complète et les actions effectuées. Routage : eco+standard (léger), auto+deep (GPT Sol backend / Claude Sonnet UI), quality+max (lourd).',
-  inputSchema: {
-    task: z.string().min(3).describe('Consigne claire (commandes /plan /patch /eco /max /opus /sonnet /gpt /astra acceptées).'),
-    workspaceRoot: z.string().optional().describe('Chemin absolu du workspace (active outils locaux selon permissionMode).'),
-    files: z.array(z.string()).optional().describe('Fichiers relatifs à joindre hors mode outils.'),
-    model: z.string().optional(),
-    approveModel: z.string().optional().describe('Modèle « À demander » approuvé par l’utilisateur.'),
-    priority: z.number().int().min(0).max(9).optional(),
-    contextMode: z.enum(['minimal', 'targeted', 'smart']).optional().describe('minimal recommandé.'),
-    parentJobId: z.string().optional().describe('Suite d’un job précédent.'),
-    executionMode: z.enum(['generate', 'apply', 'plan', 'patch', 'dry-run']).optional().describe('apply/generate (outils) ou plan/patch/dry-run (lecture seule).'),
-    permissionMode: z.enum(['plan', 'acceptEdits', 'full']).optional().describe('Surcharge : plan, acceptEdits (/undo) ou full (+ run_command).'),
-    reasoningEffort: z.enum(['auto', 'standard', 'deep', 'max']).optional().describe('auto (adaptatif), standard (simple), deep (code), max (complexe).'),
-    routingProfile: z.enum(['auto', 'eco', 'fast', 'quality', 'security', 'refactor']).optional().describe('auto (défaut), eco/fast (léger), quality/security/refactor (lourd).'),
-    webSearch: z.enum(['auto', 'on', 'off']).optional().describe('Recherche Web France Student.'),
-    canvas: z.enum(['auto', 'on', 'off']).optional().describe('Canvas/Artefacts live.'),
-    imageModel: z.string().trim().min(1).max(100).optional().describe('ID exact du générateur France Student, disponible via fs_catalog. Active la génération dans le flux chat FS et remplace la préférence pour cette demande.'),
-    imageGen: z.enum(['auto', 'on', 'off']).optional().describe('Génération d’images IA.'),
-    planB: z.boolean().optional().describe('Plan B (session isolée / parts).'),
-    parts: z.array(z.string().min(3)).max(6).optional().describe('Sous-tâches Plan B (2–6).'),
-    waitSeconds: z.number().min(0).max(130).optional().describe('Attente intégrée (défaut 110s, max 130s).'),
-    verbose: z.boolean().optional(),
-    attachScreenshot: z.boolean().optional().describe('Joint une capture d’écran Windows.'),
-    screenIndex: z.number().int().min(0).optional().describe('Index écran (0 = principal).'),
-    imagePaths: z.array(z.string()).max(6).optional().describe('Images locales à joindre.'),
-    liveComputerMode: z.boolean().optional().describe('Boucle Computer Use autonome.'),
-    maxComputerSteps: z.number().int().min(1).max(12).optional().describe('Max étapes Computer Use (défaut 6).'),
-  },
-}, delegateTask);
+  description: 'Confie une tâche à France Student. Indique task et workspaceRoot. Pour éditer sur disque, utilise executionMode=apply. Pour analyser, utilise plan. Pour reprendre, ajoute parentJobId. Les autres réglages sont facultatifs.',
+  inputSchema: z.looseObject({
+    ...delegationFields,
+    options: z.strictObject(advancedFields).optional().describe('Réglages avancés uniquement si nécessaire.'),
+  }),
+}, ({ options, ...args }) => delegateTask(flatDelegation.parse({ ...options, ...args })));
 
 async function delegateTask(a, { teamId, jobId } = {}) {
   if (a.imageModel && a.imageGen === 'off') throw new Error('Choisis un modèle d’image ou désactive la génération, selon la demande.');
@@ -1148,7 +1166,10 @@ async function delegateTask(a, { teamId, jobId } = {}) {
   if (!delegation.task && !a.parts?.length) throw new Error('Consigne vide après les commandes locales.');
   const stNow = loadState();
   const effPerm = delegation.permissionMode || (PERMISSION_MODES.includes(stNow.permissionMode) ? stNow.permissionMode : 'acceptEdits');
-  const writeRequested = isWriteRequested(effPerm, delegation.executionMode, stNow.useClientTools);
+  const textOnly = Boolean(a.planB || a.parts?.length);
+  if (textOnly && (a.executionMode === 'apply' || /^\/apply\b/i.test(delegation.rawTask))) throw new Error('Pour modifier les fichiers, retire planB et parts.');
+  if (textOnly && delegation.executionMode === 'apply') delegation.executionMode = 'generate';
+  const writeRequested = !textOnly && isWriteRequested(effPerm, delegation.executionMode, stNow.useClientTools);
   const target = resolveMcpWorkspace(a.workspaceRoot, stNow, { requireForWrite: writeRequested });
   if (target.explicit) {
     // Stockage explicite : le chemin devient le workspace confirmé (partagé avec le panneau via /api/state).

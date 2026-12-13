@@ -19,47 +19,9 @@ Write-Host "Node.js détecté : $nodeVer" -ForegroundColor Green
 # 2. Chemins source & destination (100 % portables, aucun nom d'utilisateur en dur)
 $sourceDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $targetDir = Join-Path $env:USERPROFILE ".gemini\config\plugins\fs-atg"
-$mcpScriptPosix = ($targetDir -replace '\\', '/') + "/mcp_server.mjs"
 
-Write-Host "Dossier cible : $targetDir" -ForegroundColor Gray
-New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
-
-# 3. Copie des fichiers du plugin (sans écraser les données utilisateur .fsatg_* ni node_modules si déjà dans la cible)
-$sourceNorm = [System.IO.Path]::GetFullPath($sourceDir).TrimEnd('\')
-$targetNorm = [System.IO.Path]::GetFullPath($targetDir).TrimEnd('\')
-
-if ($sourceNorm -ine $targetNorm) {
-  Write-Host "Copie des fichiers du plugin..." -ForegroundColor Cyan
-  $excludeDirs = @('node_modules', '.git', 'tests')
-  Get-ChildItem -Path $sourceDir -Force | ForEach-Object {
-    $name = $_.Name
-    if ($name -like '.fsatg_*' -or $name -eq 'mcp_config.json' -or $excludeDirs -contains $name) {
-      return
-    }
-    $dest = Join-Path $targetDir $name
-    if ($_.PSIsContainer) {
-      Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
-    } else {
-      Copy-Item -Path $_.FullName -Destination $dest -Force
-    }
-  }
-}
-
-# 4. Génération automatique de mcp_config.json avec le chemin exact du PC courant
-$mcpConfigPath = Join-Path $targetDir "mcp_config.json"
-$mcpConfig = @{
-  mcpServers = @{
-    "fs-atg" = @{
-      command = "node"
-      args = @($mcpScriptPosix)
-      env = @{
-        FS_ATG_IDE = "antigravity"
-      }
-    }
-  }
-} | ConvertTo-Json -Depth 5
-Set-Content -Path $mcpConfigPath -Value $mcpConfig -Encoding UTF8
-Write-Host "mcp_config.json généré automatiquement : $mcpScriptPosix" -ForegroundColor Green
+& node (Join-Path $sourceDir 'install_files.mjs') $targetDir
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la copie ou de la vérification du plugin.' }
 
 # 5. Installation des dépendances npm (production uniquement)
 Write-Host "Installation des dépendances npm..." -ForegroundColor Cyan

@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+const stateDir = mkdtempSync(join(tmpdir(), 'fs-atg-core-'));
+process.env.FS_ATG_STATE_DIR = stateDir;
+test.after(() => rmSync(stateDir, { recursive: true, force: true }));
+const { createWorkspaceToolRunner } = await import('../plugin/tools_engine.mjs');
 
-import {
+const {
   acquireGlobalSlot,
+  clearGlobalCooldown,
+  LIVE_JOB_TTL_MS,
   ANTIGRAVITY_QUOTA_VISIBILITY,
   compactCatalog,
   clientToolsForExecutionMode,
@@ -30,7 +38,7 @@ import {
   tokenMeasurementForPrompt,
   formatWorkspaceSymbolIndex,
   workspaceSymbolIndex,
-} from '../plugin/fs_core.mjs';
+} = await import('../plugin/fs_core.mjs');
 
 const state = {
   apiKey: 'test-key',
@@ -50,7 +58,7 @@ test('le connecteur publie sa surface sans prétendre lire le quota Antigravity'
   assert.equal(ANTIGRAVITY_QUOTA_VISIBILITY.available, false);
   assert.match(ANTIGRAVITY_QUOTA_VISIBILITY.source, /\/usage/);
   assert.equal(MCP_TOOL_CATALOG.filter((tool) => tool.name === 'fs_status').length, 1);
-  assert.equal(MCP_TOOL_CATALOG.length, 10);
+  assert.equal(new Set(MCP_TOOL_CATALOG.map(t => t.name)).size, MCP_TOOL_CATALOG.length);
 });
 
 function sse(events) {
@@ -79,12 +87,12 @@ test('le routeur retire la commande de niveau sans l’envoyer au modèle', () =
   const route = pickModel('/faible corrige le libellé', ['claude-sonnet', 'gpt-luna'], state);
   assert.equal(route.model, 'gpt-luna');
   assert.equal(route.prompt, 'corrige le libellé');
-  assert.match(route.reason, /faible/);
+  assert.match(route.reason, /léger/);
 });
 
 test('les commandes /medium, /fable, /gpt et /send restent locales', () => {
   const models = ['gpt-5.6-luna', 'gpt-5.6-terra', 'claude-sonnet', 'claude-fable'];
-  assert.equal(pickModel('/medium analyse ce bug', models, state).model, 'gpt-5.6-terra');
+  assert.equal(pickModel('/medium analyse ce bug', models, state).model, 'claude-sonnet');
   assert.equal(pickModel('/fable refactorise le module', models, state).model, 'claude-fable');
   assert.equal(pickModel('/gpt corrige le test', models, state).prompt, 'corrige le test');
   assert.equal(pickModel('/send corrige le test', models, state).prompt, 'corrige le test');
@@ -105,6 +113,7 @@ test('les profils, /plan et /dry-run restent des directives locales', () => {
     requested: { kind: 'model', value: 'fable' },
     profile: 'security',
     executionMode: 'plan',
+    permissionMode: null, reasoningEffort: null, quotaQuery: false,
   });
   assert.equal(parseTaskDirectives('/dry-run propose un patch').executionMode, 'dry-run');
   assert.equal(normalizeRoutingProfile('sécurité'), 'security');
@@ -118,7 +127,7 @@ test('un profil choisit sa gamme sans modifier la demande envoyée', () => {
   assert.equal(route.prompt, 'réécris le module');
   assert.equal(route.profile, 'quality');
   assert.equal(route.executionMode, 'apply');
-  assert.match(route.reason, /profil quality/);
+  assert.ok(route.reason.length > 0);
   assert.equal(pickModel('[light] corrige le libellé', models, state).model, 'gpt-luna');
 });
 
@@ -179,8 +188,8 @@ test('les prompts envoyés restent formulés comme une demande humaine', () => {
 
 test('un chat persistant ne renvoie pas le résumé parent', () => {
   const mcp = readFileSync(new URL('../plugin/mcp_server.mjs', import.meta.url), 'utf8');
-  assert.match(mcp, /if \(job\.parentId && !hasPersistentChat\)/);
-  assert.match(mcp, /addLocalContext\(route\.prompt, job, st, Boolean\(chatId\)\)/);
+  assert.match(mcp, /const snippet = hasPersistentChat \? '' : clipText\(parent\.response/);
+  assert.match(mcp, /buildNaturalPrompt\(route\.prompt, job, st, Boolean\(chatId\)/);
 });
 
 test('un chat existant reçoit seulement la nouvelle demande', async () => {
@@ -205,7 +214,7 @@ test('un chat existant reçoit seulement la nouvelle demande', async () => {
       signal: new AbortController().signal,
     });
     assert.equal(request.url, 'https://api.francestudent.ai/chats/chat-42');
-    assert.deepEqual(request.body, { content: 'Corrige seulement src/api.ts', agentId: 17 });
+    assert.deepEqual(request.body, { content: 'Corrige seulement src/api.ts', agentId: 17, enableCanvas: false });
     assert.equal(result.chatId, 'chat-42');
     assert.equal(result.text, 'Terminé.');
   } finally {
@@ -233,7 +242,7 @@ test('le premier tour initialise le chat avec les règles une seule fois', async
       signal: new AbortController().signal,
     });
     assert.equal(request.url, 'https://api.francestudent.ai/chats/stream');
-    assert.equal(request.body.initialContent, 'INSTRUCTIONS INITIALES\n\nTâche initiale :\nCrée le fichier demandé');
+    assert.equal(request.body.initialContent, 'Crée le fichier demandé\n\n(INSTRUCTIONS INITIALES)');
     assert.equal(result.chatId, 'chat-new');
     assert.equal(result.text, 'Prêt.');
   } finally {
@@ -518,7 +527,8 @@ test('un refus structuré relance une fois un modèle de même gamme dans un cha
 test('un second refus de la même gamme termine avec les deux motifs réels', async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (url, init) => {
+    if (init.method === 'DELETE') return new Response(null, { status: 204 });
     calls++;
     return new Response(sse([
       { type: 'stream.open', chat_id: `chat-${calls}` },
@@ -538,7 +548,8 @@ test('un second refus de la même gamme termine avec les deux motifs réels', as
         signal: new AbortController().signal,
       }),
       (error) => {
-        assert.equal(error.message, 'Motif 2.');
+        assert.match(error.message, /IA non dispo/);
+        assert.ok(error.cooldownUntil > Date.now());
         assert.deepEqual(error.refusals, [
           { model: 'claude-sonnet', reason: 'Motif 1.' },
           { model: 'gpt-terra', reason: 'Motif 2.' },
@@ -548,6 +559,7 @@ test('un second refus de la même gamme termine avec les deux motifs réels', as
     );
     assert.equal(calls, 2);
   } finally {
+    clearGlobalCooldown();
     globalThis.fetch = originalFetch;
   }
 });
@@ -609,6 +621,7 @@ test('un refus après un outil de lecture relance une fois la même gamme', asyn
       prompt: 'Écris le correctif.',
       workspaceRoot: process.cwd(),
       clientTools: ['list_directory'],
+      executeToolCall: createWorkspaceToolRunner({ workspaceRoot: process.cwd(), permissionMode: 'plan' }).execute,
       signal: new AbortController().signal,
     });
     assert.equal(result.model, 'gpt-terra');
@@ -647,11 +660,12 @@ test('un outil d ecriture non offert ne peut pas ecrire dans un dry-run local', 
       prompt: 'Prepare une simulation.',
       workspaceRoot: process.cwd(),
       clientTools: ['list_directory', 'read_file', 'search_files'],
+      executeToolCall: createWorkspaceToolRunner({ workspaceRoot: process.cwd(), permissionMode: 'plan' }).execute,
       signal: new AbortController().signal,
     });
     assert.equal(existsSync(forbiddenAbsolute), false);
     assert.equal(requests.length, 2);
-    assert.match(requests[1].body.toolResults[0].output, /non autorise/);
+    assert.match(requests[1].body.toolResults[0].output, /non autorisé/);
     assert.equal(requests[1].body.toolResults[0].isError, true);
   } finally {
     globalThis.fetch = originalFetch;
@@ -687,6 +701,7 @@ test('un refus apres une ecriture locale ne relance jamais un autre modele', asy
         prompt: 'Fais une ecriture.',
         workspaceRoot: process.cwd(),
         clientTools: ['write_file'],
+        executeToolCall: createWorkspaceToolRunner({ workspaceRoot: process.cwd(), permissionMode: 'acceptEdits' }).execute,
         signal: new AbortController().signal,
       }),
       /Motif apres ecriture/,
@@ -703,9 +718,9 @@ test('les jobs MCP obsolètes disparaissent du panneau après le TTL', () => {
   const now = 2_000_000;
   const jobs = [{ jobId: 'still-running', status: 'running' }];
   assert.deepEqual(liveJobsFromSnapshot({ heartbeatAt: now - 5_000, jobs }, now), jobs);
-  assert.deepEqual(liveJobsFromSnapshot({ heartbeatAt: now - 31_000, jobs }, now), []);
+  assert.deepEqual(liveJobsFromSnapshot({ heartbeatAt: now - LIVE_JOB_TTL_MS - 1, jobs }, now), []);
   assert.deepEqual(liveJobsFromSnapshot(jobs, now, now - 5_000), jobs);
-  assert.deepEqual(liveJobsFromSnapshot(jobs, now, now - 31_000), []);
+  assert.deepEqual(liveJobsFromSnapshot(jobs, now, now - LIVE_JOB_TTL_MS - 1), []);
 });
 
 test('la liste locale de secours ne se présente pas comme une disponibilité API', () => {

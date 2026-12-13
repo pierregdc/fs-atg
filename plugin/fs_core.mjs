@@ -404,6 +404,8 @@ function pickTierCandidate(pool, tier, state, metaMap = null, {
 // Shared, inspectable connector metadata. It is never account or quota data.
 export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_delegate', label: 'Déléguer (Smart Routing + Web/Canvas)', writesWorkspace: true },
+  { name: 'fs_schedule', label: 'Tâches différées', writesWorkspace: true },
+  { name: 'fs_team', label: 'Équipe en lecture seule', writesWorkspace: false },
   { name: 'fs_job_status', label: 'Suivi', writesWorkspace: false },
   { name: 'fs_undo', label: 'Annuler (/undo)', writesWorkspace: true },
   { name: 'fs_memory', label: 'Mémoire projet', writesWorkspace: false },
@@ -1247,31 +1249,21 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null, quota
     : (st.permissionMode || 'acceptEdits');
   const strategy = normalizeQuotaStrategy(quotaStrategy ?? st.quotaStrategy, 'fs_priority');
   const writesDirectly = effectivePerm === 'acceptEdits' || effectivePerm === 'full';
-  const waitSec = strategy === 'fs_only' ? 180 : 120;
-  const strategyLine = strategy === 'fs_only'
-    ? 'STRATÉGIE QUOTA (`fs_only` — FS seul / AG minimal) : délègue **SYSTÉMATIQUEMENT** toute demande à un **SEUL** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=180`). N’utilise **JAMAIS** de lecture/édition/commande native avant ou après, et réponds en 1–3 lignes depuis le bilan compact (`filesWritten`, `commandsRun`).'
-    : (strategy === 'balanced'
-      ? 'STRATÉGIE QUOTA (`balanced` — Mix FS + AG) : gère en natif les micro-retouches (≤ 20 lignes) et lectures rapides ; délègue via un **SEUL** `fs_delegate` (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) les créations, refactors, debugs multi-fichiers et analyses longues.'
-      : `PRIORITÉ ABSOLUE — Mode Automatique (\`${effectivePerm}\` · \`fs_priority\`) : pour toute création/édition, refactor, debug, exploration, plan${effectivePerm === 'full' ? ', tests/commandes' : ''} ou analyse technique, appelle **EN PREMIER** un **SEUL** \`fs_delegate\` par demande utilisateur (\`workspaceRoot\`, \`contextMode="minimal"\`, \`waitSeconds=${waitSec}\`) — ne découpe jamais une demande en plusieurs appels \`fs_delegate\` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec \`/undo\` et renvoie un bilan compact (\`filesWritten\`, \`commandsRun\`). Ne relis/réédite pas après \`status:"done"\`.`);
-  const header = auto
-    ? (writesDirectly
-      ? strategyLine
-      : 'PRIORITÉ ABSOLUE — Mode Automatique (`plan`, lecture seule) : appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`, `executionMode="patch"` ou `"plan"`) sans lire en natif avant, puis applique uniquement les courts extraits retournés.')
-    : 'Mode Manuel : n’appelle `fs_*` que si l’utilisateur mentionne France Student, `@[plugin:fs-atg]` ou `/fs /plan /patch /undo /remember /quota /canvas /web`, ou si l’agent `france-student` est actif.';
-  const exceptionsLine = strategy === 'fs_only'
-    ? '- **Exceptions natives** : uniquement `search_web` ou `browser` si indispensable (aucune lecture/édition de code en natif).'
-    : (strategy === 'balanced'
-      ? '- **Répartition Mix** : natif autorisé pour réponses courtes, questions simples et retouches ≤ 20 lignes ; `fs_delegate` pour le reste.'
-      : '- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.');
+  const scope = strategy === 'balanced'
+    ? 'Garde les lectures rapides et petites retouches en natif. Délègue les autres travaux techniques.'
+    : strategy === 'fs_only' ? 'Confie toutes les demandes à France Student.' : 'Privilégie France Student pour les tâches techniques.';
   const content = [
     '# France Student [ATG]',
     '',
-    header,
-    '',
-    '- **Routage par raisonnement** : `max` → meilleur modèle par catégorie (`claude-opus-5-5` code/archi/UI/texte, `gpt-6.2-astra` backend/web/API/maths/vision, `gpt-image-2.6-sunburst` images) ; `deep` → meilleur équilibré (`claude-sonnet-5-5` / `gpt-6.2-sol` / `gpt-6.1-terra`, `gpt-image-2.6-flare`) ; `standard` → léger/éco (`gpt-6-luna` / `claude-haiku-5-5` / Mistral 0%) ; `auto` → adaptatif selon complexité.',
-    exceptionsLine,
-    '- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.',
-    `- **Commandes & outils** : \`/fs /plan /patch /undo /remember /quota /canvas /web\` (détails dans les skills). Outils locaux : \`fs_fetch\`, \`fs_doc_read\`, \`fs_git\`, \`fs_media\`, \`fs_computer\` (écran défaut ${Number(st.selectedScreenIndex ?? 0)} ; Vision Live via \`attachScreenshot:true, liveComputerMode:true\`${st.liveComputerMode ? ', actif' : ''}).`,
+    auto ? `Mode Automatique (${strategy}, ${effectivePerm}). ${scope}`
+      : 'Mode Manuel. Délègue seulement sur demande explicite, commande FS ou activation de l’agent france-student.',
+    '- Si le chemin est inconnu, fais un repérage rapide en lecture seule. Lance un SEUL `fs_delegate` avec `task` et le dossier absolu `workspaceRoot`. Ajoute `files` si les chemins relatifs sont connus.',
+    writesDirectly ? '- Pour modifier le projet, choisis `executionMode="apply"`. Vérifie `filesWritten` et `commandsRun` avant d’annoncer un résultat. Respecte les permissions du projet.'
+      : '- Lecture seule. Choisis `executionMode="plan"` ou `"patch"`. N’applique aucune modification.',
+    '- Si le travail continue, attends via `fs_job_status` avec `jobId` et `waitSeconds=120`. Ne duplique pas une tâche active.',
+    '- Si la limite est atteinte, reprends avec `parentJobId` et `nextHint`. Réserve `options.planB` et `options.parts` aux réponses textuelles sans accès au disque.',
+    '- Respecte les modèles autorisés, la réserve et le routage automatique. À budget nul, utilise uniquement le hors-quota. Pour `needs_approval`, demande l’accord avant `approveModel`. Si le service est indisponible, signale-le et évite les appels en boucle.',
+    '- Commandes disponibles : /fs /plan /patch /undo /remember /quota /canvas /web.',
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
@@ -3040,7 +3032,7 @@ export function analyzeTaskIntent(prompt, {
 
   const enableWebSearch = wsMode === 'on' ? true : (wsMode === 'off' ? false : isWebResearch);
   const isPureWebLookup = isWebResearch && !isCanvasArtifact && !isCoding;
-  const canUseCanvas = explicitCanvas || (!hasWorkspaceWrite && !isSimpleText && !isCodeSearch && !isDocTarget && executionMode !== 'patch' && executionMode !== 'plan' && !isPureWebLookup);
+  const canUseCanvas = explicitCanvas || (!(workspaceRoot && useClientTools) && !hasWorkspaceWrite && !isSimpleText && !isCodeSearch && !isDocTarget && executionMode !== 'patch' && executionMode !== 'plan' && !isPureWebLookup);
   const enableCanvas = cvMode === 'off'
     ? false
     : (cvMode === 'on' ? canUseCanvas : Boolean(isCanvasArtifact && canUseCanvas));
@@ -3086,7 +3078,7 @@ export function analyzeTaskIntent(prompt, {
     preferredProvider = isShortTargetedDoc ? 'openai' : 'anthropic';
     preferredPatterns = isShortTargetedDoc ? ['luna', 'haiku'] : ['sonnet', 'sol', 'terra'];
     rationale = isShortTargetedDoc ? 'doc/typo/README ciblée → modèle léger' : 'rédaction / documentation → Claude équilibré';
-  } else if (isCodeSearch && !isHeavyCode && (!hasWorkspaceWrite || executionMode === 'plan' || !hasWriteAction)) {
+  } else if (isCodeSearch && !isWebResearch && !isHeavyCode && (!hasWorkspaceWrite || executionMode === 'plan' || !hasWriteAction)) {
     category = 'code_search';
     intent = 'code_search';
     recommendedTier = 'light';
@@ -4303,6 +4295,9 @@ export async function streamGeneration({
     let combinedText = '';
     let aggregateUsage = null;
     let toolTurns = 0;
+    const filesRead = new Set();
+    let lastRead = '';
+    let edited = false;
     const webSearchSources = [];
     const webSearchQueries = [];
     const generatedImages = [];
@@ -4355,11 +4350,10 @@ export async function streamGeneration({
       const totT = tu.totalTokenCount ?? tu.total_tokens;
       const reasT = tu.reasoningTokenCount ?? tu.reasoning_tokens;
       if (inT == null && outT == null && totT == null) return;
-      aggregateUsage ??= { input_tokens: 0, output_tokens: 0, total_tokens: 0, reasoning_tokens: 0 };
-      if (typeof inT === 'number') aggregateUsage.input_tokens += inT;
-      if (typeof outT === 'number') aggregateUsage.output_tokens += outT;
-      if (typeof totT === 'number') aggregateUsage.total_tokens += totT;
-      if (typeof reasT === 'number') aggregateUsage.reasoning_tokens += reasT;
+      aggregateUsage ??= {};
+      for (const [key, count] of Object.entries({ input_tokens: inT, output_tokens: outT, total_tokens: totT, reasoning_tokens: reasT })) {
+        if (typeof count === 'number') aggregateUsage[key] = (aggregateUsage[key] ?? 0) + count;
+      }
     };
 
     const consumeTurn = async (res, turn = { text: '', toolCalls: [] }, allowResume = true) => {
@@ -4587,7 +4581,7 @@ export async function streamGeneration({
     const initialContent = cleanInstr ? `${prompt}\n\n(${cleanInstr})` : prompt;
     const firstPayload = continuing
       ? {
-        content: prompt,
+        content: toolsList.length ? initialContent : prompt,
         agentId: id,
         enableCanvas: effectiveCanvas,
         ...(effectiveWebSearch !== undefined ? { enableWebSearch: effectiveWebSearch } : {}),
@@ -4634,7 +4628,16 @@ export async function streamGeneration({
         if (effectiveSignal.aborted) break;
         onToolCall?.({ turn: toolTurns, name: call.name, args: call.arguments });
         refreshTimeout();
-        const result = await executeToolCall(call);
+        const result = toolsList.includes(call.name)
+          ? await executeToolCall(call)
+          : { output: `Outil non autorisé : ${call.name}`, isError: true };
+        if (!result?.isError && ['edit_file', 'write_file'].includes(call.name)) edited = true;
+        if (!result?.isError && call.name === 'read_file' && typeof call.arguments?.path === 'string') {
+          const path = call.arguments.path;
+          filesRead.add(path);
+          const line = Array.from(String(result?.output ?? '').matchAll(/^(\d+)\t/gm)).at(-1)?.[1];
+          if (line) lastRead = `${path}:${line}`;
+        }
         refreshTimeout();
         rawResults.push({
           callId: call.callId,
@@ -4661,6 +4664,9 @@ export async function streamGeneration({
         finalText = finalText.trim() ? `${finalText.trim()}\n\n${blocks.join('\n\n')}` : blocks.join('\n\n');
       }
     }
+    const budgetUsed = !returnToolCalls && toolTurns > 0 && toolTurns >= maxToolTurns;
+    const toolLimitReached = Boolean(budgetUsed && turn.toolCalls?.length);
+    const includeResume = toolLimitReached || (budgetUsed && toolsList.includes('edit_file') && !edited);
     const returnedToolCalls = returnToolCalls && Array.isArray(turn.toolCalls) ? turn.toolCalls : [];
     if (!toolTurns && !returnedToolCalls.length) {
       const refusal = refusalReasonFromText(finalText, { allowArtifacts: effectiveCanvas || canvasDocuments.length > 0 });
@@ -4673,6 +4679,10 @@ export async function streamGeneration({
       usage: aggregateUsage,
       written: [],
       toolTurns,
+      ...(includeResume ? {
+        toolLimitReached, filesRead: [...filesRead],
+        nextHint: [lastRead && `Dernière ligne lue : ${lastRead}.`, toolLimitReached ? `Action interrompue : ${turn.toolCalls[0].name}. Vérifier l’état du projet avant de reprendre.` : 'Budget utilisé sans écriture. Vérifier si une modification reste nécessaire.'].filter(Boolean).join(' '),
+      } : {}),
       chatId,
       webSearchSources,
       webSearchQueries,
@@ -4958,8 +4968,14 @@ export async function streamGenerationWithRefusalFallback({
     const t0 = Date.now();
     let firstTokenAt = null;
     let attemptCreatedChatId = null;
+    let performedAction = false;
     const attemptReq = {
       ...activeRequest,
+      executeToolCall: activeRequest.executeToolCall && (async call => {
+        const result = await activeRequest.executeToolCall(call);
+        if (!result?.isError && ['edit_file', 'write_file', 'run_command'].includes(call.name)) performedAction = true;
+        return result;
+      }),
       onText: (d) => { if (firstTokenAt === null) firstTokenAt = Date.now(); return baseOnText?.(d); },
       onChatId: (cid) => {
         if (cid && cid !== chatId) attemptCreatedChatId = cid;
@@ -5008,6 +5024,10 @@ export async function streamGenerationWithRefusalFallback({
       });
       return { ...result, model, refusals, attemptedModels: [...tried] };
     } catch (error) {
+      if (performedAction) {
+        error.noPlanB = true;
+        throw error;
+      }
       const orphanChatId = attemptCreatedChatId || (error?.chatId && error.chatId !== chatId ? error.chatId : null);
       if (orphanChatId) {
         await cleanupOrphanChat(orphanChatId, model);
@@ -5021,12 +5041,6 @@ export async function streamGenerationWithRefusalFallback({
       if (chatId && !activeRequest.signal?.aborted && /Unknown tool requested/i.test(msg)) {
         logEvent('warn', 'core', 'chat.reset_unknown_tool', `Historique chat incompatible avec ${model} ; réessai sur session neuve isolée.`, { model, chatId });
         chatId = undefined;
-        activeRequest = {
-          ...activeRequest,
-          clientTools: [],
-          executeToolCall: null,
-          ...(activeRequest.fallbackInstructions ? { instructions: activeRequest.fallbackInstructions } : {}),
-        };
         onRetry?.({ from: model, to: model, reason: 'Session réinitialisée (outil inconnu)', attempt: attemptNum });
         continue;
       }
@@ -5076,8 +5090,13 @@ export async function streamGenerationWithRefusalFallback({
         recordModelTelemetry(model, { ok: false, status: status || null, fallback: isUnavailableOr502, durationMs: Date.now() - t0 });
       }
 
+      const editing = activeRequest.clientTools?.includes('edit_file');
+      if (editing && error?.clientToolsAccountDisabled) {
+        error.noPlanB = true;
+        throw error;
+      }
       // Account lacks clientTools (or quota-exempt Mistral refuses clientTools): retry cleanly once in inline/patch mode without clientTools.
-      if (activeRequest.clientTools?.length && !activeRequest.signal?.aborted && (
+      if (!editing && activeRequest.clientTools?.length && !activeRequest.signal?.aborted && (
         error?.clientToolsAccountDisabled ||
         error?.clientToolsUnsupported ||
         (isQuotaExemptModel(model) && isRefusal)
@@ -5120,6 +5139,10 @@ export async function streamGenerationWithRefusalFallback({
       const capReached = tried.size >= fallbackCap && !(sawQuotaExhausted && nextRaw && isQuotaExemptModel(nextRaw));
       const next = capReached ? null : nextRaw;
       if (!next) {
+        if (editing && error?.clientToolsUnsupported) {
+          error.noPlanB = true;
+          throw error;
+        }
         if (activeRequest.clientTools?.length && (error?.clientToolsUnsupported || error?.clientToolsAccountDisabled)) {
           activeRequest = {
             ...activeRequest,
@@ -5154,6 +5177,7 @@ export async function streamGenerationWithRefusalFallback({
       logEvent('warn', 'core', 'stream.fallback', `Bascule ${model} → ${next} (essai ${tried.size + 1}/${maxAttempts}).`, { from: model, to: next, reason });
       onRetry?.({ from: model, to: next, reason, attempt: tried.size + 1 });
       if (activeRequest.clientTools?.length && !modelSupportsClientTools(next)) {
+        if (editing) throw error;
         activeRequest = {
           ...activeRequest,
           clientTools: [],

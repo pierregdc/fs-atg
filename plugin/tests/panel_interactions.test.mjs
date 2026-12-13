@@ -88,11 +88,13 @@ test('les réglages restent ordonnés et une erreur métier ne bloque pas la sui
 test('une actualisation tardive ne remplace jamais un état plus récent', async () => {
   const first = deferred();
   let count = 0;
+  const notice = {};
   const context = {
+    $: id => { assert.equal(id, 'serviceNotice'); return notice; },
     lastPollStarted: 0, lastPollApplied: 0, settingsSaveSeq: 0, settingsSaveInFlight: 0,
     S: {}, sliderWrites: new Map(), loadLocalPolicies: () => ({}), saveLocalPolicies() {},
     localPolicySyncedToServer: true, schedulePoll() {}, render() {}, stateLoad: 'loading',
-    api: () => ++count === 1 ? first.promise : Promise.resolve({ cutoff: 40 }),
+    api: () => ++count === 1 ? first.promise : Promise.resolve({ cutoff: 40, panelRevision: 2 }),
     renderOfflineState: () => assert.fail('hors ligne inattendu'),
   };
   const { poll } = handlers(['assertOk', 'poll'], context);
@@ -101,6 +103,7 @@ test('une actualisation tardive ne remplace jamais un état plus récent', async
   first.resolve({ cutoff: 10 });
   await late;
   assert.equal(context.S.cutoff, 40);
+  assert.equal(notice.hidden, true);
   assert.equal(context.stateLoad, 'ready');
 });
 
@@ -165,4 +168,14 @@ test('le mode sans animation et la préférence système bloquent les effets Jav
   animateFeedback(target, [], 200);
   assert.equal(starts, 2);
   assert.equal(cancels, 1);
+});
+
+test('le rapport copié contient la réponse complète et les actions, sans sortie de terminal', () => {
+  const { formatJobReport } = handlers(['formatJobReport']);
+  const response = 'Texte long '.repeat(400);
+  const report = formatJobReport({ response, filesWritten: [{ path: 'a.js' }], commandsRun: [{ command: 'node --test', exitCode: 0, output: 'secret' }] });
+  assert.ok(report.includes(response));
+  assert.match(report, /a\.js/);
+  assert.match(report, /node --test · code 0/);
+  assert.doesNotMatch(report, /secret/);
 });

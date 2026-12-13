@@ -45,7 +45,7 @@ const PROTECTED_TOP_ENTRIES = new Set([
 function isProtectedEntry(name) {
   if (!name) return true;
   if (PROTECTED_TOP_ENTRIES.has(name)) return true;
-  if (name.startsWith('.fsatg_')) return true;
+  if (/^(?:\.fsatg|\.env|mcp_config\.json(?:\.|$))/i.test(name)) return true;
   return false;
 }
 
@@ -93,7 +93,7 @@ export async function checkForGithubUpdate({ fetchImpl = fetch, force = false, p
   const localVersion = readLocalPluginVersion(pluginDir);
   const meta = readUpdateMeta(metaFile);
   const now = Date.now();
-  if (!force && meta.lastResult && now - Number(meta.lastCheckedAt || 0) < 2 * 60_000) {
+  if (!force && meta.lastResult?.localVersion === localVersion && compareSemver(meta.lastResult.remoteVersion, localVersion) >= 0 && now - Number(meta.lastCheckedAt || 0) < 2 * 60_000) {
     return { ...meta.lastResult, localVersion, cached: true };
   }
 
@@ -145,7 +145,7 @@ export async function checkForGithubUpdate({ fetchImpl = fetch, force = false, p
     const shortSha = remoteSha ? remoteSha.slice(0, 7) : null;
     const versionNewer = compareSemver(effectiveRemoteVersion, localVersion) > 0;
     const shaChanged = Boolean(remoteSha && meta.installedSha && remoteSha !== meta.installedSha);
-    const updateAvailable = versionNewer || shaChanged;
+    const updateAvailable = versionNewer || (shaChanged && !!remoteVersion && compareSemver(remoteVersion, localVersion) === 0);
 
     const result = {
       ok: true,
@@ -183,16 +183,16 @@ export async function checkForGithubUpdate({ fetchImpl = fetch, force = false, p
   }
 }
 
-function copyTreeFiltered(srcDir, dstDir, isRoot = true) {
+function copyTreeFiltered(srcDir, dstDir) {
   let copied = 0;
   mkdirSync(dstDir, { recursive: true });
   for (const entry of readdirSync(srcDir)) {
-    if (isRoot && isProtectedEntry(entry)) continue;
+    if (isProtectedEntry(entry)) continue;
     const srcPath = join(srcDir, entry);
     const dstPath = join(dstDir, entry);
     const st = statSync(srcPath);
     if (st.isDirectory()) {
-      copied += copyTreeFiltered(srcPath, dstPath, false);
+      copied += copyTreeFiltered(srcPath, dstPath);
     } else if (st.isFile()) {
       copyFileSync(srcPath, dstPath);
       copied++;
@@ -254,6 +254,9 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
         ? readFileSync(join(pluginDir, 'package.json'), 'utf-8')
         : '';
       const newPkgRaw = readFileSync(join(sourcePluginDir, 'package.json'), 'utf-8');
+      if (compareSemver(readLocalPluginVersion(sourcePluginDir), readLocalPluginVersion(pluginDir)) < 0) {
+        throw new Error('La version téléchargée est antérieure à la version installée.');
+      }
       const depsChanged = (() => {
         try {
           const a = JSON.stringify(JSON.parse(oldPkgRaw).dependencies || {});
@@ -264,7 +267,7 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
         }
       })();
 
-      const filesUpdated = copyTreeFiltered(sourcePluginDir, pluginDir, true);
+      const filesUpdated = copyTreeFiltered(sourcePluginDir, pluginDir);
 
       let npmInstalled = false;
       if (depsChanged || !existsSync(join(pluginDir, 'node_modules'))) {

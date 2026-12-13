@@ -114,8 +114,8 @@ test('pickModel retourne needsApproval + alternatives pour ask et débloque avec
     },
   });
 
-  // Quality/heavy choisit claude-opus-5-5 (prioritaire en heavy) -> demande confirmation
-  const res = pickModel('analyse architecture complète', AVAILABLE, st);
+  // Une sélection explicite doit respecter la politique ask.
+  const res = pickModel('analyse architecture complète', AVAILABLE, st, 'claude-opus-5-5');
   assert.equal(res.model, 'claude-opus-5-5');
   assert.equal(res.policy, 'ask');
   assert.equal(res.needsApproval, true);
@@ -124,7 +124,7 @@ test('pickModel retourne needsApproval + alternatives pour ask et débloque avec
   assert.ok(!res.alternatives.includes('gpt-6.2-astra'));
 
   // Même modèle validé via approvedModel -> pas de re-demande
-  const approved = pickModel('analyse architecture complète', AVAILABLE, st, undefined, {
+  const approved = pickModel('analyse architecture complète', AVAILABLE, st, 'claude-opus-5-5', {
     approvedModel: 'claude-opus-5-5',
   });
   assert.equal(approved.model, 'claude-opus-5-5');
@@ -178,20 +178,20 @@ test('enrichModelsCatalog et groupModelsByTier renseignent policy et blocked', (
   assert.equal(gAstra.blocked, true);
 });
 
-test('pickModel distingue routingProfile auto, quality (Priorité Fort) et eco', () => {
-  const autoState = makeState({ routingProfile: 'auto' });
+test('pickModel adapte le modèle au travail même avec le profil quality', () => {
+  const autoState = makeState({ routingProfile: 'auto', reasoningEffort: 'auto' });
   const simpleAuto = pickModel('corrige typo readme', AVAILABLE, autoState);
   assert.equal(simpleAuto.profile, 'auto');
   assert.equal(simpleAuto.model, 'claude-haiku-5-5');
 
-  const complexAuto = pickModel('refactor architecture concurrency', AVAILABLE, autoState);
+  const complexAuto = pickModel('Refonte complète de l’architecture multi-fichiers avec audit de sécurité et migration des dépendances', AVAILABLE, autoState);
   assert.equal(complexAuto.profile, 'auto');
   assert.equal(complexAuto.model, 'claude-opus-5-5');
 
   const qualityState = makeState({ routingProfile: 'quality' });
   const simpleQuality = pickModel('corrige typo readme', AVAILABLE, qualityState);
   assert.equal(simpleQuality.profile, 'quality');
-  assert.equal(simpleQuality.model, 'claude-opus-5-5');
+  assert.equal(simpleQuality.model, 'claude-haiku-5-5');
 
   // /auto force la sélection heuristique même si le profil global est quality
   const overrideAuto = pickModel('/auto corrige typo readme', AVAILABLE, qualityState);

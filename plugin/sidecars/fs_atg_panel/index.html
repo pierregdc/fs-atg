@@ -320,7 +320,7 @@
     body[data-motion="lively"] .power-spec-chip:nth-child(3) { animation-delay: 70ms; }
     body[data-motion="lively"] .power-spec-chip:nth-child(n+4) { animation-delay: 105ms; }
     .power-spec-chip strong { font-weight: 600; color: var(--fs-fg); overflow: hidden; text-overflow: ellipsis; }
-    .power-spec-chip em { font-style: normal; color: var(--fs-faint); flex-shrink: 0; }
+    .power-spec-chip em { font-style: normal; color: var(--fs-muted); flex-shrink: 0; }
     .prov-dot { width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0; }
     .prov-dot.anthropic { background: #F59E0B; }
     .prov-dot.openai    { background: #38BDF8; }
@@ -2414,6 +2414,11 @@
     .hist-title button.hist-title-txt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; padding: 0; overflow-wrap: anywhere; }
     .hist-title button[aria-expanded="true"] { -webkit-line-clamp: unset; }
     .hist-row { align-items: flex-start; }
+    @media (max-width: 360px) {
+      .hist-row:has([data-copy-report]) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; }
+      .hist-row [data-copy-report] { grid-column: 2 / -1; grid-row: 2; justify-self: start; }
+      .hist-row:has([data-copy-report]) .hist-time { grid-column: 3; grid-row: 1; }
+    }
     .hist-time { color: var(--fs-muted); padding-top: 2px; }
     .workspace-activity .activity-fold > summary:focus-visible { outline-offset: -3px; }
     .workspace-activity .activity-fold > summary::after { content: ''; width: 6px; height: 6px; border: solid var(--fs-muted); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin-right: 4px; }
@@ -2520,9 +2525,16 @@
     }
     /* Local appearance preference. Keep dense lists opaque enough to read. */
     .switch input:focus-visible + .slider { outline: 2px solid var(--fs-accent-hover); outline-offset: 3px; }
+    body[data-glass-intensity="subtle"] {
+      --glass-blur: 10px; --glass-menu-blur: 14px; --glass-opacity: .72;
+    }
+    #glassStrength { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; background: var(--fs-recessed); border-radius: 11px; padding: 3px; }
+    #glassStrength label { place-items: center; min-height: 31px; border-radius: 8px; }
+    #glassStrength label:has(:checked) { background: var(--fs-thumb); box-shadow: inset 0 0 0 1px var(--fs-line); }
+    body:not(.ui-liquid-glass) #glassStrength { display: none; }
     body.ui-liquid-glass,
     body[data-theme].ui-liquid-glass {
-      --fs-card: rgba(var(--glass-panel, 18, 32, 60), 0.42);
+      --fs-card: rgba(var(--glass-panel, 18, 32, 60), var(--glass-opacity, .42));
       --fs-card-solid: rgba(var(--glass-panel, 18, 32, 60), 0.88);
       --fs-card-elev: rgba(var(--glass-panel, 22, 38, 70), 0.56);
       --fs-recessed: rgba(6, 10, 20, 0.34);
@@ -2535,8 +2547,8 @@
       background:
         linear-gradient(166deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.03) 30%, rgba(255, 255, 255, 0.005) 66%, rgba(255, 255, 255, 0.05) 100%),
         var(--fs-card);
-      backdrop-filter: blur(22px) saturate(170%) brightness(1.06);
-      -webkit-backdrop-filter: blur(22px) saturate(170%) brightness(1.06);
+      backdrop-filter: blur(var(--glass-blur, 22px)) saturate(170%) brightness(1.06);
+      -webkit-backdrop-filter: blur(var(--glass-blur, 22px)) saturate(170%) brightness(1.06);
       border-color: rgba(255, 255, 255, 0.18);
       border-top-color: rgba(255, 255, 255, 0.36);
       box-shadow:
@@ -2559,8 +2571,8 @@
       background:
         linear-gradient(168deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.05) 36%, rgba(255, 255, 255, 0.01) 68%, rgba(255, 255, 255, 0.07) 100%),
         rgba(var(--glass-panel, 18, 32, 60), 0.38) !important;
-      backdrop-filter: blur(28px) saturate(190%) brightness(1.12);
-      -webkit-backdrop-filter: blur(28px) saturate(190%) brightness(1.12);
+      backdrop-filter: blur(var(--glass-menu-blur, 28px)) saturate(190%) brightness(1.12);
+      -webkit-backdrop-filter: blur(var(--glass-menu-blur, 28px)) saturate(190%) brightness(1.12);
       border-color: rgba(255, 255, 255, 0.24);
       border-top-color: rgba(255, 255, 255, 0.44);
       box-shadow:
@@ -2599,6 +2611,7 @@
       background: rgba(255, 255, 255, 0.08);
     }
     @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+      #glassStrength { display: none; }
       body.ui-liquid-glass,
       body[data-theme].ui-liquid-glass { --fs-card: var(--fs-card-solid, #111318); --fs-card-elev: #1d2638; }
       .ui-liquid-glass :is(.card, .power-card, .model-card, .img-model-card, .hist-list, .panel-comparison, #mainTabs, .panel-command, .popover, .cmd-popover, .nav-pill-indicator) {
@@ -2926,6 +2939,10 @@
       <button class="btn ghost sm" id="clearCooldownBtn">Réessayer</button>
     </div>
 
+    <div id="serviceNotice" class="warnbox" role="status" hidden>
+      <div><div class="warn-title">Service du panneau à actualiser</div>
+      <div class="warn-sub">Redémarre Antigravity pour charger la nouvelle version du service.</div></div>
+    </div>
     <div id="updateBanner" class="warnbox" style="background:rgba(var(--fs-accent-rgb),0.10);border-color:rgba(var(--fs-accent-rgb),0.30)" hidden>
       <div class="warn-left">
         <div class="warn-ico" style="background:rgba(var(--fs-accent-rgb),0.18);color:var(--fs-accent-hover)">
@@ -3726,6 +3743,10 @@
             <span class="slider"></span>
           </span>
         </label>
+        <div class="look-options" id="glassStrength" role="radiogroup" aria-label="Intensité du mode Glass">
+          <label><input type="radio" name="glassIntensity" value="subtle">Subtil</label>
+          <label><input type="radio" name="glassIntensity" value="intense" checked>Intense</label>
+        </div>
         <div>
           <div class="motion-heading">
             <span id="motionLabel">Animations</span>
@@ -4539,7 +4560,7 @@
       const ct = res.headers?.get?.('content-type') || '';
       if (!ct.includes('application/json')) {
         if (res.status === 404) {
-          const error = new Error('Endpoint indisponible (recharge la fenêtre Antigravity pour redémarrer le panneau).');
+          const error = new Error('Ressource introuvable (HTTP 404).');
           error.code = 'PANEL_ENDPOINT_UNAVAILABLE';
           error.status = 404;
           throw error;
@@ -4569,6 +4590,15 @@
     }
 
     // Copie vérifiée : renvoie true seulement si le presse-papiers a vraiment reçu le texte.
+    function formatJobReport(job) {
+      const header = `# ${job.title || 'France Student'}\n\n- Modèle : \`${job.model || 'auto'}\`\n- Date : ${new Date(job.endedAt || job.createdAt || Date.now()).toLocaleString('fr-FR')}\n${job.chatId ? `- Discussion : https://ia.francestudent.org/chat/${job.chatId}\n` : ''}\n## Demande\n\n${job.task || ''}\n\n## Réponse\n\n${job.response || job.summary || ''}\n`;
+      const files = (job.filesWritten || []).map(f => `- ${f.path || f}${f.action ? ' · ' + f.action : ''}`);
+      const commands = (job.commandsRun || []).map(c => `- ${c.command} · code ${c.exitCode ?? 'inconnu'}`);
+      return [header, files.length && '## Fichiers modifiés\n\n' + files.join('\n'),
+        commands.length && '## Commandes\n\n' + commands.join('\n'),
+        job.error && '## Interruption\n\n' + job.error].filter(Boolean).join('\n\n');
+    }
+
     async function copyText(text) {
       const value = String(text ?? '');
       if (!value) return false;
@@ -4765,7 +4795,7 @@
         document.querySelectorAll('.panel-enter').forEach(el => el.classList.remove('panel-enter'));
       }
     }
-    for (const name of ['theme', 'motion']) {
+    for (const name of ['theme', 'motion', 'glassIntensity']) {
       const options = [...$('appearance').querySelectorAll('input[name="' + name + '"]')];
       const saved = panelRead(name, null);
       const selected = options.find(input => input.value === saved) || options.find(input => input.defaultChecked);
@@ -4781,7 +4811,7 @@
             previewMotion();
             return;
           }
-          const sample = input.closest('label').querySelector('.theme-preview');
+          const sample = name === 'glassIntensity' ? input.closest('label') : input.closest('label').querySelector('.theme-preview');
           const lively = document.body.dataset.motion === 'lively';
           animateFeedback(sample, [{ scale: '.95' }, { scale: lively ? '1.055' : '1.015' }, { scale: '1' }], lively ? 340 : 210);
         });
@@ -5090,8 +5120,12 @@
         activityNotice(id, 'Aucun dossier confirmé', 'Choisis le dossier à protéger.', {
           button: 'Choisir le dossier', action: () => openWsEditor(),
         });
-      } else if (error.code === 'PANEL_ENDPOINT_UNAVAILABLE' || error.status === 404 || error.code === 'WORKSPACE_MISSING_FIELD') {
-        activityNotice(id, 'Service à redémarrer', 'Quitte complètement Antigravity, puis rouvre-le pour charger le service mis à jour.', {
+      } else if (error.code === 'WORKSPACE_MISSING_FIELD') {
+        activityNotice(id, 'Dossier manquant', 'Confirme le dossier du projet pour continuer.', {
+          button: 'Choisir le dossier', action: () => openWsEditor(),
+        });
+      } else if (error.code === 'PANEL_ENDPOINT_UNAVAILABLE' || error.status === 404) {
+        activityNotice(id, 'Fonction indisponible', 'Le service ne trouve pas cette ressource (HTTP 404).', {
           tone: 'error', button: 'Réessayer', action: retry,
         });
       } else {
@@ -5682,7 +5716,8 @@
               <div class="hist-title"><button type="button" class="hist-title-txt" title="${title}" data-history-toggle="${esc(jId)}" aria-expanded="${open}">${title}</button></div>
               <div class="report-meta"><span class="st-badge ${esc(stInfo.key)}">${esc(stInfo.label)}</span>${badges ? `<span class="hist-badges">${badges}</span>` : ''}<div class="hist-sub${subClass}" title="${esc(sub)}">${esc(sub)}</div></div>
             </div>
-            ${codeExtract ? `<button type="button" class="undo-mini" data-copy-code="${esc(jId)}" title="Copier directement le code Canvas (${esc(codeExtract.kind)})">Copier le code</button>` : ''}
+            ${codeExtract && respText.length < 800 ? `<button type="button" class="undo-mini" data-copy-code="${esc(jId)}" title="Copier directement le code Canvas (${esc(codeExtract.kind)})">Copier le code</button>` : ''}
+            ${respText.length >= 800 ? `<button type="button" class="undo-mini" data-copy-report="${esc(jId)}">Copier le rapport</button>` : ''}
             <span class="hist-time">${fmtAgo(j.endedAt || j.startedAt || j.createdAt)}</span>
           </div>
           ${approvalHtml}
@@ -6653,6 +6688,7 @@
         const nextState = assertOk(await api('/api/state'), 'État du panneau indisponible');
         if (request < lastPollApplied || seq !== settingsSaveSeq) return;
         lastPollApplied = request;
+        $('serviceNotice').hidden = !(nextState.serviceStale || (nextState.panelRevision ?? 1) < 2);
         if (nextState?.uiMtime) {
           if (initialUiMtime === null) initialUiMtime = nextState.uiMtime;
           else if (nextState.uiMtime !== initialUiMtime) {
@@ -8867,6 +8903,17 @@
         }
         return;
       }
+      const reportButton = e.target.closest('[data-copy-report]');
+      if (reportButton) {
+        const job = (S.history || []).find(j => (j.jobId || j.id) === reportButton.dataset.copyReport);
+        const copied = job && await copyText(formatJobReport(job));
+        if (copied) {
+          reportButton.textContent = 'Copié ✓';
+          setTimeout(() => { reportButton.textContent = 'Copier le rapport'; }, 1800);
+        }
+        flash(copied ? 'Rapport copié' : 'Copie impossible', 'toast', !copied);
+        return;
+      }
       const copyRespBtn = e.target.closest('[data-copy-resp]');
       if (copyRespBtn) {
         const job = (S.history || []).find((h) => (h.jobId || h.id) === copyRespBtn.dataset.copyResp);
@@ -8929,7 +8976,7 @@
       if (exportBtn) {
         const job = (S.history || []).find((h) => (h.jobId || h.id) === exportBtn.dataset.exportMd);
         if (job) {
-          const md = `# ${job.title || 'France Student'}\n\n- Modèle : \`${job.model || 'auto'}\`\n- Date : ${new Date(job.endedAt || job.createdAt || Date.now()).toLocaleString('fr-FR')}\n${job.chatId ? `- Discussion : https://ia.francestudent.org/chat/${job.chatId}\n` : ''}\n## Demande\n\n${job.task || ''}\n\n## Réponse\n\n${job.response || job.summary || ''}\n`;
+          const md = formatJobReport(job);
           const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -9409,14 +9456,25 @@
       const info = resolvePowerStopTeam(lvl.idx);
       // Only rebuild specialist strip when stop / auto / team / image actually changes (never during drag frames!)
       const teamRow = $('powerTeamRow');
-      const teamSig = JSON.stringify([reserved, isAuto ? 'auto' : lvl.idx, pinnedId || '', info.team.map((t) => `${t.id}:${t.role}`), info.activeImgId || '', info.imgRole]);
+      const allowed = isAuto && !reserved && !pinnedId
+        ? new Set((S.modelCatalog || []).filter(m => policyOf(m) === 'allow').map(m => m.id)) : null;
+      const autoRun = allowed && [...(S.active || []), ...(S.history || [])].find(job =>
+        ['running', 'done'].includes(job.status) && !job.explicitModel && !job.requestedModel &&
+        allowed.has(job.model));
+      const teamSig = JSON.stringify([allowed?.size, autoRun?.model, autoRun?.status, reserved, isAuto ? 'auto' : lvl.idx, pinnedId || '', info.team.map((t) => `${t.id}:${t.role}`), info.activeImgId || '', info.imgRole]);
       if (teamRow && teamSig !== lastPowerTeamSig) {
         lastPowerTeamSig = teamSig;
         let chips;
         if (pinnedId) {
           chips = [`<span class="power-spec-chip"><span class="prov-dot ${providerClassOf(pinnedId)}"></span><strong>${esc(compactAiName(pinnedId))}</strong><em>· Forcé</em></span>`];
         } else if (isAuto) {
-          chips = [reserved ? '<span class="power-spec-chip">Réserve FS atteinte · hors-quota uniquement</span>' : '<span class="power-spec-chip">Sélection selon la tâche et le budget FS</span>'];
+          if (reserved) chips = ['<span class="power-spec-chip">Réserve atteinte · hors-quota uniquement</span>'];
+          else if (autoRun) chips = [`<span class="power-spec-chip"><span class="prov-dot ${providerClassOf(autoRun.model)}"></span><strong>${esc(compactAiName(autoRun.model))}</strong><em>· ${autoRun.status === 'running' ? 'En cours' : 'Dernier modèle'}</em></span>`];
+          else {
+            const count = allowed?.size ?? 0;
+            const label = count > 1 ? `${count} modèles disponibles` : count ? '1 modèle disponible' : 'Sélection selon la tâche et le budget';
+            chips = [`<span class="power-spec-chip">${label}</span>`];
+          }
         } else {
           chips = info.team.map((t) => `<span class="power-spec-chip" title="${esc(t.fullName)} → ${esc(t.role)}"><span class="prov-dot ${t.prov}"></span><strong>${esc(t.name)}</strong><em>· ${esc(t.role)}</em></span>`);
           if (info.activeImgId) {

@@ -77,6 +77,8 @@ test('extractSessionCookieFromCdpCookies gère simple, __Secure-, chunké .0/.1 
     { domain: '.francestudent.org', name: 'francestudent-device-id', value: 'dev-123' },
   ]);
   assert.deepEqual(simple, {
+    extraCookies: [],
+    chunks: [],
     sessionToken: 'sess-abc',
     cookieName: 'next-auth.session-token',
     deviceId: 'dev-123',
@@ -88,6 +90,8 @@ test('extractSessionCookieFromCdpCookies gère simple, __Secure-, chunké .0/.1 
     { domain: 'ia.francestudent.org', name: '__Secure-next-auth.session-token', value: 'sec' },
   ]);
   assert.deepEqual(secure, {
+    extraCookies: [{ name: 'next-auth.session-token', value: 'std' }],
+    chunks: [],
     sessionToken: 'sec',
     cookieName: '__Secure-next-auth.session-token',
     deviceId: null,
@@ -100,6 +104,11 @@ test('extractSessionCookieFromCdpCookies gère simple, __Secure-, chunké .0/.1 
     { domain: 'ia.francestudent.org', name: 'francestudent-device-id', value: 'dev-999' },
   ]);
   assert.deepEqual(chunked, {
+    extraCookies: [],
+    chunks: [
+      { name: '__Secure-next-auth.session-token.0', value: 'partA-' },
+      { name: '__Secure-next-auth.session-token.1', value: 'partB' },
+    ],
     sessionToken: 'partA-partB',
     cookieName: '__Secure-next-auth.session-token',
     deviceId: 'dev-999',

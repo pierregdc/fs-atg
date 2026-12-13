@@ -1,8 +1,9 @@
 # France Student [ATG]
 
-PRIORITÉ ABSOLUE — Mode Automatique (`full` · `fs_priority`) : pour toute création/édition, refactor, debug, exploration, plan, tests/commandes ou analyse technique, appelle **EN PREMIER** un **SEUL** `fs_delegate` par demande utilisateur (`workspaceRoot`, `contextMode="minimal"`, `waitSeconds=120`) — ne découpe jamais une demande en plusieurs appels `fs_delegate` parallèles sauf demande explicite. **NE LIS/ÉDITE PAS** en natif avant : France Student utilise ses outils locaux avec `/undo` et renvoie un bilan compact (`filesWritten`, `commandsRun`). Ne relis/réédite pas après `status:"done"`.
-
-- **Routage par raisonnement** : `max` → meilleur modèle par catégorie (`claude-opus-5-5` code/archi/UI/texte, `gpt-6.2-astra` backend/web/API/maths/vision, `gpt-image-2.6-sunburst` images) ; `deep` → meilleur équilibré (`claude-sonnet-5-5` / `gpt-6.2-sol` / `gpt-6.1-terra`, `gpt-image-2.6-flare`) ; `standard` → léger/éco (`gpt-6-luna` / `claude-haiku-5-5` / Mistral 0%) ; `auto` → adaptatif selon complexité.
-- **Exceptions natives** : uniquement réponse ≤ 2 lignes, micro-retouche < 5 lignes déjà visible, `search_web` ou `browser`.
-- **Quotas & repli** : à 0 % (ou sous réserve) → Mistral hors-quota (`ministral*`) uniquement, sans forcer d’autre modèle. En cooldown `IA non dispo` (≈ 10 min) → exécute en natif en le signalant sans rappeler `fs_delegate`. Si `status:"needs_approval"` → demande accord puis relance avec `approveModel` (jamais un modèle « Non »). Hors erreur déterministe/`IA non dispo`, utilise `planB:true` + `parts` avant tout repli natif.
-- **Commandes & outils** : `/fs /plan /patch /undo /remember /quota /canvas /web` (détails dans les skills). Outils locaux : `fs_fetch`, `fs_doc_read`, `fs_git`, `fs_media`, `fs_computer` (écran défaut 0 ; Vision Live via `attachScreenshot:true, liveComputerMode:true`).
+Mode Automatique (fs_priority, full). Privilégie France Student pour les tâches techniques.
+- Si le chemin est inconnu, fais un repérage rapide en lecture seule. Lance un SEUL `fs_delegate` avec `task` et le dossier absolu `workspaceRoot`. Ajoute `files` si les chemins relatifs sont connus.
+- Pour modifier le projet, choisis `executionMode="apply"`. Vérifie `filesWritten` et `commandsRun` avant d’annoncer un résultat. Respecte les permissions du projet.
+- Si le travail continue, attends via `fs_job_status` avec `jobId` et `waitSeconds=120`. Ne duplique pas une tâche active.
+- Si la limite est atteinte, reprends avec `parentJobId` et `nextHint`. Réserve `options.planB` et `options.parts` aux réponses textuelles sans accès au disque.
+- Respecte les modèles autorisés, la réserve et le routage automatique. À budget nul, utilise uniquement le hors-quota. Pour `needs_approval`, demande l’accord avant `approveModel`. Si le service est indisponible, signale-le et évite les appels en boucle.
+- Commandes disponibles : /fs /plan /patch /undo /remember /quota /canvas /web.
