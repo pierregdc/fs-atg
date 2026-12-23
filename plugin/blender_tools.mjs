@@ -6,8 +6,9 @@
  * - Fonctionne aussi en mode headless (`blender --background --python`) même si Blender est fermé.
  */
 import net from 'node:net';
+import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { promisify } from 'node:util';
@@ -32,20 +33,117 @@ const READ_ONLY_BLENDER_ACTIONS = new Set(['status', 'scene_info', 'object_info'
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 9876;
 
-/** Addon Blender autonome (Blender 3.x / 4.x / 5.x) ouvrant un pont TCP JSON local 127.0.0.1:9876. */
+function isTruthyEnv(value) {
+  const s = String(value || '').trim().toLowerCase();
+  return s === '1' || s === 'true' || s === 'yes';
+}
+
+/** Retourne le port TCP configuré pour le pont Blender (défaut 9876, surchargeable uniquement via FS_ATG_BLENDER_PORT). */
+export function getConfiguredBlenderPort() {
+  const raw = String(process.env.FS_ATG_BLENDER_PORT || '').trim();
+  if (!raw) return DEFAULT_PORT;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65535) {
+    throw new Error(`FS_ATG_BLENDER_PORT invalide ("${raw}") : un entier entre 1024 et 65535 est requis.`);
+  }
+  return parsed;
+}
+
+/**
+ * Valide que la cible TCP Blender est strictement sur loopback (127.0.0.1, ou ::1 uniquement si FS_ATG_BLENDER_ALLOW_IPV6=1)
+ * et utilise exclusivement le port configuré pour le pont Blender.
+ */
+export function validateBlenderEndpoint(host = DEFAULT_HOST, port = undefined) {
+  const allowIpv6 = isTruthyEnv(process.env.FS_ATG_BLENDER_ALLOW_IPV6);
+  const normalizedHost = (host === undefined || host === null || String(host).trim() === '')
+    ? DEFAULT_HOST
+    : String(host).trim();
+  const allowedHosts = allowIpv6 ? new Set([DEFAULT_HOST, '::1']) : new Set([DEFAULT_HOST]);
+  if (!allowedHosts.has(normalizedHost)) {
+    throw new Error(
+      `Hôte Blender non autorisé ("${normalizedHost}") : seul loopback 127.0.0.1${allowIpv6 ? ' (ou ::1)' : ''} est autorisé.`,
+    );
+  }
+  const configuredPort = getConfiguredBlenderPort();
+  const resolvedPort = (port === undefined || port === null || port === '')
+    ? configuredPort
+    : Number(port);
+  if (!Number.isInteger(resolvedPort) || resolvedPort !== configuredPort) {
+    throw new Error(
+      `Port Blender non autorisé ("${port}") : seul le port configuré (${configuredPort}, via FS_ATG_BLENDER_PORT) est autorisé.`,
+    );
+  }
+  return { host: normalizedHost, port: resolvedPort };
+}
+
+/** Chemin du fichier privé stockant le jeton partagé du pont Blender (mode 0600 sur POSIX, profil utilisateur sur Windows). */
+export function getBlenderTokenPath() {
+  const custom = String(process.env.FS_ATG_BLENDER_TOKEN_FILE || '').trim();
+  if (custom) return resolve(custom);
+  if (process.platform === 'win32') {
+    const base = process.env.LOCALAPPDATA || process.env.APPDATA || join(homedir(), 'AppData', 'Local');
+    return join(base, 'fs-atg', 'blender_bridge.token');
+  }
+  return join(homedir(), '.fs-atg', 'blender_bridge.token');
+}
+
+/** Lit le jeton partagé du pont Blender depuis FS_ATG_BLENDER_TOKEN ou le fichier privé utilisateur. */
+export function readBlenderToken() {
+  const envToken = String(process.env.FS_ATG_BLENDER_TOKEN || '').trim();
+  if (envToken) return envToken;
+  const tokenPath = getBlenderTokenPath();
+  if (!existsSync(tokenPath)) return '';
+  try {
+    return readFileSync(tokenPath, 'utf-8').trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Retourne le jeton partagé existant ou génère un nouveau jeton aléatoire 32 octets (hex) dans un fichier privé (0600). */
+export function getOrCreateBlenderToken() {
+  const envToken = String(process.env.FS_ATG_BLENDER_TOKEN || '').trim();
+  if (envToken) {
+    return { token: envToken, tokenPath: null, source: 'env' };
+  }
+  const tokenPath = getBlenderTokenPath();
+  if (existsSync(tokenPath)) {
+    try {
+      const existing = readFileSync(tokenPath, 'utf-8').trim();
+      if (existing) {
+        if (process.platform !== 'win32') {
+          try { chmodSync(tokenPath, 0o600); } catch { /* ignore */ }
+        }
+        return { token: existing, tokenPath, source: 'file' };
+      }
+    } catch { /* ignore and regenerate */ }
+  }
+  const token = randomBytes(32).toString('hex');
+  const dir = dirname(tokenPath);
+  mkdirSync(dir, process.platform !== 'win32' ? { recursive: true, mode: 0o700 } : { recursive: true });
+  writeFileSync(tokenPath, `${token}\n`, process.platform !== 'win32' ? { encoding: 'utf-8', mode: 0o600 } : 'utf-8');
+  if (process.platform !== 'win32') {
+    try { chmodSync(tokenPath, 0o600); } catch { /* ignore */ }
+  }
+  return { token, tokenPath, source: 'generated' };
+}
+
+/** Addon Blender autonome (Blender 3.x / 4.x / 5.x) ouvrant un pont TCP JSON local authentifié 127.0.0.1:9876. */
 export const BLENDER_ADDON_PYTHON = `bl_info = {
     "name": "France Student [ATG] MCP Bridge",
     "author": "France Student [ATG]",
-    "version": (1, 0, 0),
+    "version": (1, 1, 0),
     "blender": (3, 6, 0),
     "location": "View3D > Sidebar > France Student",
-    "description": "Pont TCP JSON local (127.0.0.1:9876) pour piloter Blender via MCP fs_blender",
+    "description": "Pont TCP JSON local authentifié (127.0.0.1:9876) pour piloter Blender via MCP fs_blender",
     "category": "Interface",
 }
 
 import bpy
+import hmac
 import io
 import json
+import os
 import queue
 import socket
 import threading
@@ -56,6 +154,38 @@ _server_sock = None
 _server_thread = None
 _running = False
 _cmd_queue = queue.Queue()
+_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
+
+def _get_bridge_port():
+    raw = os.environ.get("FS_ATG_BLENDER_PORT", "").strip()
+    if raw:
+        try:
+            p = int(raw)
+            if 1024 <= p <= 65535:
+                return p
+        except ValueError:
+            pass
+    return 9876
+
+def _get_token_file_path():
+    custom = os.environ.get("FS_ATG_BLENDER_TOKEN_FILE", "").strip()
+    if custom:
+        return custom
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, "fs-atg", "blender_bridge.token")
+    return os.path.join(os.path.expanduser("~"), ".fs-atg", "blender_bridge.token")
+
+def _load_bridge_token():
+    env_tok = os.environ.get("FS_ATG_BLENDER_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    path = _get_token_file_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 def _handle_command(cmd):
     ctype = cmd.get("type", "")
@@ -96,6 +226,8 @@ def _handle_command(cmd):
             info["polygons"] = len(o.data.polygons)
         return info
     if ctype == "execute_code":
+        if not _load_bridge_token():
+            raise PermissionError("execute_code bloqué : authentification du pont Blender non configurée.")
         code = params.get("code", "")
         buf = io.StringIO()
         ns = {"bpy": bpy, "result": None}
@@ -118,10 +250,16 @@ def _client_worker(conn):
     try:
         conn.settimeout(15.0)
         chunks = []
+        total = 0
+        cmd = None
         while True:
             data = conn.recv(65536)
             if not data:
                 break
+            total += len(data)
+            if total > _MAX_PAYLOAD_BYTES:
+                conn.sendall(json.dumps({"status": "error", "message": "Payload trop volumineux."}).encode("utf-8"))
+                return
             chunks.append(data)
             try:
                 cmd = json.loads(b"".join(chunks).decode("utf-8"))
@@ -130,7 +268,27 @@ def _client_worker(conn):
                 continue
         if not chunks:
             return
-        cmd = json.loads(b"".join(chunks).decode("utf-8"))
+        if cmd is None:
+            cmd = json.loads(b"".join(chunks).decode("utf-8"))
+        if not isinstance(cmd, dict):
+            conn.sendall(json.dumps({"status": "error", "message": "Payload JSON invalide."}).encode("utf-8"))
+            return
+        expected_token = _load_bridge_token()
+        if not expected_token:
+            conn.sendall(json.dumps({
+                "status": "error",
+                "code": "auth_unconfigured",
+                "message": "Authentification du pont Blender non configurée. Réexécute install_addon ou définis FS_ATG_BLENDER_TOKEN.",
+            }).encode("utf-8"))
+            return
+        provided_token = cmd.get("token")
+        if not isinstance(provided_token, str) or not provided_token or not hmac.compare_digest(provided_token, expected_token):
+            conn.sendall(json.dumps({
+                "status": "error",
+                "code": "unauthorized",
+                "message": "Jeton d'authentification manquant ou invalide pour le pont Blender.",
+            }).encode("utf-8"))
+            return
         res_q = queue.Queue()
         _cmd_queue.put((cmd, res_q))
         resp = res_q.get(timeout=120.0)
@@ -163,10 +321,12 @@ def _accept_loop(port):
         except OSError:
             break
 
-def start_bridge(port=9876):
+def start_bridge(port=None):
     global _running, _server_thread
     if _running:
         return
+    if port is None:
+        port = _get_bridge_port()
     _running = True
     _server_thread = threading.Thread(target=_accept_loop, args=(port,), daemon=True)
     _server_thread.start()
@@ -184,10 +344,11 @@ def stop_bridge():
 
 class FSATG_OT_StartBridge(bpy.types.Operator):
     bl_idname = "fsatg.start_bridge"
-    bl_label = "Démarrer le pont MCP (port 9876)"
+    bl_label = "Démarrer le pont MCP (local authentifié)"
     def execute(self, context):
-        start_bridge(9876)
-        self.report({"INFO"}, "Pont MCP France Student actif sur 127.0.0.1:9876")
+        port = _get_bridge_port()
+        start_bridge(port)
+        self.report({"INFO"}, f"Pont MCP France Student actif sur 127.0.0.1:{port}")
         return {"FINISHED"}
 
 class FSATG_OT_StopBridge(bpy.types.Operator):
@@ -207,7 +368,7 @@ class FSATG_PT_Panel(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         if _running:
-            layout.label(text="Pont MCP actif : 127.0.0.1:9876", icon="CHECKMARK")
+            layout.label(text=f"Pont MCP actif : 127.0.0.1:{_get_bridge_port()}", icon="CHECKMARK")
             layout.operator("fsatg.stop_bridge", icon="CANCEL")
         else:
             layout.label(text="Pont MCP arrêté", icon="RADIOBUT_OFF")
@@ -217,7 +378,7 @@ def register():
     bpy.utils.register_class(FSATG_OT_StartBridge)
     bpy.utils.register_class(FSATG_OT_StopBridge)
     bpy.utils.register_class(FSATG_PT_Panel)
-    start_bridge(9876)
+    start_bridge()
 
 def unregister():
     stop_bridge()
@@ -275,10 +436,11 @@ export function findBlenderExecutable() {
   return null;
 }
 
-/** Vérifie si le pont TCP Blender est joignable (timeout court 800 ms). */
-export function probeBlenderTcp(host = DEFAULT_HOST, port = DEFAULT_PORT, timeoutMs = 800) {
-  return new Promise((resolveProbe) => {
-    const sock = net.createConnection({ host, port });
+/** Vérifie si le pont TCP Blender local est joignable (timeout court 800 ms). */
+export async function probeBlenderTcp(host = DEFAULT_HOST, port = undefined, timeoutMs = 800) {
+  const endpoint = validateBlenderEndpoint(host, port);
+  return await new Promise((resolveProbe) => {
+    const sock = net.createConnection({ host: endpoint.host, port: endpoint.port });
     let settled = false;
     const done = (ok) => {
       if (settled) return;
@@ -293,10 +455,20 @@ export function probeBlenderTcp(host = DEFAULT_HOST, port = DEFAULT_PORT, timeou
   });
 }
 
-/** Envoie une commande JSON au pont TCP Blender (protocole compatible blender-mcp). */
-export function sendBlenderTcpCommand(type, params = {}, { host = DEFAULT_HOST, port = DEFAULT_PORT, timeoutMs = 30_000 } = {}) {
-  return new Promise((resolveCmd, rejectCmd) => {
-    const sock = net.createConnection({ host, port });
+/** Envoie une commande JSON authentifiée au pont TCP Blender local. */
+export async function sendBlenderTcpCommand(type, params = {}, { host = DEFAULT_HOST, port = undefined, timeoutMs = 30_000, token = undefined } = {}) {
+  const endpoint = validateBlenderEndpoint(host, port);
+  const allowLegacyUnauth = isTruthyEnv(process.env.FS_ATG_BLENDER_ALLOW_LEGACY_UNAUTH);
+  const resolvedToken = (typeof token === 'string' && token.trim()) ? token.trim() : readBlenderToken();
+  if (!resolvedToken && !allowLegacyUnauth) {
+    throw new Error(
+      'Jeton d’authentification du pont Blender introuvable. Réexécute action="install_addon" pour installer le pont authentifié (ou définis FS_ATG_BLENDER_TOKEN).',
+    );
+  }
+  const payload = resolvedToken ? { type, params, token: resolvedToken } : { type, params };
+
+  return await new Promise((resolveCmd, rejectCmd) => {
+    const sock = net.createConnection({ host: endpoint.host, port: endpoint.port });
     const chunks = [];
     let settled = false;
     const finish = (err, data) => {
@@ -308,7 +480,7 @@ export function sendBlenderTcpCommand(type, params = {}, { host = DEFAULT_HOST, 
     };
     sock.setTimeout(timeoutMs);
     sock.on('connect', () => {
-      sock.write(JSON.stringify({ type, params }));
+      sock.write(JSON.stringify(payload));
       sock.end();
     });
     sock.on('data', (chunk) => chunks.push(chunk));
@@ -318,15 +490,20 @@ export function sendBlenderTcpCommand(type, params = {}, { host = DEFAULT_HOST, 
       try {
         const parsed = JSON.parse(raw);
         if (parsed?.status === 'error') {
+          if (parsed.code === 'unauthorized' || parsed.code === 'auth_unconfigured') {
+            return finish(new Error(
+              `${parsed.message || 'Authentification du pont Blender refusée.'} Réexécute action="install_addon" et recharge l’addon dans Blender.`,
+            ));
+          }
           return finish(new Error(parsed.message || 'Erreur Blender'));
         }
         return finish(null, parsed?.result ?? parsed);
-      } catch (e) {
-        return finish(new Error(`Réponse JSON invalide de Blender : ${raw.slice(0, 200)}`));
+      } catch {
+        return finish(new Error('Réponse JSON invalide du pont TCP Blender.'));
       }
     });
-    sock.on('timeout', () => finish(new Error(`Délai dépassé (${timeoutMs} ms) sur le pont Blender ${host}:${port}.`)));
-    sock.on('error', (err) => finish(new Error(`Pont Blender inaccessible (${host}:${port}) : ${err.message}`)));
+    sock.on('timeout', () => finish(new Error(`Délai dépassé (${timeoutMs} ms) sur le pont Blender ${endpoint.host}:${endpoint.port}.`)));
+    sock.on('error', (err) => finish(new Error(`Pont Blender inaccessible (${endpoint.host}:${endpoint.port}) : ${err.message}`)));
   });
 }
 
@@ -427,6 +604,7 @@ result = {"object": obj.name, "material": mat.name, "metallic": ${metallic}, "ro
 export async function executeBlenderAction(params = {}, {
   permissionMode = 'acceptEdits',
   workspaceRoot = '',
+  allowExecutePython = false,
 } = {}) {
   const action = String(params?.action || 'status').trim().toLowerCase();
   if (!BLENDER_ACTIONS.includes(action)) {
@@ -436,8 +614,7 @@ export async function executeBlenderAction(params = {}, {
     throw new Error(`Action Blender "${action}" bloquée en mode Lecture seule (plan).`);
   }
 
-  const host = String(params.host || DEFAULT_HOST);
-  const port = Number(params.port || DEFAULT_PORT) || DEFAULT_PORT;
+  const { host, port } = validateBlenderEndpoint(params.host, params.port);
 
   if (action === 'status') {
     const blenderPath = findBlenderExecutable();
@@ -482,12 +659,15 @@ export async function executeBlenderAction(params = {}, {
     }
     mkdirSync(dirname(targetPath), { recursive: true });
     writeFileSync(targetPath, BLENDER_ADDON_PYTHON, 'utf-8');
+    const tokenInfo = getOrCreateBlenderToken();
     logEvent('info', 'blender', 'blender.install_addon', `Addon Blender écrit dans ${targetPath}.`);
     return {
       ok: true,
       action: 'install_addon',
       addonPath: targetPath,
-      instructions: 'Dans Blender : Édition → Préférences → Extensions / Add-ons → recherche "France Student [ATG] MCP Bridge" et coche la case (ou Installer depuis le disque).',
+      tokenPath: tokenInfo.tokenPath,
+      tokenSource: tokenInfo.source,
+      instructions: 'Dans Blender : Édition → Préférences → Extensions / Add-ons → recherche "France Student [ATG] MCP Bridge" et coche la case (ou Installer depuis le disque). Recharge l’addon si une ancienne version était active.',
     };
   }
 
@@ -524,6 +704,12 @@ print("FS_JSON:" + json.dumps({"name": o.name, "type": o.type, "location": [roun
   }
 
   if (action === 'execute_python') {
+    const execOptIn = Boolean(allowExecutePython || isTruthyEnv(process.env.FS_ATG_BLENDER_ALLOW_EXEC));
+    if (!execOptIn) {
+      throw new Error(
+        'Action "execute_python" désactivée par défaut pour des raisons de sécurité. Définis FS_ATG_BLENDER_ALLOW_EXEC=1 (ou active allowExecutePython) pour autoriser l’exécution de code Python arbitraire dans Blender.',
+      );
+    }
     const code = String(params.code || '').trim();
     if (!code) throw new Error('Paramètre "code" Python requis pour execute_python.');
     if (live && !blendFile) {

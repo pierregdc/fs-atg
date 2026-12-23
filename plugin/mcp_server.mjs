@@ -1780,8 +1780,7 @@ server.registerTool('fs_blender', {
     height: z.number().int().min(256).max(2160).optional().describe('Hauteur rendu PNG.'),
     samples: z.number().int().min(4).max(256).optional().describe('Nombre de samples Cycles.'),
     engine: z.enum(['EEVEE', 'CYCLES']).optional().describe('Moteur de rendu.'),
-    host: z.string().optional().describe('Hôte TCP Blender (défaut 127.0.0.1).'),
-    port: z.number().int().min(1024).max(65535).optional().describe('Port TCP Blender (défaut 9876).'),
+    host: z.literal('127.0.0.1').optional().describe('Hôte TCP Blender (strictement 127.0.0.1).'),
     workspaceRoot: z.string().optional().describe('Dossier racine pour chemins relatifs.'),
   },
 }, async (params) => {
@@ -1790,6 +1789,7 @@ server.registerTool('fs_blender', {
   const res = await executeBlenderAction(params, {
     permissionMode: st.permissionMode || 'acceptEdits',
     workspaceRoot: ws,
+    allowExecutePython: Boolean(st.blenderAllowExecutePython),
   });
   if ((params.action === 'viewport_screenshot' || params.action === 'render') && res?.base64) {
     const { base64, ...meta } = res;
