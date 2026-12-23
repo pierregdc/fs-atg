@@ -16,7 +16,44 @@ if (!fs.existsSync(SIDECAR_MAIN)) {
 const VIRTUAL_ID = 'virtual:fsatg-sidecar-sdk';
 
 const shimSource = `
+import crypto from 'node:crypto';
 import http from 'node:http';
+
+const SESSION_TOKEN = (() => {
+  const fromEnv = typeof process.env.FSATG_PANEL_TOKEN === 'string'
+    ? process.env.FSATG_PANEL_TOKEN.trim()
+    : '';
+  delete process.env.FSATG_PANEL_TOKEN;
+  return fromEnv || crypto.randomBytes(32).toString('hex');
+})();
+
+function extractRequestToken(req) {
+  const custom = req.headers['x-fsatg-token'];
+  if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string') {
+    const m = /^Bearer\\s+(.+)$/i.exec(auth.trim());
+    if (m && m[1].trim()) return m[1].trim();
+  }
+  return '';
+}
+
+function isValidToken(candidate, expected) {
+  if (typeof candidate !== 'string' || !candidate || !expected) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(payload));
+}
 
 export class Response {
   constructor(body, opts = {}) {
@@ -39,21 +76,57 @@ export class SidecarApp {
     const m = String(method || 'POST').toUpperCase();
     this.apis.set(m + ' ' + routePath, handler);
   }
+  allowedMethodsFor(pathname) {
+    const methods = new Set();
+    if (this.pages.has(pathname)) methods.add('GET');
+    for (const key of this.apis.keys()) {
+      const idx = key.indexOf(' ');
+      if (idx > 0 && key.slice(idx + 1) === pathname) {
+        methods.add(key.slice(0, idx));
+      }
+    }
+    return [...methods];
+  }
   run() {
+    let boundPort = Number(process.env.FSATG_PANEL_PORT || 0);
     const server = http.createServer(async (req, res) => {
       try {
-        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const addr = server.address();
+        const actualPort = typeof addr === 'object' && addr ? addr.port : boundPort;
+        const expectedHost = '127.0.0.1:' + actualPort;
+        const expectedOrigin = 'http://' + expectedHost;
+
+        const hostHeader = typeof req.headers.host === 'string'
+          ? req.headers.host.trim().toLowerCase()
+          : '';
+        if (!actualPort || hostHeader !== expectedHost) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: invalid Host header', code: 'FORBIDDEN_HOST' });
+          return;
+        }
+
+        if (req.headers.origin !== undefined) {
+          const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+          if (originHeader !== expectedOrigin) {
+            sendJson(res, 403, { ok: false, error: 'Forbidden: untrusted Origin', code: 'FORBIDDEN_ORIGIN' });
+            return;
+          }
+        }
+
+        const url = new URL(req.url || '/', expectedOrigin);
         const pathname = url.pathname;
         const method = (req.method || 'GET').toUpperCase();
 
-        // CORS for local webview embedding
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
         if (method === 'OPTIONS') {
-          res.writeHead(204);
-          res.end();
+          sendJson(res, 405, { ok: false, error: 'Method not allowed', code: 'METHOD_NOT_ALLOWED' });
           return;
+        }
+
+        if (pathname === '/api' || pathname.startsWith('/api/')) {
+          const token = extractRequestToken(req);
+          if (!isValidToken(token, SESSION_TOKEN)) {
+            sendJson(res, 401, { ok: false, error: 'Unauthorized', code: 'UNAUTHORIZED' });
+            return;
+          }
         }
 
         // Match pages (GET)
@@ -70,9 +143,9 @@ export class SidecarApp {
           return;
         }
 
-        // Match APIs (exact method, then fallback)
+        // Match APIs (exact method only — never cross-method fallback)
         const apiKey = method + ' ' + pathname;
-        const handler = this.apis.get(apiKey) || this.apis.get('POST ' + pathname) || this.apis.get('GET ' + pathname);
+        const handler = this.apis.get(apiKey);
         if (handler) {
           let data = {};
           if (method === 'GET') {
@@ -86,13 +159,22 @@ export class SidecarApp {
             }
           }
           const result = await handler(data);
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(result ?? null));
+          sendJson(res, 200, result ?? null);
           return;
         }
 
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Not found: ' + pathname }));
+        const allowed = this.allowedMethodsFor(pathname);
+        if (allowed.length > 0) {
+          sendJson(
+            res,
+            405,
+            { ok: false, error: 'Method not allowed: ' + method + ' ' + pathname, code: 'METHOD_NOT_ALLOWED' },
+            { Allow: allowed.join(', ') },
+          );
+          return;
+        }
+
+        sendJson(res, 404, { ok: false, error: 'Not found: ' + pathname, code: 'NOT_FOUND' });
       } catch (err) {
         const status = Number(err?.status) || 500;
         const payload = {
@@ -110,7 +192,7 @@ export class SidecarApp {
     const port = Number(process.env.FSATG_PANEL_PORT || 0);
     server.listen(port, '127.0.0.1', () => {
       const addr = server.address();
-      const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+      boundPort = typeof addr === 'object' && addr ? addr.port : port;
       process.stdout.write('FSATG_PANEL_URL=http://127.0.0.1:' + boundPort + '/\\n');
     });
 
