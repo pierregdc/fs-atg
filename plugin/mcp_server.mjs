@@ -1829,7 +1829,10 @@ server.registerTool('fs_mcp_hub', {
 }, async (params) => {
   const st = loadState();
   const ws = params.workspaceRoot || st.lastWorkspaceRoot || '';
-  const res = await executeMcpHubAction({ ...params, workspaceRoot: ws });
+  const res = await executeMcpHubAction(
+    { ...params, workspaceRoot: ws },
+    { permissionMode: st.permissionMode || 'acceptEdits' },
+  );
   return asCompactText(res);
 });
 

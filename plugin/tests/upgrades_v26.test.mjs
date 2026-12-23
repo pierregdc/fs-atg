@@ -683,3 +683,61 @@ test('le bilan distingue une vraie exécution des étapes de la checklist', asyn
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 });
+
+test('sécurité Hub MCP : permissionMode propagé, commandes stdio filtrées et URLs SSRF bloquées', async () => {
+  const { queryHttpMcpServer, queryStdioMcpServer } = await import('../mcp_hub.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'fs-atg-hub-v26-'));
+  const filePath = join(dir, 'mcp_hub.json');
+  try {
+    // 1. Les points d'entrée MCP et sidecar transmettent permissionMode à executeMcpHubAction
+    const mcpSrc = readFileSync(new URL('../mcp_server.mjs', import.meta.url), 'utf-8');
+    assert.match(mcpSrc, /executeMcpHubAction\([\s\S]{0,160}permissionMode:\s*st\.permissionMode/);
+    const panelSrc = readFileSync(new URL('../sidecars/fs_atg_panel/main.mjs', import.meta.url), 'utf-8');
+    assert.match(panelSrc, /\/api\/mcp-hub[\s\S]{0,260}permissionMode:\s*state\.permissionMode/);
+
+    // 2. Mode plan bloque configure, ping et blender
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'canary-stdio', transport: 'stdio', command: 'npx', args: ['-y', '@upstash/context7-mcp'] },
+        { filePath, permissionMode: 'plan' },
+      ),
+      /plan|Lecture seule/i,
+    );
+    await assert.rejects(
+      () => executeMcpHubAction({ action: 'ping', connectorId: 'blender' }, { filePath, permissionMode: 'plan' }),
+      /plan|Lecture seule/i,
+    );
+    await assert.rejects(
+      () => executeMcpHubAction({ action: 'blender', code: 'print(1)' }, { filePath, permissionMode: 'plan' }),
+      /plan|Lecture seule/i,
+    );
+
+    // 3. Commandes stdio non autorisées et flags eval bloqués
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'canary-stdio', transport: 'stdio', command: process.execPath, args: ['-e', '1'] },
+        { filePath, permissionMode: 'full' },
+      ),
+      /refusée|non autorisée|interdit/i,
+    );
+    await assert.rejects(
+      () => queryStdioMcpServer({ id: 'canary-stdio', command: 'npx', args: ['-y', '@upstash/context7-mcp', '-c', 'id'] }),
+      /interdit/i,
+    );
+
+    // 4. URLs loopback/privées rejetées (SSRF)
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'canary-http', transport: 'http', url: 'http://127.0.0.1:9999/internal-canary' },
+        { filePath, permissionMode: 'full' },
+      ),
+      /SSRF|bloqué/i,
+    );
+    await assert.rejects(
+      () => queryHttpMcpServer({ id: 'canary-http', url: 'http://169.254.169.254/latest/meta-data/' }),
+      /SSRF|bloqué/i,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

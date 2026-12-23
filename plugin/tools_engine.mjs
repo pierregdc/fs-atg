@@ -607,7 +607,7 @@ function findNodePackageCli(name) {
   return null;
 }
 
-function safeChildEnv() {
+export function safeChildEnv() {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^FS_/i.test(k) || SENSITIVE_ENV_RE.test(k) || /^FORCE_COLOR$/i.test(k)) continue;
