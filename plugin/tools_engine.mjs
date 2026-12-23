@@ -349,6 +349,55 @@ function undoFilePath(workspaceRoot) {
   return join(UNDO_DIR, `${workspaceHash(workspaceRoot)}.json`);
 }
 
+function undoSnapshotDir(workspaceRoot) {
+  return join(UNDO_DIR, workspaceHash(workspaceRoot));
+}
+
+function isSafeUndoId(id) {
+  return typeof id === 'string' && id.length > 0 && !/[\\/]/.test(id) && id !== '.' && id !== '..';
+}
+
+function undoSnapshotPath(workspaceRoot, id) {
+  return join(undoSnapshotDir(workspaceRoot), `${id}.snap`);
+}
+
+function toUndoMetadata(entry) {
+  return {
+    id: entry.id,
+    at: entry.at,
+    jobId: entry.jobId ?? null,
+    rel: entry.rel,
+    existedBefore: Boolean(entry.existedBefore),
+    newSummary: entry.newSummary || '',
+  };
+}
+
+function deleteUndoSnapshot(workspaceRoot, id) {
+  if (!isSafeUndoId(id)) return;
+  try {
+    unlinkSync(undoSnapshotPath(workspaceRoot, id));
+  } catch { /* ignore */ }
+}
+
+function readUndoSnapshot(workspaceRoot, entry) {
+  if (!entry.existedBefore) return { ok: true, content: '' };
+  if (typeof entry.previousContent === 'string') {
+    return { ok: true, content: entry.previousContent };
+  }
+  if (!isSafeUndoId(entry.id)) {
+    return { ok: false, message: `Contenu de sauvegarde introuvable : ${entry.id}.` };
+  }
+  const snapPath = undoSnapshotPath(workspaceRoot, entry.id);
+  if (!existsSync(snapPath)) {
+    return { ok: false, message: `Contenu de sauvegarde introuvable : ${entry.id}.` };
+  }
+  try {
+    return { ok: true, content: readFileSync(snapPath, 'utf-8') };
+  } catch {
+    return { ok: false, message: `Impossible de lire la sauvegarde : ${entry.id}.` };
+  }
+}
+
 function loadUndoStack(workspaceRoot) {
   try {
     const p = undoFilePath(workspaceRoot);
@@ -361,17 +410,30 @@ function loadUndoStack(workspaceRoot) {
 }
 
 function saveUndoStack(workspaceRoot, stack) {
+  const kept = stack.slice(0, MAX_UNDO_ENTRIES);
+  const evicted = stack.slice(MAX_UNDO_ENTRIES);
+  for (const item of kept) {
+    if (item && item.existedBefore && typeof item.previousContent === 'string' && isSafeUndoId(item.id)) {
+      writeAtomicUtf8(undoSnapshotPath(workspaceRoot, item.id), item.previousContent);
+    }
+  }
   const p = undoFilePath(workspaceRoot);
   mkdirSync(dirname(p), { recursive: true });
-  writeAtomicUtf8(p, JSON.stringify(stack.slice(0, MAX_UNDO_ENTRIES), null, 2));
+  writeAtomicUtf8(p, JSON.stringify(kept.map(toUndoMetadata)));
+  for (const item of evicted) {
+    if (item) deleteUndoSnapshot(workspaceRoot, item.id);
+  }
 }
 
 function pushUndoEntry(workspaceRoot, entry) {
   const prevBytes = entry.previousContent != null ? Buffer.byteLength(entry.previousContent, 'utf8') : 0;
   if (prevBytes > MAX_UNDO_SNAPSHOT_BYTES) return null;
   const id = randomUUID().slice(0, 8);
-  const fullEntry = { id, at: new Date().toISOString(), ...entry };
-  const stack = [fullEntry, ...loadUndoStack(workspaceRoot)].slice(0, MAX_UNDO_ENTRIES);
+  if (entry.existedBefore) {
+    writeAtomicUtf8(undoSnapshotPath(workspaceRoot, id), String(entry.previousContent ?? ''));
+  }
+  const metaEntry = toUndoMetadata({ id, at: new Date().toISOString(), ...entry });
+  const stack = [metaEntry, ...loadUndoStack(workspaceRoot)];
   saveUndoStack(workspaceRoot, stack);
   return id;
 }
@@ -416,8 +478,10 @@ export function getUndoDiff(workspaceRoot, undoId) {
   if (!workspaceRoot) throw new Error('workspaceRoot requis.');
   const entry = loadUndoStack(workspaceRoot).find((e) => e.id === undoId);
   if (!entry) return { ok: false, message: `Sauvegarde introuvable : ${undoId}.` };
+  const snap = readUndoSnapshot(workspaceRoot, entry);
+  if (!snap.ok) return { ok: false, message: snap.message };
   const { abs, rel } = resolveWorkspacePath(workspaceRoot, entry.rel);
-  const before = entry.existedBefore ? String(entry.previousContent ?? '') : '';
+  const before = entry.existedBefore ? snap.content : '';
   const after = existsSync(abs) ? readFileSync(abs, 'utf-8') : '';
   return { ok: true, id: entry.id, rel, existedBefore: Boolean(entry.existedBefore), ...diffTexts(before, after) };
 }
@@ -434,7 +498,9 @@ export function undoLastChange(workspaceRoot, undoId = null) {
   const { abs, rel } = resolveWorkspacePath(workspaceRoot, entry.rel);
   let action;
   if (entry.existedBefore) {
-    writeAtomicUtf8(abs, String(entry.previousContent ?? ''));
+    const snap = readUndoSnapshot(workspaceRoot, entry);
+    if (!snap.ok) return { ok: false, message: snap.message, remaining: stack.length };
+    writeAtomicUtf8(abs, snap.content);
     action = 'restored';
   } else {
     if (existsSync(abs)) unlinkSync(abs);
@@ -442,6 +508,7 @@ export function undoLastChange(workspaceRoot, undoId = null) {
   }
   stack.splice(idx, 1);
   saveUndoStack(workspaceRoot, stack);
+  deleteUndoSnapshot(workspaceRoot, entry.id);
   return {
     ok: true,
     undone: { id: entry.id, rel, action, at: entry.at },
