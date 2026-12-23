@@ -72,7 +72,7 @@ function buildMcp(orch: Orchestrator, quota: QuotaGuard): McpServer {
     title: 'Session France Student',
     description: 'Affiche, compacte ou renouvelle le chat direct persistant.',
     inputSchema: { action: z.enum(['status', 'compact', 'new']).default('status') },
-  }, async ({ action }) => asText(await orch.session(action)));
+  }, async ({ action }) => asText(await orch.session(action, true)));
 
   s.registerTool('fs_catalog', {
     title: 'Catalogue France Student',
