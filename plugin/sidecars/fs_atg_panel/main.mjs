@@ -1959,19 +1959,25 @@ app.api('/api/image-result', async (data) => {
 });
 
 app.api('/api/mcp-diagnostics', async (data) => {
-  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true });
+  state = loadState();
+  const permissionMode = state.permissionMode || 'acceptEdits';
+  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true }, { permissionMode });
   if (!data?.connectorId) {
     return { connectors: connectors.map(({ id, name }) => ({ id, name })) };
   }
   if (!connectors.some(({ id }) => id === data.connectorId)) {
     throw new ApiError(404, 'MCP_NOT_ENABLED', 'Ce connecteur MCP est indisponible ou désactivé.');
   }
-  return executeMcpHubAction({ action: 'ping', connectorId: data.connectorId });
+  return executeMcpHubAction({ action: 'ping', connectorId: data.connectorId }, { permissionMode });
 });
 
 app.api('/api/mcp-hub', async (data) => {
+  state = loadState();
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
-  return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
+  return await executeMcpHubAction(
+    { ...(data || {}), workspaceRoot: ws },
+    { permissionMode: state.permissionMode || 'acceptEdits' },
+  );
 });
 
 app.api('/api/chrome/status', async () => {

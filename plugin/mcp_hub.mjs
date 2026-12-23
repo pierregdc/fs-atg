@@ -23,6 +23,92 @@ export const MCP_HUB_ACTIONS = Object.freeze([
   'blender', 'roblox', 'deskdock',
 ]);
 import { logEvent } from './logger.mjs';
+import { safeChildEnv } from './tools_engine.mjs';
+import { validatePublicHttpUrl } from './web_fetch.mjs';
+
+const ALLOWED_STDIO_LAUNCHERS = new Set(['npx', 'uvx']);
+const BLOCKED_STDIO_TARGETS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'csh', 'fish',
+  'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe',
+  'node', 'node.exe', 'python', 'python3', 'python.exe', 'py',
+  'perl', 'ruby', 'php', 'bun', 'deno', 'curl', 'wget', 'nc', 'netcat', 'ncat',
+]);
+const FORBIDDEN_STDIO_FLAGS = new Set([
+  '-e', '-p', '-c', '--eval', '--print', '--call', '--command', '--shell', '--node-options',
+]);
+const FORBIDDEN_STDIO_FLAG_PREFIXES = [
+  '-e=', '-p=', '-c=', '--eval=', '--print=', '--call=', '--command=', '--shell=', '--node-options=',
+];
+const SAFE_PACKAGE_NAME_RE = /^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._@-]*$/i;
+const LAUNCHER_PRE_PACKAGE_FLAGS = new Set(['-y', '--yes', '-q', '--quiet', '--no-install', '--no']);
+
+const PLAN_BLOCKED_HUB_ACTIONS = new Set([
+  'configure', 'import_local', 'enable', 'disable',
+  'ping', 'tools', 'call', 'resources', 'read_resource', 'prompts',
+  'blender', 'roblox',
+  'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs',
+]);
+
+function resolveAllowedLocalHttpHosts(explicitHosts = []) {
+  const fromEnv = String(process.env.FS_ATG_MCP_ALLOW_LOCAL_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const fromOpt = (Array.isArray(explicitHosts) ? explicitHosts : [])
+    .map((h) => String(h || '').trim().toLowerCase())
+    .filter(Boolean);
+  return [...new Set([...fromEnv, ...fromOpt])];
+}
+
+export function validateStdioCommand(command, args = []) {
+  if (typeof command !== 'string' || !command.trim()) {
+    throw new Error('Commande MCP stdio invalide ou manquante.');
+  }
+  const cmd = command.trim();
+  if (/[/\\\s\0;&|`$<>()]/.test(cmd)) {
+    throw new Error(`Commande MCP stdio refusée (chemin arbitraire ou caractères interdits) : "${cmd}".`);
+  }
+  const base = cmd.toLowerCase();
+  if (!ALLOWED_STDIO_LAUNCHERS.has(base)) {
+    throw new Error(`Commande MCP stdio non autorisée : "${cmd}". Seuls les lanceurs approuvés (${[...ALLOWED_STDIO_LAUNCHERS].join(', ')}) sont autorisés.`);
+  }
+  if (!Array.isArray(args)) {
+    throw new Error('Arguments MCP stdio invalides : un tableau de chaînes est requis.');
+  }
+  const cleanArgs = [];
+  let targetPackage = null;
+  for (const raw of args) {
+    if (typeof raw !== 'string' || raw.includes('\0')) {
+      throw new Error('Argument MCP stdio invalide.');
+    }
+    const arg = raw.trim();
+    const lower = arg.toLowerCase();
+    if (FORBIDDEN_STDIO_FLAGS.has(lower) || FORBIDDEN_STDIO_FLAG_PREFIXES.some((p) => lower.startsWith(p))) {
+      throw new Error(`Flag MCP stdio interdit : "${arg}".`);
+    }
+    if (!targetPackage) {
+      if (LAUNCHER_PRE_PACKAGE_FLAGS.has(lower)) {
+        cleanArgs.push(arg);
+        continue;
+      }
+      if (arg.startsWith('-')) {
+        throw new Error(`Option de lanceur MCP stdio non autorisée avant le paquet : "${arg}".`);
+      }
+      if (/^(\/|\.\\|\.\.?\/|\\|file:|[a-z]:)/i.test(arg) || BLOCKED_STDIO_TARGETS.has(lower)) {
+        throw new Error(`Cible MCP stdio interdite (shell, interpréteur ou chemin local) : "${arg}".`);
+      }
+      if (!SAFE_PACKAGE_NAME_RE.test(arg)) {
+        throw new Error(`Nom de paquet MCP stdio invalide : "${arg}".`);
+      }
+      targetPackage = arg;
+    }
+    cleanArgs.push(arg);
+  }
+  if (!targetPackage) {
+    throw new Error(`Paquet MCP requis pour le lanceur "${base}".`);
+  }
+  return { command: base, args: cleanArgs };
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const MCP_HUB_CONFIG_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_mcp_hub.json');
@@ -1171,7 +1257,11 @@ export async function executeBlenderBridge({ code, port = 9876, timeoutMs = 10_0
   }
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(exe, ['--background', '--python-expr', pyCode], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(exe, ['--background', '--python-expr', pyCode], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: safeChildEnv(),
+      windowsHide: true,
+    });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error('Timeout Blender CLI.')); }, timeoutMs);
@@ -1245,9 +1335,11 @@ export async function executeRobloxBridge({ action = 'status', code = '', worksp
 /**
  * Calls a Streamable HTTP MCP server via JSON-RPC 2.0 (POST).
  */
-export async function queryHttpMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000 } = {}) {
+export async function queryHttpMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000, allowLocalHttpHosts = [] } = {}) {
   const url = String(connector.url || '').trim();
   if (!url) throw new Error(`URL MCP manquante pour ${connector.id}.`);
+  const allowLocalHosts = resolveAllowedLocalHttpHosts(allowLocalHttpHosts);
+  await validatePublicHttpUrl(url, { allowLocalHosts });
   const baseHeaders = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -1255,11 +1347,13 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
   };
 
   const rpcPost = async (payload, sessionId = null) => {
+    await validatePublicHttpUrl(url, { allowLocalHosts });
     const headers = sessionId ? { ...baseHeaders, 'Mcp-Session-Id': sessionId } : baseHeaders;
     const res = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
     const nextSession = res.headers.get('mcp-session-id') || sessionId;
@@ -1303,9 +1397,10 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
  * `resources/list`, `resources/read`, `prompts/list`).
  */
 export async function queryStdioMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000 } = {}) {
-  const cmd = process.platform === 'win32' && ['npx', 'uvx', 'npm'].includes(connector.command)
-    ? `${connector.command}.cmd`
-    : connector.command;
+  const validated = validateStdioCommand(connector.command, connector.args || []);
+  const cmd = process.platform === 'win32' && ['npx', 'uvx', 'npm'].includes(validated.command)
+    ? `${validated.command}.cmd`
+    : validated.command;
 
   const secretEnv = {};
   for (const key of connector.envKeys || []) {
@@ -1318,9 +1413,9 @@ export async function queryStdioMcpServer(connector, { method = 'tools/list', pa
   return await new Promise((resolve, reject) => {
     let child;
     try {
-      child = spawn(cmd, connector.args || [], {
+      child = spawn(cmd, validated.args, {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, ...secretEnv },
+        env: { ...safeChildEnv(), ...secretEnv },
         windowsHide: true,
       });
     } catch (err) {
@@ -1385,9 +1480,24 @@ export async function queryMcpServer(connector, opts = {}) {
   return await queryStdioMcpServer(connector, opts);
 }
 
-export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONFIG_PATH } = {}) {
-  const effectivePath = params?.configFilePath || filePath;
+export async function executeMcpHubAction(
+  params = {},
+  {
+    filePath = MCP_HUB_CONFIG_PATH,
+    permissionMode = 'acceptEdits',
+    approved = false,
+    allowLocalHttpHosts = [],
+  } = {},
+) {
+  const effectivePath = filePath;
   const action = String(params?.action || 'list').trim();
+  const effectivePermissionMode = String(permissionMode || 'acceptEdits').trim();
+  const isApprovedOrFull = effectivePermissionMode === 'full' || approved === true;
+
+  if (effectivePermissionMode === 'plan' && PLAN_BLOCKED_HUB_ACTIONS.has(action)) {
+    throw new Error(`Action MCP Hub "${action}" bloquée en mode Lecture seule (plan). Passe en mode Édition ou Complet.`);
+  }
+
   const connectors = allHubConnectors(effectivePath);
 
   if (action === 'status') {
@@ -1537,17 +1647,45 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
     const id = String(params.connectorId || params.id || '').trim().toLowerCase();
     if (!id) throw new Error('Paramètre "connectorId" requis pour configure.');
     const cfg = loadHubConfig(effectivePath);
+    const existingConnector = connectors.find((c) => c.id === id);
     const transport = ['stdio', 'http', 'sse'].includes(params.transport) ? params.transport : (params.url ? 'http' : 'stdio');
-    if (!connectors.some((c) => c.id === id)) {
+    const allowLocalHosts = resolveAllowedLocalHttpHosts(allowLocalHttpHosts);
+
+    if (params.url !== undefined && params.url !== null && String(params.url).trim() !== '') {
+      await validatePublicHttpUrl(String(params.url), { allowUnresolvedDns: true, allowLocalHosts });
+    } else if (!existingConnector && (transport === 'http' || transport === 'sse')) {
+      throw new Error(`Connecteur "${id}" inconnu : fournis "url" valide pour un transport ${transport}.`);
+    }
+
+    let validatedStdio = null;
+    const touchesStdio = transport === 'stdio' && (
+      !existingConnector
+      || params.command !== undefined
+      || params.args !== undefined
+    );
+    if (touchesStdio) {
+      const candidateCommand = params.command !== undefined ? params.command : existingConnector?.command;
+      const candidateArgs = Array.isArray(params.args)
+        ? params.args.map(String)
+        : (existingConnector?.args || []);
+      validatedStdio = validateStdioCommand(candidateCommand, candidateArgs);
+    } else if (params.command !== undefined && String(params.command).trim() !== '') {
+      validatedStdio = validateStdioCommand(
+        params.command,
+        Array.isArray(params.args) ? params.args.map(String) : (existingConnector?.args || []),
+      );
+    }
+
+    if (!existingConnector) {
       if (!params.command && !params.url) throw new Error(`Connecteur "${id}" inconnu : fournis "command" ou "url" pour ajouter un connecteur personnalisé.`);
       cfg.customConnectors.push({
         id,
         name: String(params.name || id),
         category: String(params.category || 'devops'),
         description: String(params.description || 'Connecteur MCP personnalisé.'),
-        command: params.command ? String(params.command) : '',
-        args: Array.isArray(params.args) ? params.args.map(String) : [],
-        url: params.url ? String(params.url) : null,
+        command: validatedStdio ? validatedStdio.command : '',
+        args: validatedStdio ? validatedStdio.args : [],
+        url: params.url ? String(params.url).trim() : null,
         headers: params.headers && typeof params.headers === 'object' ? params.headers : null,
         defaultPort: Number(params.port) || null,
         bridgeType: transport,
@@ -1555,9 +1693,9 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
       });
     }
     const ov = { ...(cfg.overrides[id] || {}) };
-    if (params.command) ov.command = String(params.command);
-    if (Array.isArray(params.args)) ov.args = params.args.map(String);
-    if (params.url) ov.url = String(params.url);
+    if (validatedStdio && params.command !== undefined) ov.command = validatedStdio.command;
+    if (validatedStdio && Array.isArray(params.args)) ov.args = validatedStdio.args;
+    if (params.url) ov.url = String(params.url).trim();
     if (params.transport) ov.transport = transport;
     if (params.headers && typeof params.headers === 'object') ov.headers = params.headers;
     if (params.port !== undefined) ov.port = Number(params.port) || null;
@@ -1605,10 +1743,16 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
   }
 
   if (action === 'blender') {
+    if (!isApprovedOrFull) {
+      throw new Error('Action MCP Hub "blender" nécessite le mode Complet (full) ou une approbation utilisateur explicite.');
+    }
     return await executeBlenderBridge({ code: params.code, port: params.port || 9876 });
   }
 
   if (action === 'roblox') {
+    if (!isApprovedOrFull) {
+      throw new Error('Action MCP Hub "roblox" nécessite le mode Complet (full) ou une approbation utilisateur explicite.');
+    }
     return await executeRobloxBridge({
       action: params.robloxAction || 'status',
       code: params.code || '',
@@ -1707,9 +1851,15 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
     const conn = connectors.find((c) => c.id === id);
     if (!conn) throw new Error(`Connecteur MCP inconnu : "${id}".`);
 
+    const isHttpConnector = Boolean(conn.url && (conn.transport === 'http' || conn.transport === 'sse'));
+    if (!isHttpConnector && !isApprovedOrFull) {
+      throw new Error(`Exécution MCP stdio ("${id}") nécessite le mode Complet (full) ou une approbation utilisateur explicite.`);
+    }
+    const queryOpts = { allowLocalHttpHosts };
+
     if (action === 'ping') {
       const t0 = Date.now();
-      await queryMcpServer(conn, { method: 'ping', params: {}, timeoutMs: 10_000 });
+      await queryMcpServer(conn, { ...queryOpts, method: 'ping', params: {}, timeoutMs: 10_000 });
       return { ok: true, action: 'ping', connectorId: id, transport: conn.transport, latencyMs: Date.now() - t0 };
     }
 
@@ -1719,7 +1869,7 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
       if (!params.forceRefresh && cached && (Date.now() - Number(cached.at || 0) < CACHE_TTL_MS)) {
         return { ok: true, connectorId: id, cached: true, tools: cached.tools || [] };
       }
-      const res = await queryMcpServer(conn, { method: 'tools/list', params: {} });
+      const res = await queryMcpServer(conn, { ...queryOpts, method: 'tools/list', params: {} });
       const tools = res?.tools || [];
       cache[id] = { at: Date.now(), tools };
       saveSchemaCache(cache);
@@ -1727,25 +1877,26 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
     }
 
     if (action === 'resources') {
-      const res = await queryMcpServer(conn, { method: 'resources/list', params: {} });
+      const res = await queryMcpServer(conn, { ...queryOpts, method: 'resources/list', params: {} });
       return { ok: true, connectorId: id, resources: res?.resources || [] };
     }
 
     if (action === 'read_resource') {
       const uri = String(params.uri || '').trim();
       if (!uri) throw new Error('Paramètre "uri" requis pour read_resource.');
-      const res = await queryMcpServer(conn, { method: 'resources/read', params: { uri } });
+      const res = await queryMcpServer(conn, { ...queryOpts, method: 'resources/read', params: { uri } });
       return { ok: true, connectorId: id, uri, contents: res?.contents || [] };
     }
 
     if (action === 'prompts') {
-      const res = await queryMcpServer(conn, { method: 'prompts/list', params: {} });
+      const res = await queryMcpServer(conn, { ...queryOpts, method: 'prompts/list', params: {} });
       return { ok: true, connectorId: id, prompts: res?.prompts || [] };
     }
 
     const toolName = String(params.toolName || '').trim();
     if (!toolName) throw new Error('Paramètre "toolName" requis pour call.');
     const res = await queryMcpServer(conn, {
+      ...queryOpts,
       method: 'tools/call',
       params: { name: toolName, arguments: params.toolArgs || {} },
     });

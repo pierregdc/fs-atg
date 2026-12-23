@@ -34,6 +34,9 @@ import {
   MCP_HUB_CATEGORIES,
   executeMcpHubAction,
   executeRobloxBridge,
+  queryHttpMcpServer,
+  queryStdioMcpServer,
+  validateStdioCommand,
 } from '../plugin/mcp_hub.mjs';
 import {
   executeArenaAction,
@@ -189,11 +192,12 @@ test('v2.4.0 / v2.6.0 : Hub MCP contient 68+ connecteurs (6 catégories, stdio/H
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configFilePath = join(dir, 'mcp_hub.json');
 
-  const games = await executeMcpHubAction({ action: 'list', category: '3d-games', configFilePath });
+  const hubOpts = { filePath: configFilePath };
+  const games = await executeMcpHubAction({ action: 'list', category: '3d-games' }, hubOpts);
   assert.equal(games.ok, true);
   assert.ok(games.count >= 12);
 
-  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'unity', configFilePath });
+  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'unity' }, hubOpts);
   assert.equal(en1.enabled, true);
   assert.equal(en1.enabledCount, 9);
 
@@ -204,29 +208,142 @@ test('v2.4.0 / v2.6.0 : Hub MCP contient 68+ connecteurs (6 catégories, stdio/H
     name: 'Remote HTTP MCP',
     transport: 'http',
     url: 'https://mcp.example.com/v1',
-    configFilePath,
-  });
+  }, hubOpts);
   assert.equal(httpCfg.ok, true);
   assert.equal(httpCfg.transport, 'http');
 
-  const exported = await executeMcpHubAction({ action: 'export_config', configFilePath });
+  const exported = await executeMcpHubAction({ action: 'export_config' }, hubOpts);
   assert.equal(exported.count, 10);
   assert.ok(exported.mcpServers.blender);
   assert.ok(exported.mcpServers.roblox);
   assert.ok(exported.mcpServers.unity);
   assert.equal(exported.mcpServers['custom-remote'].url, 'https://mcp.example.com/v1');
 
-  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'unity', configFilePath });
+  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'unity' }, hubOpts);
   assert.equal(dis1.enabled, false);
   assert.equal(dis1.enabledCount, 9);
 
-  const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir, configFilePath });
+  const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir }, hubOpts);
   assert.equal(localScan.ok, true);
   assert.ok(localScan.sourcesScanned >= 7);
 
   const rojo = await executeRobloxBridge({ action: 'scaffold_rojo', workspaceRoot: dir }, { configFilePath });
   assert.equal(rojo.ok, true);
   assert.equal(rojo.filesCreated.length, 2);
+});
+
+test('sécurité Hub MCP : permissionMode, liste blanche stdio, SSRF et ignorance de configFilePath', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'fs-atg-hub-sec-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const configFilePath = join(dir, 'mcp_hub.json');
+  const injectedConfigPath = join(dir, 'injected.json');
+
+  // 1. Mode plan : lecture seule autorisée, mutations et exécutions bloquées
+  for (const readAction of ['status', 'list', 'search', 'export_config']) {
+    const res = await executeMcpHubAction({ action: readAction }, { filePath: configFilePath, permissionMode: 'plan' });
+    assert.equal(res.ok, true, `Action lecture seule "${readAction}" doit rester autorisée en mode plan`);
+  }
+  for (const blocked of [
+    { action: 'configure', connectorId: 'test-http', transport: 'http', url: 'https://mcp.example.com/v1' },
+    { action: 'enable', connectorId: 'unity' },
+    { action: 'disable', connectorId: 'blender' },
+    { action: 'import_local', workspaceRoot: dir },
+    { action: 'ping', connectorId: 'blender' },
+    { action: 'tools', connectorId: 'blender' },
+    { action: 'call', connectorId: 'blender', toolName: 'get_scene' },
+    { action: 'resources', connectorId: 'blender' },
+    { action: 'read_resource', connectorId: 'blender', uri: 'file:///test' },
+    { action: 'prompts', connectorId: 'blender' },
+    { action: 'blender', code: 'print(1)' },
+    { action: 'roblox', robloxAction: 'status' },
+  ]) {
+    await assert.rejects(
+      () => executeMcpHubAction(blocked, { filePath: configFilePath, permissionMode: 'plan' }),
+      /plan|Lecture seule/i,
+      `Action "${blocked.action}" doit être bloquée en mode plan`,
+    );
+  }
+
+  // 2. Mode acceptEdits : stdio, blender et roblox nécessitent full ou approved: true
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'ping', connectorId: 'blender' }, { filePath: configFilePath, permissionMode: 'acceptEdits' }),
+    /full|approbation/i,
+  );
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'blender', code: 'print(1)' }, { filePath: configFilePath, permissionMode: 'acceptEdits' }),
+    /full|approbation/i,
+  );
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'roblox', robloxAction: 'status' }, { filePath: configFilePath, permissionMode: 'acceptEdits' }),
+    /full|approbation/i,
+  );
+
+  // 3. params.configFilePath fourni par l'appelant est ignoré
+  await executeMcpHubAction(
+    { action: 'enable', connectorId: 'unity', configFilePath: injectedConfigPath },
+    { filePath: configFilePath, permissionMode: 'acceptEdits' },
+  );
+  const { existsSync } = await import('node:fs');
+  assert.equal(existsSync(injectedConfigPath), false, 'params.configFilePath ne doit jamais être écrit');
+  assert.equal(existsSync(configFilePath), true);
+
+  // 4. Liste blanche des commandes stdio : rejette chemins arbitraires, shells, interpréteurs et flags d'évaluation
+  for (const bad of [
+    { command: process.execPath, args: ['-e', 'console.log(1)'] },
+    { command: '/bin/sh', args: ['-c', 'id'] },
+    { command: 'bash', args: ['-c', 'id'] },
+    { command: 'node', args: ['-e', 'process.exit(0)'] },
+    { command: 'python3', args: ['-c', 'print(1)'] },
+    { command: 'npx', args: ['-c', 'id'] },
+    { command: 'npx', args: ['-y', 'mcp-server', '-e', '1'] },
+    { command: 'npx', args: ['-y', 'mcp-server', '-p', '1'] },
+    { command: 'npx', args: ['-y', 'node', 'script.js'] },
+    { command: 'npx', args: ['-y', './local-script.js'] },
+    { command: 'uvx', args: ['--eval', '1', 'blender-mcp'] },
+  ]) {
+    assert.throws(() => validateStdioCommand(bad.command, bad.args), /refusée|non autorisée|interdit|invalide|requis/i);
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'bad-stdio', transport: 'stdio', command: bad.command, args: bad.args },
+        { filePath: configFilePath, permissionMode: 'full' },
+      ),
+      /refusée|non autorisée|interdit|invalide|requis/i,
+    );
+    await assert.rejects(
+      () => queryStdioMcpServer({ id: 'bad-stdio', command: bad.command, args: bad.args }),
+      /refusée|non autorisée|interdit|invalide|requis/i,
+    );
+  }
+
+  // Tous les connecteurs du catalogue restent valides
+  for (const c of MCP_HUB_CATALOG) {
+    assert.doesNotThrow(() => validateStdioCommand(c.command, c.args), `Catalogue invalide: ${c.id}`);
+  }
+
+  // 5. Protection SSRF sur les connecteurs HTTP/SSE (configure et queryHttpMcpServer)
+  for (const ssrfUrl of [
+    'http://127.0.0.1:8080/internal',
+    'http://localhost:3000/mcp',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5/mcp',
+    'http://192.168.1.10/mcp',
+    'http://[::1]:8080/mcp',
+    'file:///etc/passwd',
+  ]) {
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'bad-http', transport: 'http', url: ssrfUrl },
+        { filePath: configFilePath, permissionMode: 'full' },
+      ),
+      /SSRF|Protocole refusé|bloqué/i,
+      `configure doit rejeter ${ssrfUrl}`,
+    );
+    await assert.rejects(
+      () => queryHttpMcpServer({ id: 'bad-http', url: ssrfUrl }),
+      /SSRF|Protocole refusé|bloqué/i,
+      `queryHttpMcpServer doit rejeter ${ssrfUrl}`,
+    );
+  }
 });
 
 test('v2.5.0 : Suite IA Classique (fs_data, fs_canvas, fs_vision, fs_arena, fs_doc, fs_voice, fs_schedule)', async (t) => {
