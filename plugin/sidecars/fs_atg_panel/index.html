@@ -4550,13 +4550,37 @@
     window.addEventListener('message', (e) => { if (e.data?.type === 'theme-change') setTimeout(syncTheme, 0); });
     syncTheme();
 
+    const getPanelAuthHeaders = (() => {
+      let token = '';
+      try {
+        const hash = window.location.hash || '';
+        if (hash.length > 1) {
+          const params = new URLSearchParams(hash.slice(1));
+          const raw = params.get('token');
+          if (raw) {
+            token = raw;
+            params.delete('token');
+            const nextHash = params.toString();
+            const cleanUrl = window.location.pathname + window.location.search + (nextHash ? '#' + nextHash : '');
+            if (window.history?.replaceState) window.history.replaceState(null, '', cleanUrl);
+          }
+        }
+      } catch { /* ignore */ }
+      return () => (token ? { 'X-FSATG-Token': token } : {});
+    })();
+
     async function api(path, body) {
-      const fetcher = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-      const res = await fetcher(path, body === undefined ? { method: 'GET' } : {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
+      const useSidecarFetch = Boolean(window.sidecar?.fetch);
+      const fetcher = useSidecarFetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
+      const authHeaders = useSidecarFetch ? {} : getPanelAuthHeaders();
+      const init = body === undefined
+        ? (Object.keys(authHeaders).length ? { method: 'GET', headers: authHeaders } : { method: 'GET' })
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
+            body: JSON.stringify(body),
+          };
+      const res = await fetcher(path, init);
       const ct = res.headers?.get?.('content-type') || '';
       if (!ct.includes('application/json')) {
         if (res.status === 404) {
@@ -8580,6 +8604,28 @@
           flash(err.message, 'chromeExtToast', true);
         }
       };
+    }
+
+    if ($('chromeExtDownloadBtn')) {
+      $('chromeExtDownloadBtn').addEventListener('click', async (event) => {
+        if (window.sidecar?.fetch) return;
+        const authHeaders = getPanelAuthHeaders();
+        if (!Object.keys(authHeaders).length) return;
+        event.preventDefault();
+        try {
+          const res = await fetch('/api/chrome/download', { method: 'GET', headers: authHeaders });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'fs-atg-chrome-extension.zip';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        } catch (err) {
+          flash(err?.message || 'Téléchargement impossible', 'chromeExtToast', true);
+        }
+      });
     }
 
     let previousReports;
