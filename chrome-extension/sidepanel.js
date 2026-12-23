@@ -225,6 +225,25 @@ function renderLogo() {
 // ---------- Sélecteur de modèle (liste groupée avec recherche) ----------
 
 const GROUP_ORDER = ["OpenAI", "Anthropic", "Google", "Autres"];
+let activeModelIdx = -1;
+function getModelOptions() {
+  return [...$("model-list").querySelectorAll('[role="option"]')];
+}
+function setActiveModelOption(index, scroll = true) {
+  const opts = getModelOptions();
+  opts.forEach((o) => o.classList.remove("active"));
+  if (!opts.length || index < 0) {
+    activeModelIdx = -1;
+    $("model-q").removeAttribute("aria-activedescendant");
+    return;
+  }
+  const clamped = ((index % opts.length) + opts.length) % opts.length;
+  activeModelIdx = clamped;
+  const opt = opts[clamped];
+  opt.classList.add("active");
+  $("model-q").setAttribute("aria-activedescendant", opt.id);
+  if (scroll) opt.scrollIntoView({ block: "nearest" });
+}
 function renderModelList(filter = "") {
   const q = filter.trim().toLowerCase();
   const list = $("model-list");
@@ -237,25 +256,48 @@ function renderModelList(filter = "") {
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push({ a, name });
   }
-  if (!groups.size) { list.append(Object.assign(document.createElement("div"), { className: "mempty", textContent: "Aucun modèle trouvé." })); return; }
-  [...groups.keys()].sort((x, y) => GROUP_ORDER.indexOf(x) - GROUP_ORDER.indexOf(y)).forEach((g) => {
-    list.append(Object.assign(document.createElement("div"), { className: "mgroup", textContent: g }));
+  if (!groups.size) {
+    setActiveModelOption(-1, false);
+    const empty = Object.assign(document.createElement("div"), { className: "mempty", textContent: "Aucun modèle trouvé." });
+    empty.setAttribute("role", "presentation");
+    list.append(empty);
+    return;
+  }
+  let optIdx = 0;
+  let selectedIdx = -1;
+  [...groups.keys()].sort((x, y) => GROUP_ORDER.indexOf(x) - GROUP_ORDER.indexOf(y)).forEach((g, gi) => {
+    const groupEl = document.createElement("div");
+    groupEl.setAttribute("role", "group");
+    const headingId = `model-group-${gi}`;
+    groupEl.setAttribute("aria-labelledby", headingId);
+    const heading = Object.assign(document.createElement("div"), { id: headingId, className: "mgroup", textContent: g });
+    groupEl.append(heading);
     for (const { a, name } of groups.get(g)) {
+      const isSelected = String(a.id) === el.model.value;
+      if (isSelected) selectedIdx = optIdx;
       const b = document.createElement("button");
-      b.type = "button"; b.className = "mitem" + (String(a.id) === el.model.value ? " sel" : ""); b.setAttribute("role", "option");
+      b.type = "button";
+      b.id = `model-opt-${optIdx++}`;
+      b.className = "mitem" + (isSelected ? " sel" : "");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(isSelected));
+      b.tabIndex = -1;
       const logo = Object.assign(document.createElement("span"), { className: "plogo" });
+      logo.setAttribute("aria-hidden", "true");
       fillLogo(logo, a);
       const label = Object.assign(document.createElement("span"), { className: "mname", textContent: name });
       b.append(logo, label);
-      if (String(a.id) === el.model.value) {
+      if (isSelected) {
         const ns = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "ck");
+        const svg = document.createElementNS(ns, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "ck"); svg.setAttribute("aria-hidden", "true");
         const path = document.createElementNS(ns, "path"); path.setAttribute("d", "M5 12.5l4.5 4.5L19 7.5"); svg.append(path); b.append(svg);
       }
-      b.onclick = () => { el.model.value = String(a.id); el.model.onchange(); closeModelPop(); };
-      list.append(b);
+      b.onclick = () => { el.model.value = String(a.id); el.model.onchange(); closeModelPop(true); };
+      groupEl.append(b);
     }
+    list.append(groupEl);
   });
+  setActiveModelOption(selectedIdx >= 0 ? selectedIdx : 0, false);
 }
 function openModelPop() {
   if (state.busy) return;
@@ -263,11 +305,19 @@ function openModelPop() {
   renderModelList();
   $("model-pop").hidden = false;
   $("model-btn").setAttribute("aria-expanded", "true");
+  $("model-q").setAttribute("aria-expanded", "true");
   $("model-q").focus();
   list_scroll_to_selected();
 }
 function list_scroll_to_selected() { $("model-list").querySelector(".sel")?.scrollIntoView({ block: "center" }); }
-function closeModelPop() { $("model-pop").hidden = true; $("model-btn").setAttribute("aria-expanded", "false"); }
+function closeModelPop(restoreFocus = false) {
+  $("model-pop").hidden = true;
+  $("model-btn").setAttribute("aria-expanded", "false");
+  $("model-q").setAttribute("aria-expanded", "false");
+  $("model-q").removeAttribute("aria-activedescendant");
+  activeModelIdx = -1;
+  if (restoreFocus) $("model-btn").focus();
+}
 
 async function loadAgents() {
   let agents = await listAgents();
@@ -524,9 +574,9 @@ function renderAtts() {
   box.hidden = !state.attachments.length;
   box.replaceChildren(...state.attachments.map((a, i) => {
     const d = document.createElement("div"); d.className = "att";
-    if (a.thumb) { const im = document.createElement("img"); im.src = a.thumb; d.append(im); }
+    if (a.thumb) { const im = document.createElement("img"); im.src = a.thumb; im.alt = ""; d.append(im); }
     const n = document.createElement("span"); n.textContent = a.name; d.append(n);
-    const x = document.createElement("button"); x.textContent = "×"; x.title = "Retirer";
+    const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.title = "Retirer"; x.setAttribute("aria-label", `Retirer ${a.name}`);
     x.onclick = () => { state.attachments.splice(i, 1); renderAtts(); };
     d.append(x); return d;
   }));
@@ -849,13 +899,20 @@ async function ensureAllSites() {
 
 function renderMode() {
   $("mode-bar").hidden = !el.tAgent.checked;
-  document.querySelectorAll("#mode-bar [data-mode]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === state.settings.mode)));
+  const radios = [...document.querySelectorAll("#mode-bar [data-mode]")];
+  const hasMatch = radios.some((b) => b.dataset.mode === state.settings.mode);
+  radios.forEach((b, idx) => {
+    const checked = hasMatch ? b.dataset.mode === state.settings.mode : idx === 0;
+    b.setAttribute("aria-checked", String(checked));
+    b.tabIndex = checked ? 0 : -1;
+  });
 }
 
 function askAutoWarning() {
   return new Promise((resolve) => {
     const box = $("auto-warn");
     box.hidden = false;
+    $("aw-ok").focus();
     $("aw-ok").onclick = () => { box.hidden = true; resolve(true); };
     $("aw-cancel").onclick = () => { box.hidden = true; resolve(false); };
   });
@@ -941,6 +998,26 @@ async function init() {
   el.tAgent.checked = false; // le mode agent se réactive à la main à chaque ouverture
   if (state.settings.mode === "auto") await saveSettings({ mode: "semi" }); // l'auto n'est jamais restauré
   document.querySelectorAll("#mode-bar [data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  const modeSeg = document.querySelector("#mode-bar .seg");
+  modeSeg?.addEventListener("keydown", async (e) => {
+    const radios = [...modeSeg.querySelectorAll('[role="radio"]')];
+    const current = e.target.closest('[role="radio"]');
+    const idx = radios.indexOf(current);
+    if (idx === -1) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") nextIdx = (idx + 1) % radios.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") nextIdx = (idx - 1 + radios.length) % radios.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = radios.length - 1;
+    else if (e.key === " ") nextIdx = idx;
+    else return;
+    e.preventDefault();
+    const nextBtn = radios[nextIdx];
+    nextBtn.focus();
+    await setMode(nextBtn.dataset.mode);
+    const active = radios.find((b) => b.getAttribute("aria-checked") === "true");
+    if (active && document.activeElement !== active) active.focus();
+  });
   renderMode();
   await connect();
 
@@ -955,7 +1032,29 @@ async function init() {
   el.input.addEventListener("input", autosize);
   $("model-btn").onclick = () => ($("model-pop").hidden ? openModelPop() : closeModelPop());
   $("model-q").addEventListener("input", (e) => renderModelList(e.target.value));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("model-pop").hidden) closeModelPop(); });
+  $("model-q").addEventListener("keydown", (e) => {
+    const opts = getModelOptions();
+    if (!opts.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveModelOption(activeModelIdx < 0 ? 0 : activeModelIdx + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveModelOption(activeModelIdx < 0 ? opts.length - 1 : activeModelIdx - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      setActiveModelOption(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      setActiveModelOption(opts.length - 1);
+    } else if (e.key === "Enter") {
+      if (activeModelIdx >= 0 && opts[activeModelIdx]) {
+        e.preventDefault();
+        opts[activeModelIdx].click();
+      }
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("model-pop").hidden) { e.preventDefault(); closeModelPop(true); } });
   document.addEventListener("pointerdown", (e) => { if (!$("model-pop").hidden && !e.target.closest("#model-pop, #model-btn")) closeModelPop(); });
   el.model.onchange = () => {
     renderLogo();

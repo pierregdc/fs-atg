@@ -27,11 +27,12 @@
   <section id="gate" class="gate">
     <img class="gate-logo" src="assets/hex.png" alt="France Student">
     <h1>Connecte-toi pour continuer</h1>
-    <p id="gate-msg">L'assistant utilise ton compte France Student.</p>
+    <p id="gate-msg" role="status" aria-live="polite">L'assistant utilise ton compte France Student.</p>
     <button id="btn-login" class="btn primary wide">Se connecter</button>
     <button id="btn-retry" class="btn ghost wide">J'ai terminé, vérifier</button>
     <button id="btn-token-toggle" class="link">Utiliser un jeton d'accès</button>
     <div id="token-box" class="token-box" hidden>
+      <label class="sr-only" for="g-token">Jeton d'accès</label>
       <input id="g-token" type="password" autocomplete="off" placeholder="Jeton d'accès">
       <button id="g-token-ok" class="btn">Valider</button>
     </div>
@@ -73,25 +74,27 @@
         </div>
       </details>
       <div id="mission-bar" hidden><span id="mission-state" role="status"></span><button id="mission-pause">Pause</button></div>
-      <div id="activity" class="activity" hidden><span class="spin"></span><span id="activity-text">Réflexion…</span></div>
+      <div id="activity" class="activity" role="status" aria-live="polite" hidden><span class="spin" aria-hidden="true"></span><span id="activity-text">Réflexion…</span></div>
       <div class="composer">
         <div id="mode-bar" class="modebar" hidden>
           <span>Mode</span>
           <div class="seg" role="radiogroup" aria-label="Mode de l'agent">
-            <button type="button" data-mode="manual" role="radio" title="Tu valides chaque action">Manuel</button>
-            <button type="button" data-mode="semi" role="radio" title="Un second modèle autorise les actions sûres et te demande pour les autres">Semi-auto</button>
-            <button type="button" data-mode="auto" role="radio" title="Les actions sensibles demandent une confirmation">Auto</button>
+            <button type="button" data-mode="manual" role="radio" aria-checked="true" tabindex="0" title="Tu valides chaque action">Manuel</button>
+            <button type="button" data-mode="semi" role="radio" aria-checked="false" tabindex="-1" title="Un second modèle autorise les actions sûres et te demande pour les autres">Semi-auto</button>
+            <button type="button" data-mode="auto" role="radio" aria-checked="false" tabindex="-1" title="Les actions sensibles demandent une confirmation">Auto</button>
           </div>
         </div>
         <div id="model-pop" class="mpop" hidden>
-          <label class="mq"><svg class="ic"><use href="#i-search"/></svg><input id="model-q" type="text" placeholder="Rechercher des modèles…" autocomplete="off"></label>
-          <div id="model-list" class="mlist" role="listbox"></div>
+          <label class="mq" for="model-q"><span class="sr-only">Rechercher des modèles</span><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="model-q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="model-list" placeholder="Rechercher des modèles…" autocomplete="off"></label>
+          <div id="model-list" class="mlist" role="listbox" aria-label="Liste des modèles"></div>
         </div>
         <div id="atts" class="atts" hidden></div>
+        <label class="sr-only" for="input">Message</label>
         <textarea id="input" rows="1" placeholder="Écris un message…"></textarea>
         <div class="composer-row">
           <div class="left">
-            <button type="button" id="model-btn" class="model-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Choisir le modèle">
+            <button type="button" id="model-btn" class="model-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-list" aria-labelledby="model-btn-prefix model-name">
+              <span id="model-btn-prefix" class="sr-only">Modèle : </span>
               <span id="model-logo" class="plogo" aria-hidden="true"></span>
               <span id="model-name"></span>
               <svg viewBox="0 0 24 24" class="chev" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
@@ -149,7 +152,7 @@
         <label>Port local ATG (127.0.0.1)
           <input id="s-atg-port" type="number" min="1024" max="65535" placeholder="52010">
         </label>
-        <p id="s-atg-status" class="hint">Pont ATG : vérification…</p>
+        <p id="s-atg-status" class="hint" role="status" aria-live="polite">Pont ATG : vérification…</p>
         <div class="row">
           <button id="s-atg-debug" type="button" class="btn">Envoyer diagnostic DevTools → ATG</button>
         </div>
@@ -171,7 +174,7 @@
           <button id="s-guide" class="btn">Revoir le guide de démarrage</button>
           <button id="s-remove-block" class="btn">Retirer le bloc agent de mes instructions</button>
         </div>
-        <p id="s-msg" class="hint"></p>
+        <p id="s-msg" class="hint" role="status" aria-live="polite"></p>
       </div>
     </aside>
   </div>
