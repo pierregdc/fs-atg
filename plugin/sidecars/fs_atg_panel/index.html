@@ -4273,7 +4273,9 @@
      * Dynamic Island / visionOS Liquid Spring Pill & Crossfade Engine
      * ===================================================================== */
     const LIQUID_PILL_SELECTOR = '.tabs, #heroProfileSeg, #settingsProfileSeg, #fsGptReasoningSeg, #fsPromptCompSeg, #fsImageModelSeg, #screenPickerSeg, #autoDelegateSeg, #settingsAutoSeg, #permSeg, #reasoningSeg, #quotaStrategySeg, #webSearchSeg, #canvasSeg, #imageGenSeg, #modelsSubSeg, #matrixEffortSeg, #cutoffPresets, #tierRow, #settingsSubSeg, #mode, #logFilterSeg, .policy-seg';
-    const pillLastRect = new WeakMap();
+    const LIQUID_PILL_HIDDEN_SELECTOR = '[hidden], details:not([open]), [inert]';
+    let pillLastRect = new WeakMap();
+    let pendingRenderPills = null;
 
     function pillTintFor(container, btn) {
       const isLiquid = document.body.classList.contains('ui-liquid-glass');
@@ -4401,6 +4403,14 @@
       ], lively ? 335 : 220);
     }
 
+    function isLiquidPillHidden(container) {
+      return !container || Boolean(container.closest(LIQUID_PILL_HIDDEN_SELECTOR));
+    }
+
+    function isMultiRowPillContainer(container) {
+      return container.id === 'tierRow' || container.id === 'fsGptReasoningSeg' || container.id === 'fsImageModelSeg' || container.id === 'matrixEffortSeg' || container.id === 'screenPickerSeg';
+    }
+
     function ensureLiquidPill(container) {
       if (!container) return null;
       container.classList.add('has-liquid-pill');
@@ -4409,7 +4419,7 @@
         pill = document.createElement('span');
         pill.className = 'nav-pill-indicator';
         pill.setAttribute('aria-hidden', 'true');
-        if (container.id === 'tierRow' || container.id === 'fsGptReasoningSeg' || container.id === 'fsImageModelSeg' || container.id === 'matrixEffortSeg' || container.id === 'screenPickerSeg') pill.classList.add('multi-row');
+        if (isMultiRowPillContainer(container)) pill.classList.add('multi-row');
         if (container.id === 'cutoffPresets' || container.id === 'heroProfileSeg' || container.classList.contains('policy-seg') || container.classList.contains('trig-seg')) {
           pill.classList.add('compact-pill');
         }
@@ -4418,40 +4428,56 @@
       return pill;
     }
 
-    function syncLiquidPill(container, { animate = true, popIcon = false } = {}) {
-      if (!container) return;
-      if (container.closest('[hidden]')) return;
-      const pill = ensureLiquidPill(container);
+    function measureLiquidPill(container, { animate = true, popIcon = false } = {}) {
+      if (isLiquidPillHidden(container)) return null;
       const activeBtn = container.querySelector(':scope > button.on');
+      if (!activeBtn) {
+        return { container, activeBtn: null, animate, popIcon };
+      }
+      const cRect = container.getBoundingClientRect();
+      const bRect = activeBtn.getBoundingClientRect();
+      if (cRect.width < 4 || bRect.width < 4) return null;
+
+      const x = Math.round((bRect.left - cRect.left - (container.clientLeft || 0)) * 10) / 10;
+      const w = Math.round(bRect.width * 10) / 10;
+      const isMultiRow = isMultiRowPillContainer(container);
+      const y = isMultiRow ? Math.round((bRect.top - cRect.top - (container.clientTop || 0)) * 10) / 10 : 0;
+      const h = isMultiRow ? Math.round(bRect.height * 10) / 10 : 0;
+      const { bg, tint, border } = pillTintFor(container, activeBtn);
+
+      return { container, activeBtn, x, y, w, h, isMultiRow, bg, tint, border, animate, popIcon };
+    }
+
+    function applyLiquidPillMeasurement(measurement) {
+      if (!measurement) return;
+      const { container, activeBtn, animate, popIcon } = measurement;
+      const pill = ensureLiquidPill(container);
       if (!activeBtn) {
         pill.classList.remove('ready');
         pillLastRect.delete(container);
         return;
       }
-      const cRect = container.getBoundingClientRect();
-      const bRect = activeBtn.getBoundingClientRect();
-      if (cRect.width < 4 || bRect.width < 4) return;
 
-      const x = Math.round((bRect.left - cRect.left - (container.clientLeft || 0)) * 10) / 10;
-      const w = Math.round(bRect.width * 10) / 10;
-      const isMultiRow = pill.classList.contains('multi-row');
-      const y = isMultiRow ? Math.round((bRect.top - cRect.top - (container.clientTop || 0)) * 10) / 10 : 0;
-      const h = isMultiRow ? Math.round(bRect.height * 10) / 10 : 0;
-
-      const { bg, tint, border } = pillTintFor(container, activeBtn);
-      pill.style.setProperty('--pill-bg', bg);
-      pill.style.setProperty('--pill-tint', tint);
-      pill.style.setProperty('--pill-border', border);
-
+      const { x, y, w, h, isMultiRow, bg, tint, border } = measurement;
       const prev = pillLastRect.get(container);
       const moved = Boolean(prev && (Math.abs(prev.x - x) > 0.8 || Math.abs(prev.y - y) > 0.8 || Math.abs(prev.w - w) > 0.8));
+      const tintChanged = !prev || prev.bg !== bg || prev.tint !== tint || prev.border !== border;
+      const ready = pill.classList.contains('ready');
       // Layout observers also fire during navigation. Preserve an in-flight transition.
-      if (prev && !moved && prev.h === h && pill.classList.contains('ready')) return;
+      if (prev && !moved && prev.h === h && !tintChanged && ready) return;
+
+      if (tintChanged) {
+        pill.style.setProperty('--pill-bg', bg);
+        pill.style.setProperty('--pill-tint', tint);
+        pill.style.setProperty('--pill-border', border);
+      }
+
       const sameRow = !isMultiRow || !prev || Math.abs(prev.y - y) < 4;
-      pillLastRect.set(container, { x, y, w, h });
+      pillLastRect.set(container, { x, y, w, h, bg, tint, border });
+      if (prev && !moved && prev.h === h && ready) return;
 
       feedbackAnimations.get(pill)?.cancel();
-      if (motionDisabled() || !animate || !pill.classList.contains('ready')) {
+      if (motionDisabled() || !animate || !ready) {
         pill.classList.add('no-anim');
         pill.style.width = `${w}px`;
         if (isMultiRow) pill.style.height = `${h}px`;
@@ -4475,9 +4501,35 @@
       if (moved && popIcon) triggerIconBounce(activeBtn);
     }
 
+    function flushLiquidPills(containers, { animate = false, popIcon = false } = {}) {
+      const measurements = [];
+      for (const container of containers) {
+        const m = measureLiquidPill(container, { animate, popIcon });
+        if (m) measurements.push(m);
+      }
+      for (const m of measurements) {
+        applyLiquidPillMeasurement(m);
+      }
+    }
+
+    function syncLiquidPill(container, { animate = true, popIcon = false } = {}) {
+      if (!container) return;
+      if (pendingRenderPills && !animate && !popIcon) {
+        pendingRenderPills.add(container);
+        return;
+      }
+      const m = measureLiquidPill(container, { animate, popIcon });
+      if (m) applyLiquidPillMeasurement(m);
+    }
+
     function refreshAllLiquidPills(root = document, animate = false) {
       if (!root) return;
-      root.querySelectorAll(LIQUID_PILL_SELECTOR).forEach((el) => syncLiquidPill(el, { animate }));
+      const containers = root.querySelectorAll(LIQUID_PILL_SELECTOR);
+      if (pendingRenderPills && !animate) {
+        for (const el of containers) pendingRenderPills.add(el);
+        return;
+      }
+      flushLiquidPills(containers, { animate });
     }
 
     function animateViewSwap(containerMap, targetKey, { onReveal } = {}) {
@@ -4547,7 +4599,15 @@
         document.documentElement.style.colorScheme = lum < 0.5 ? 'dark' : 'light';
       }
     }
-    window.addEventListener('message', (e) => { if (e.data?.type === 'theme-change') setTimeout(syncTheme, 0); });
+    window.addEventListener('message', (e) => {
+      if (e.data?.type === 'theme-change') {
+        setTimeout(() => {
+          syncTheme();
+          pillLastRect = new WeakMap();
+          schedulePillLayout();
+        }, 0);
+      }
+    });
     syncTheme();
 
     async function api(path, body) {
@@ -5826,10 +5886,12 @@
       }
       return s;
     }
+    let lastRoutingPreviewSig = null;
     function renderRoutingPreview() {
       const grid = $('routingPreviewGrid');
       const title = $('routingPreviewTitle');
       if (!grid) return;
+      if (grid.closest('[hidden], details:not([open])')) return;
       const effort = S.reasoningEffort || 'deep';
       const effTitles = {
         max: 'Routage actif · Maximum (#1 meilleur → cascade)',
@@ -5837,7 +5899,6 @@
         standard: 'Routage actif · Standard (léger / Mistral 0%)',
         auto: 'Routage actif · Auto (selon catégorie)',
       };
-      if (title) title.textContent = effTitles[effort] || effTitles.deep;
       const cats = Array.isArray(S.routingMatrix?.categories) ? S.routingMatrix.categories : [];
       const findCat = (id) => cats.find((c) => c.id === id);
       const codeCat = findCat('code_arch');
@@ -5847,6 +5908,10 @@
       const codeMod = codeCat?.primary?.[effort] || (effort === 'max' ? 'claude-opus-5-5' : (effort === 'standard' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5'));
       const webMod = webCat?.primary?.[effort] || (effort === 'max' ? 'gpt-6.2-astra' : (effort === 'standard' ? 'ministral-14b-latest' : 'gpt-6.2-sol'));
       const imgMod = prefImg || imgCat?.imageModels?.[effort] || (effort === 'max' ? 'gpt-image-2.6-sunburst' : (effort === 'standard' ? 'gpt-image-2.5-flare' : 'gpt-image-2.6-flare'));
+      const sig = JSON.stringify([effort, prefImg, codeMod, webMod, imgMod]);
+      if (sig === lastRoutingPreviewSig) return;
+      lastRoutingPreviewSig = sig;
+      if (title) title.textContent = effTitles[effort] || effTitles.deep;
       const clsFor = (mod, isImg = false) => {
         if (isImg) return 'is-teal';
         if (/ministral/i.test(mod)) return 'is-ok';
@@ -5981,15 +6046,26 @@
         }
       );
     }
+    let lastRoutingMatrixSig = null;
     function renderRoutingMatrix() {
       const box = $('routingMatrixBody');
       if (!box) return;
       const chip = $('matrixActiveEffortChip');
       const curEff = S.reasoningEffort || 'deep';
       const effName = { max: 'Maximum', deep: 'Approfondi', standard: 'Standard', auto: 'Auto' }[curEff] || 'Approfondi';
-      if (chip) chip.textContent = `Raisonnement : ${effName}`;
       const source = S.routingMatrix;
       const query = panelFoldText($('matrixSearch').value.trim());
+      const sig = JSON.stringify([
+        curEff,
+        query,
+        matrixEffortFilter,
+        [...expandedMatrixCats].sort(),
+        source || null,
+        S.modelTest?.results || null,
+      ]);
+      if (sig === lastRoutingMatrixSig) return;
+      lastRoutingMatrixSig = sig;
+      if (chip) chip.textContent = `Raisonnement : ${effName}`;
       const mx = query && Array.isArray(source?.categories)
         ? { ...source, categories: source.categories.filter(category =>
             panelFoldText([category.label, category.description, category.benchmarkNote].join(' ')).includes(query)) }
@@ -6154,13 +6230,14 @@
       else filtered.sort((a, b) => Number(favoriteModels.has(b.id)) - Number(favoriteModels.has(a.id)));
 
       if (!filtered.length) {
-        lastModelsRenderSig = 'empty:' + q + ':' + Boolean(S.hasKey);
+        const emptySig = 'empty:' + q + ':' + Boolean(S.hasKey);
+        if (!force && emptySig === lastModelsRenderSig && $('modelList').children.length) return;
+        lastModelsRenderSig = emptySig;
         $('modelList').innerHTML = `<div class="empty-txt">${S.hasKey ? 'Aucun modèle trouvé.' : 'Configure ta clé API pour charger la liste des modèles.'}</div>`;
         return;
       }
       const sig = computeModelsSig(filtered);
       if (!force && sig === lastModelsRenderSig && $('modelList').children.length) {
-        refreshAllLiquidPills($('modelList'), false);
         return;
       }
       lastModelsRenderSig = sig;
@@ -6514,7 +6591,13 @@
       }
     }
 
+    let lastUndoPopoverSig = null;
+
     function render() {
+      const prevPendingPills = pendingRenderPills;
+      const pillBatch = prevPendingPills || new Set();
+      pendingRenderPills = pillBatch;
+      try {
       $('nokey').hidden = stateLoad !== 'ready' || S.hasKey !== false || S.credential?.mode === 'unavailable';
       renderAuthUi();
       const cd = S.cooldown && S.cooldown.active ? S.cooldown : null;
@@ -6614,14 +6697,24 @@
       $('undoQuickBtn').hidden = undoList.length === 0;
       $('undoQuickBtn').textContent = `Annuler (${undoList.length})`;
       if (!undoList.length) $('undoPopover').hidden = true;
-      $('undoPopoverList').innerHTML = undoList.slice(0, 8).map((u) => `
+      const undoSlice = undoList.slice(0, 8).map((u) => ({
+        id: u.id || '',
+        rel: u.rel || '',
+        action: u.action || '',
+        ago: u.at ? fmtAgo(u.at) : '',
+      }));
+      const undoSig = JSON.stringify(undoSlice);
+      if (undoSig !== lastUndoPopoverSig) {
+        lastUndoPopoverSig = undoSig;
+        $('undoPopoverList').innerHTML = undoSlice.map((u) => `
         <div class="undo-row">
           <div class="undo-meta">
-            <span class="undo-path" title="${esc(u.rel || '')}">${esc(u.rel || '')}</span>
-            <span class="undo-sub">${u.action === 'create' ? 'Créé' : 'Modifié'}${u.at ? ' · ' + fmtAgo(u.at) : ''}</span>
+            <span class="undo-path" title="${esc(u.rel)}">${esc(u.rel)}</span>
+            <span class="undo-sub">${u.action === 'create' ? 'Créé' : 'Modifié'}${u.ago ? ' · ' + u.ago : ''}</span>
           </div>
           <span style="display:inline-flex;gap:4px;flex-shrink:0"><button type="button" class="undo-mini" data-undo-diff="${esc(u.id)}">Diff</button><button type="button" class="undo-mini" data-undo-id="${esc(u.id)}">Annuler</button></span>
         </div>`).join('');
+      }
       renderProjectMemory();
       renderUpdateAndChats();
       renderAutoDelegate();
@@ -6648,6 +6741,10 @@
       notifyFinishedJobs();
       updateCtxGauge();
       syncLiquidPill($('mainTabs'), { animate: false });
+      } finally {
+        pendingRenderPills = prevPendingPills;
+        if (!prevPendingPills && pillBatch.size) flushLiquidPills(pillBatch, { animate: false });
+      }
     }
 
     function schedulePoll() {
@@ -7371,20 +7468,39 @@
     document.querySelectorAll('#heroProfileSeg button, #settingsProfileSeg button').forEach((b) => {
       b.onclick = () => void selectRoutingProfile(b.dataset.profile);
     });
+    let lastModelTestBarSig = null;
     function renderModelTestUi() {
       const mt = S.modelTest || {};
       const btn = $('testModelsBtn');
       const bar = $('modelTestBar');
       if (btn) {
-        btn.textContent = mt.running ? `Stop (${mt.done || 0}/${mt.total || 0})` : 'Tester';
+        const nextBtnText = mt.running ? `Stop (${mt.done || 0}/${mt.total || 0})` : 'Tester';
+        if (btn.textContent !== nextBtnText) btn.textContent = nextBtnText;
         btn.classList.toggle('danger', Boolean(mt.running));
       }
       if (!bar) return;
       if (!mt.running && !mt.finishedAt && !mt.error) {
         bar.hidden = true;
+        lastModelTestBarSig = 'hidden';
         return;
       }
       bar.hidden = false;
+      const sig = JSON.stringify([
+        Boolean(mt.running),
+        mt.finishedAt || '',
+        mt.error || '',
+        mt.currentModel || '',
+        mt.orderLabel || '',
+        mt.done || 0,
+        mt.total || 0,
+        mt.availableCount || 0,
+        mt.unavailableCount || 0,
+        mt.chatsCreated || 0,
+        mt.chatsCleaned ?? null,
+        mt.skippedForBudget || 0,
+      ]);
+      if (sig === lastModelTestBarSig) return;
+      lastModelTestBarSig = sig;
       if (mt.running) {
         const cur = mt.currentModel ? shortModel(mt.currentModel) : '…';
         const ord = mt.orderLabel ? ` · ${esc(mt.orderLabel)}` : '';
@@ -9018,6 +9134,7 @@
       }
     });
 
+    let lastDirectChatsSig = null;
     function renderUpdateAndChats() {
       const upd = S.updateStatus || null;
       const avail = Boolean(upd?.updateAvailable);
@@ -9041,21 +9158,25 @@
       const listEl = $('directChatsList');
       if (listEl) {
         const entries = Object.entries(S.directChats || {}).filter(([k, v]) => v && k !== 'panel');
-        if (!entries.length) {
-          listEl.innerHTML = '<span class="empty-txt" style="padding:2px 0">Aucune conversation active</span>';
-        } else {
-          listEl.innerHTML = entries.map(([k, cid]) => {
-            const parts = k.split('::');
-            const modelPart = parts.length > 1 ? parts[parts.length - 1] : k;
-            const scopePart = parts.length > 1 ? parts[0].replace(/^workspace:/, 'Projet: ') : 'Général';
-            return `<div class="mem-item">
-              <span title="${esc(k)} → ${esc(cid)}"><strong>${esc(shortModel(modelPart))}</strong> · ${esc(scopePart.slice(-26))}</span>
-              <span style="display:inline-flex;gap:4px;flex-shrink:0">
-                <a class="undo-mini" href="https://ia.francestudent.org/chat/${esc(cid)}" target="_blank" rel="noopener" style="text-decoration:none">↗</a>
-                <button type="button" class="mem-del" data-reset-chat-key="${esc(k)}" title="Nouvelle discussion pour ce modèle">✕</button>
-              </span>
-            </div>`;
-          }).join('');
+        const sig = JSON.stringify(entries);
+        if (sig !== lastDirectChatsSig) {
+          lastDirectChatsSig = sig;
+          if (!entries.length) {
+            listEl.innerHTML = '<span class="empty-txt" style="padding:2px 0">Aucune conversation active</span>';
+          } else {
+            listEl.innerHTML = entries.map(([k, cid]) => {
+              const parts = k.split('::');
+              const modelPart = parts.length > 1 ? parts[parts.length - 1] : k;
+              const scopePart = parts.length > 1 ? parts[0].replace(/^workspace:/, 'Projet: ') : 'Général';
+              return `<div class="mem-item">
+                <span title="${esc(k)} → ${esc(cid)}"><strong>${esc(shortModel(modelPart))}</strong> · ${esc(scopePart.slice(-26))}</span>
+                <span style="display:inline-flex;gap:4px;flex-shrink:0">
+                  <a class="undo-mini" href="https://ia.francestudent.org/chat/${esc(cid)}" target="_blank" rel="noopener" style="text-decoration:none">↗</a>
+                  <button type="button" class="mem-del" data-reset-chat-key="${esc(k)}" title="Nouvelle discussion pour ce modèle">✕</button>
+                </span>
+              </div>`;
+            }).join('');
+          }
         }
       }
     }
