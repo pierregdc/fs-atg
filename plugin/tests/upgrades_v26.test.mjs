@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import net from 'node:net';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -42,7 +44,14 @@ import { compareSemver, checkForGithubUpdate } from '../updater.mjs';
 import { executeMediaAction } from '../media_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from '../git_tools.mjs';
 import { mergeJsonMcpConfig, mergeCodexTomlConfig, installForTargets } from '../cli.mjs';
-import { BLENDER_ACTIONS, executeBlenderAction, buildCreateObjectPython, buildMaterialPython } from '../blender_tools.mjs';
+import {
+  BLENDER_ACTIONS,
+  executeBlenderAction,
+  buildCreateObjectPython,
+  buildMaterialPython,
+  probeBlenderTcp,
+  sendBlenderTcpCommand,
+} from '../blender_tools.mjs';
 
 test('COMPUTER_ACTIONS inclut wait_for et ocr_screen et bloque les écritures en mode plan', async () => {
   assert.ok(COMPUTER_ACTIONS.includes('wait_for'));
@@ -681,5 +690,201 @@ test('le bilan distingue une vraie exécution des étapes de la checklist', asyn
     assert.equal(checklist[0].status, 'done');
   } finally {
     rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+test('fs_blender sécurité : bloque hôtes non-loopback, ports non configurés, fuites de bannière et execute_python sans opt-in', async () => {
+  // 1. SSRF : hôtes non-127.0.0.1 rejetés même en mode lecture seule (plan)
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'status', host: '127.0.0.2', port: 34905 }, { permissionMode: 'plan' }),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'scene_info', host: '127.0.0.2', port: 34905 }, { permissionMode: 'plan' }),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'status', host: '169.254.169.254' }, { permissionMode: 'plan' }),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'status', host: '::1' }, { permissionMode: 'plan' }),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+  await assert.rejects(
+    () => executeBlenderAction({ action: 'status', host: '127.0.0.1', port: 34905 }, { permissionMode: 'plan' }),
+    /port/i,
+  );
+  await assert.rejects(
+    () => probeBlenderTcp('127.0.0.2', 9876),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+  await assert.rejects(
+    () => sendBlenderTcpCommand('get_scene_info', {}, { host: '169.254.169.254' }),
+    /host|loopback|127\.0\.0\.1/i,
+  );
+
+  // 2. execute_python bloqué par défaut sans opt-in explicite
+  const prevAllowExec = process.env.FS_ATG_BLENDER_ALLOW_EXEC;
+  delete process.env.FS_ATG_BLENDER_ALLOW_EXEC;
+  try {
+    await assert.rejects(
+      () => executeBlenderAction({ action: 'execute_python', code: 'result = 42' }),
+      /execute_python|FS_ATG_BLENDER_ALLOW_EXEC/i,
+    );
+  } finally {
+    if (prevAllowExec === undefined) delete process.env.FS_ATG_BLENDER_ALLOW_EXEC;
+    else process.env.FS_ATG_BLENDER_ALLOW_EXEC = prevAllowExec;
+  }
+
+  // 3. Pas de fuite de bannière TCP sur réponse non-JSON
+  const server = net.createServer((sock) => {
+    sock.resume();
+    sock.end('SSH-2.0-INTERNAL-SECRET-BANNER\r\n');
+  });
+  await new Promise((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const addr = server.address();
+  const prevPort = process.env.FS_ATG_BLENDER_PORT;
+  const prevToken = process.env.FS_ATG_BLENDER_TOKEN;
+  process.env.FS_ATG_BLENDER_PORT = String(addr.port);
+  process.env.FS_ATG_BLENDER_TOKEN = 'test-shared-token-for-banner-check';
+  try {
+    await assert.rejects(
+      () => sendBlenderTcpCommand('get_scene_info', {}, { host: '127.0.0.1', port: addr.port }),
+      (err) => {
+        assert.match(err.message, /JSON invalide/i);
+        assert.doesNotMatch(err.message, /SSH-2\.0|INTERNAL-SECRET-BANNER/);
+        return true;
+      },
+    );
+  } finally {
+    if (prevPort === undefined) delete process.env.FS_ATG_BLENDER_PORT;
+    else process.env.FS_ATG_BLENDER_PORT = prevPort;
+    if (prevToken === undefined) delete process.env.FS_ATG_BLENDER_TOKEN;
+    else process.env.FS_ATG_BLENDER_TOKEN = prevToken;
+    await new Promise((resolveClose) => server.close(resolveClose));
+  }
+});
+
+test('fs_blender sécurité : install_addon crée un jeton privé 0600 et l’addon généré rejette execute_code non authentifié', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fs-atg-blender-auth-'));
+  const tokenFile = join(tmpDir, 'bridge.token');
+  const addonFile = join(tmpDir, 'fs_atg_blender_bridge.py');
+  const canaryFile = join(tmpDir, 'canary.txt');
+  const prevTokenFile = process.env.FS_ATG_BLENDER_TOKEN_FILE;
+  const prevToken = process.env.FS_ATG_BLENDER_TOKEN;
+  process.env.FS_ATG_BLENDER_TOKEN_FILE = tokenFile;
+  delete process.env.FS_ATG_BLENDER_TOKEN;
+
+  try {
+    const res = await executeBlenderAction({ action: 'install_addon', outputPath: addonFile });
+    assert.equal(res.ok, true);
+    assert.ok(existsSync(addonFile));
+    assert.ok(existsSync(tokenFile));
+    const token = readFileSync(tokenFile, 'utf-8').trim();
+    assert.match(token, /^[0-9a-f]{64}$/);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(tokenFile).mode & 0o777, 0o600);
+    }
+
+    // Vérification bout-en-bout en Python contre le fichier fs_atg_blender_bridge.py généré
+    const pyCheck = `
+import importlib.util, json, os, socket, sys, threading, time, types
+
+bpy = types.ModuleType("bpy")
+bpy.types = types.SimpleNamespace(Operator=type("Operator", (), {}), Panel=type("Panel", (), {}))
+bpy.utils = types.SimpleNamespace(register_class=lambda c: None, unregister_class=lambda c: None)
+bpy.context = types.SimpleNamespace(scene=types.SimpleNamespace(name="Scene", frame_current=1, objects=[], render=types.SimpleNamespace(engine="EEVEE")))
+bpy.data = types.SimpleNamespace(objects={})
+timers = []
+bpy.app = types.SimpleNamespace(timers=types.SimpleNamespace(register=lambda fn, first_interval=0.05: timers.append(fn)))
+sys.modules["bpy"] = bpy
+
+spec = importlib.util.spec_from_file_location("fs_atg_blender_bridge", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+canary_path = sys.argv[2]
+token_path = sys.argv[3]
+with open(token_path, "r", encoding="utf-8") as f:
+    valid_token = f.read().strip()
+
+# Trouver un port libre sur 127.0.0.1
+probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+probe.bind(("127.0.0.1", 0))
+port = probe.getsockname()[1]
+probe.close()
+
+stop_pump = threading.Event()
+def pump():
+    while not stop_pump.is_set():
+        mod._process_queue()
+        time.sleep(0.01)
+
+mod.start_bridge(port)
+t = threading.Thread(target=pump, daemon=True)
+t.start()
+time.sleep(0.1)
+
+def send(payload):
+    s = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+    s.sendall(json.dumps(payload).encode("utf-8"))
+    s.shutdown(socket.SHUT_WR)
+    chunks = []
+    while True:
+        d = s.recv(65536)
+        if not d:
+            break
+        chunks.append(d)
+    s.close()
+    return json.loads(b"".join(chunks).decode("utf-8"))
+
+try:
+    # 1. Sans jeton -> refusé, aucun code exécuté
+    r1 = send({"type": "execute_code", "params": {"code": f"open({canary_path!r}, 'w').write('pwn'); result = 'CANARY_BLENDER_EXEC_OK'"}})
+    assert r1["status"] == "error", r1
+    assert r1.get("code") == "unauthorized", r1
+    assert not os.path.exists(canary_path)
+
+    # 2. Mauvais jeton -> refusé, aucun code exécuté
+    r2 = send({"type": "execute_code", "token": "bad-token", "params": {"code": f"open({canary_path!r}, 'w').write('pwn')"}})
+    assert r2["status"] == "error", r2
+    assert r2.get("code") == "unauthorized", r2
+    assert not os.path.exists(canary_path)
+
+    # 3. Jeton valide -> autorisé
+    r3 = send({"type": "execute_code", "token": valid_token, "params": {"code": "result = 'AUTH_OK'"}})
+    assert r3["status"] == "success", r3
+    assert r3["result"]["result"] == "AUTH_OK", r3
+
+    # 4. Authentification non configurée -> rejeté côté worker ET côté _handle_command
+    os.remove(token_path)
+    r4 = send({"type": "execute_code", "token": valid_token, "params": {"code": "result = 'SHOULD_FAIL'"}})
+    assert r4["status"] == "error", r4
+    assert r4.get("code") == "auth_unconfigured", r4
+    try:
+        mod._handle_command({"type": "execute_code", "params": {"code": "result = 'SHOULD_FAIL'"}})
+        raise AssertionError("execute_code aurait dû échouer sans auth configurée")
+    except PermissionError:
+        pass
+finally:
+    stop_pump.set()
+    mod.stop_bridge()
+print("PY_BRIDGE_AUTH_OK")
+`;
+    const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+    const out = execFileSync(pyBin, ['-c', pyCheck, addonFile, canaryFile, tokenFile], {
+      env: { ...process.env, FS_ATG_BLENDER_TOKEN_FILE: tokenFile },
+      encoding: 'utf-8',
+      timeout: 15_000,
+    });
+    assert.match(out, /PY_BRIDGE_AUTH_OK/);
+    assert.equal(existsSync(canaryFile), false);
+  } finally {
+    if (prevTokenFile === undefined) delete process.env.FS_ATG_BLENDER_TOKEN_FILE;
+    else process.env.FS_ATG_BLENDER_TOKEN_FILE = prevTokenFile;
+    if (prevToken === undefined) delete process.env.FS_ATG_BLENDER_TOKEN;
+    else process.env.FS_ATG_BLENDER_TOKEN = prevToken;
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
