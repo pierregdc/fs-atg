@@ -925,7 +925,7 @@ async function runJob(job) {
       job.executionMode !== 'patch' &&
       !route.enableCanvas
     );
-    const clientTools = useTools ? toolsForPermissionMode(job.permissionMode, job.executionMode) : [];
+    const clientTools = useTools ? toolsForPermissionMode(job.permissionMode, job.executionMode, job.capabilities || null) : [];
     job.quotaEstimate = estimateFsQuotaAfter({
       model: route.model,
       remainingPct: q?.remainingPct ?? null,
@@ -943,6 +943,7 @@ async function runJob(job) {
       ? createWorkspaceToolRunner({
         workspaceRoot: wsRoot,
         permissionMode: job.permissionMode,
+        capabilities: job.capabilities || null,
         jobId: job.id,
         onMutation: (list) => { recordActivity(job, 'Fichier modifié'); job.filesWritten = list; job.activityPhase = 'file_done'; },
         onCommand: (list) => { recordActivity(job, 'Fin de commande · code ' + (list.at(-1)?.exitCode ?? 'inconnu')); job.commandsRun = list; job.activityPhase = 'command_done'; },
@@ -1358,10 +1359,15 @@ app.page('/', () => {
   });
 });
 for (const fileName of ['interactions.js', 'interactions.css', 'panel.css', 'panel-api.js', 'panel-state.js', 'setup.js', 'setup.css', 'agents-panel.js', 'agents-panel.css']) {
-  app.page(`/${fileName}`, () => new Response(readFileSync(join(__dirname, fileName), 'utf-8'), {
-    contentType: fileName.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
-    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
-  }));
+  app.page(`/${fileName}`, () => {
+    const raw = readFileSync(join(__dirname, fileName), 'utf-8');
+    const st = statSync(join(__dirname, fileName));
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    return new Response(raw, {
+      contentType: fileName.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+      headers: { 'Cache-Control': 'no-cache', ETag: etag },
+    });
+  });
 }
 app.page('/logo.png', () => new Response(readFileSync(join(__dirname, 'logo.png')), {
   contentType: 'image/png',
@@ -2086,9 +2092,11 @@ app.api('/api/computer', async (data) => {
   if (params.action === 'screenshot' && params.screenIndex === undefined && !params.deviceName && !params.region && !params.windowTitle) {
     params.screenIndex = Number(state.selectedScreenIndex ?? 0) || 0;
   }
+  const activeGrant = desktopAccess();
   return await executeComputerAction(params, {
     permissionMode: state.permissionMode || 'acceptEdits',
     computerUseEnabled: state.computerUseEnabled !== false,
+    enforceGrant: Boolean(activeGrant?.until || data?.enforceGrant === true),
   });
 });
 
@@ -2108,7 +2116,7 @@ app.api('/api/agents', async (data) => {
   if (op === 'list') {
     const st = loadState();
     const cachedIds = Array.isArray(modelCache?.ids) ? modelCache.ids : [];
-    const cred = apiCredentialStatus(st);
+    const cred = await apiCredentialStatus(st);
     const hasLiveConn = Boolean(st.hasKey || cred?.configured || cred?.hasKey || cachedIds.length > 0);
     return {
       ok: true,
@@ -2161,6 +2169,7 @@ app.api('/api/agents', async (data) => {
       explicitModel: brief.explicitModel,
       executionMode: brief.executionMode,
       permissionMode: brief.permissionMode,
+      capabilities: brief.capabilities,
       reasoningEffort: st.reasoningEffort || 'deep',
       routingProfile: brief.routingProfile,
       webSearchMode: brief.webSearch,
@@ -3543,11 +3552,10 @@ setInterval(async () => {
   } catch { /* surfaced on next real request */ }
 }, 45_000).unref?.();
 
-// Vérification & installation automatique des mises à jour GitHub (au démarrage + toutes les 30 min).
+// Vérification lecture seule des releases taguées GitHub (jamais de npm install silencieux sur main.zip).
 const runSilentUpdateCheck = async () => {
   try {
-    const st = loadState();
-    const res = await checkAndAutoApplyGithubUpdate({ autoApply: st.autoUpdate !== false });
+    const res = await checkAndAutoApplyGithubUpdate({ autoApply: false });
     if (res?.ok) updateStatusCache = res;
   } catch { /* non-blocking */ }
 };

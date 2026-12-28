@@ -9,7 +9,7 @@ import { MCP_TOOL_CATALOG } from '../plugin/fs_core.mjs';
 
 const serverPath = fileURLToPath(new URL('../plugin/mcp_server.mjs', import.meta.url));
 
-test('surface MCP : les outils de coordination, état et diagnostic sont publiés sans identifiant', async (t) => {
+test('surface MCP : les outils v4 minimaux sont publiés et refusent planB/parts en mode apply', async (t) => {
   const appData = await mkdtemp(join(tmpdir(), 'fs-atg-mcp-surface-'));
   const child = spawn(process.execPath, [serverPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -49,7 +49,7 @@ test('surface MCP : les outils de coordination, état et diagnostic sont publié
         }
         if (message.id === 2) {
           tools = message.result?.tools ?? [];
-          for (const [id, args] of [[3, { planB: true }], [4, { options: { planB: true } }]]) {
+          for (const [id, args] of [[3, { options: { parts: ['bloc 1', 'bloc 2'] } }], [4, { options: { planB: true } }]]) {
             child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call',
               params: { name: 'fs_delegate', arguments: { task: 'Test local', executionMode: 'apply', ...args } } }) + '\n');
           }
@@ -79,5 +79,5 @@ test('surface MCP : les outils de coordination, état et diagnostic sont publié
   assert.deepEqual(names.sort(), MCP_TOOL_CATALOG.map(t => t.name).sort());
   assert.ok(names.includes('fs_undo'));
   assert.ok(names.includes('fs_status'));
-  assert.ok(names.includes('fs_diagnostics'));
+  assert.ok(names.includes('fs_mcp_hub'));
 });

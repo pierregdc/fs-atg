@@ -183,9 +183,9 @@ test('resolveAuthToken gère override env, cache valide, rafraîchissement < 60s
       },
     };
 
-    // 1. Cache encore valide (> 60s avant expiration) : 0 appel fetch
+    // 1. Cache encore valide (> TOKEN_REFRESH_MARGIN_MS = 240s avant expiration) : 0 appel fetch
     let calls = 0;
-    primeWebAccessCache('cached-jwt', Date.now() + 180_000, 'v-test-1');
+    primeWebAccessCache('cached-jwt', Date.now() + 300_000, 'v-test-1');
     const tCached = await resolveAuthToken(st, {
       persist: false,
       fetchImpl: async () => {

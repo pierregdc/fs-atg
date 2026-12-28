@@ -40,7 +40,7 @@ import {
 } from '../tools_engine.mjs';
 import { writeFileSync } from 'node:fs';
 import { COMPUTER_ACTIONS, executeComputerAction } from '../computer_use.mjs';
-import { compareSemver, checkForGithubUpdate } from '../updater.mjs';
+import { applyGithubUpdate, compareSemver, checkForGithubUpdate } from '../updater.mjs';
 import { executeMediaAction } from '../media_tools.mjs';
 import { GIT_ACTIONS, executeGitAction } from '../git_tools.mjs';
 import { mergeJsonMcpConfig, mergeCodexTomlConfig, installForTargets } from '../cli.mjs';
@@ -187,33 +187,56 @@ test('runAutonomousComputerLoop s’arrête proprement sur action sensible (conf
   assert.match(res.confirmationReason, /Paiement/i);
 });
 
-test('compareSemver & checkForGithubUpdate détectent une mise à jour GitHub', async () => {
+test('compareSemver & checkForGithubUpdate vérifient les releases taguées et SHA-256', async () => {
   assert.equal(compareSemver('2.7.0', '2.6.1') > 0, true);
   assert.equal(compareSemver('2.6.1', '2.6.1'), 0);
   assert.equal(compareSemver('2.5.0', '2.6.1') < 0, true);
 
-  const mockFetch = async (url) => {
-    if (String(url).includes('/commits/')) {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          sha: 'abcdef1234567890abcdef1234567890abcdef12',
-          commit: { message: 'feat: nouvelle version', committer: { date: '2026-11-28T12:00:00Z' } },
-        }),
-      };
-    }
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ version: '9.9.9' }),
+  const expectedHash = 'a'.repeat(64);
+  const tmpDir = mkdtempSync(join(tmpdir(), 'fs-atg-upd-rel-'));
+  const metaFile = join(tmpDir, 'meta.json');
+  try {
+    const mockFetch = async (url) => {
+      if (String(url).includes('/releases/latest')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'v9.9.9',
+            name: 'Release 9.9.9',
+            published_at: '2026-11-28T12:00:00Z',
+            html_url: 'https://github.com/pierregdc/fs-atg/releases/tag/v9.9.9',
+            assets: [{ name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/pierregdc/fs-atg/releases/download/v9.9.9/SHA256SUMS.txt' }],
+          }),
+        };
+      }
+      if (String(url).includes('SHA256SUMS.txt')) {
+        return { ok: true, status: 200, text: async () => `${expectedHash}  v9.9.9.zip\n` };
+      }
+      return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     };
-  };
-  const check = await checkForGithubUpdate({ fetchImpl: mockFetch, force: true });
-  assert.equal(check.ok, true);
-  assert.equal(check.updateAvailable, true);
-  assert.equal(check.remoteVersion, '9.9.9');
-  assert.equal(check.remoteSha, 'abcdef1');
+    const check = await checkForGithubUpdate({ fetchImpl: mockFetch, force: true, metaFile });
+    assert.equal(check.ok, true);
+    assert.equal(check.updateAvailable, true);
+    assert.equal(check.remoteVersion, '9.9.9');
+    assert.equal(check.releaseTag, 'v9.9.9');
+    assert.equal(check.expectedSha256, expectedHash);
+    assert.match(check.releaseZipUrl, /\/archive\/refs\/tags\/v9\.9\.9\.zip$/);
+
+    // Un ZIP dont le SHA-256 ne correspond pas est rejeté avant écriture
+    const badZipFetch = async (url) => {
+      if (String(url).endsWith('.zip')) {
+        return { ok: true, status: 200, arrayBuffer: async () => Buffer.alloc(2048, 1) };
+      }
+      return mockFetch(url);
+    };
+    await assert.rejects(
+      () => applyGithubUpdate({ fetchImpl: badZipFetch, metaFile }),
+      /SHA-256 invalide/i,
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('fs_media canvas_to_hyperframes génère un projet HyperFrames prêt au rendu', async () => {
@@ -305,20 +328,19 @@ test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le q
   assert.equal(rLowBudget.reasoningEffort, 'standard');
 });
 
-test('updater détecte une mise à jour même si api.github.com est rate-limité (403)', async () => {
+test('updater refuse main.zip si api.github.com est rate-limité (403) ou sans release taguée', async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'fs-atg-upd-'));
   const metaFile = join(tmpDir, 'meta.json');
   try {
-    const mockFetch = async (url) => {
-      if (String(url).includes('api.github.com')) {
-        return { ok: false, status: 403, json: async () => ({ message: 'API rate limit exceeded' }) };
-      }
-      return { ok: true, status: 200, json: async () => ({ version: '9.9.9' }) };
-    };
+    const mockFetch = async () => ({ ok: false, status: 403, json: async () => ({ message: 'API rate limit exceeded' }) });
     const res = await checkForGithubUpdate({ fetchImpl: mockFetch, force: true, metaFile });
     assert.equal(res.ok, true);
-    assert.equal(res.updateAvailable, true);
-    assert.equal(res.remoteVersion, '9.9.9');
+    assert.equal(res.updateAvailable, false);
+    assert.equal(res.releaseTag, null);
+    await assert.rejects(
+      () => applyGithubUpdate({ fetchImpl: mockFetch, metaFile }),
+      /main\.zip/i,
+    );
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

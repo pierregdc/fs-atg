@@ -7,7 +7,8 @@
  *   garder le contexte Antigravity minimal (zéro surcharge de schémas MCP).
  * - Détecte les autres plugins Antigravity installés pour éviter tout doublon ou conflit.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -124,6 +125,52 @@ function expandWinPath(tpl) {
     .replaceAll('{HOME}', homedir());
 }
 
+const execFileAsync = promisify(execFile);
+const RUNTIME_CACHE_TTL_MS = 5 * 60_000;
+let runtimeCache = { at: 0, value: null };
+let runtimeScanInFlight = null;
+
+async function commandExistsAsync(cmd) {
+  if (!cmd) return false;
+  try {
+    const checker = process.platform === 'win32' ? 'where.exe' : 'which';
+    const { stdout } = await execFileAsync(checker, [cmd], { encoding: 'utf8', timeout: 2500, windowsHide: true });
+    return Boolean(String(stdout || '').trim());
+  } catch {
+    return false;
+  }
+}
+
+export async function detectRuntimesAsync({ force = false } = {}) {
+  if (!force && runtimeCache.value && (Date.now() - runtimeCache.at) < RUNTIME_CACHE_TTL_MS) {
+    return runtimeCache.value;
+  }
+  if (!runtimeScanInFlight) {
+    runtimeScanInFlight = (async () => {
+      const [node, npx, uvx, git, py, py3, docker] = await Promise.all([
+        commandExistsAsync('node'),
+        commandExistsAsync('npx'),
+        commandExistsAsync('uvx'),
+        commandExistsAsync('git'),
+        commandExistsAsync('python'),
+        commandExistsAsync('python3'),
+        commandExistsAsync('docker'),
+      ]);
+      const value = {
+        node, npx, uvx, git,
+        python: py || py3,
+        docker,
+        nodeSqlite: (() => {
+          try { return Number(process.versions.node.split('.')[0]) >= 22; } catch { return false; }
+        })(),
+      };
+      runtimeCache = { at: Date.now(), value };
+      return value;
+    })().finally(() => { runtimeScanInFlight = null; });
+  }
+  return await runtimeScanInFlight;
+}
+
 function commandExists(cmd) {
   if (!cmd) return false;
   try {
@@ -136,7 +183,13 @@ function commandExists(cmd) {
 }
 
 export function detectRuntimes() {
-  return {
+  if (runtimeCache.value && (Date.now() - runtimeCache.at) < RUNTIME_CACHE_TTL_MS) {
+    return runtimeCache.value;
+  }
+  // Kick off non-blocking refresh in background so event loop stays responsive on future calls
+  void detectRuntimesAsync().catch(() => {});
+  if (runtimeCache.value) return runtimeCache.value;
+  const value = {
     node: commandExists('node'),
     npx: commandExists('npx'),
     uvx: commandExists('uvx'),
@@ -150,6 +203,8 @@ export function detectRuntimes() {
       } catch { return false; }
     })(),
   };
+  runtimeCache = { at: Date.now(), value };
+  return value;
 }
 
 function checkPort(port, timeoutMs = 350) {
