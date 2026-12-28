@@ -27,7 +27,7 @@ let cachedQuota = { at: 0, value: null };
 let cachedBundle = { at: 0, value: null };
 
 const VIRTUAL_MODELS = [
-  { id: 'fs-auto', label: 'France Student (Auto)', directive: null, effort: null },
+  { id: 'fs-auto', label: 'France Student (Auto)', directive: null, effort: 'auto' },
   { id: 'fs-quality', label: 'France Student (Fort)', directive: '/quality', effort: 'deep' },
   { id: 'fs-max', label: 'France Student (Max)', directive: '/max', effort: 'max' },
   { id: 'fs-eco', label: 'France Student (Éco)', directive: '/eco', effort: 'standard' },

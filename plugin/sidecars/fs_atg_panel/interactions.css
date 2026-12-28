@@ -1,0 +1,68 @@
+:is(#versionsDialog,#duelDialog) { width:min(1100px,96vw); max-height:90vh; background:var(--fs-card,#111827); color:var(--fs-fg); border:1px solid var(--fs-line); border-radius:14px; padding:14px }
+:is(#versionsDialog,#duelDialog)::backdrop {background:#080b13aa}
+.versions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px}
+.versions pre,#changeList pre,.fs-output {white-space:pre-wrap;overflow-wrap:anywhere;max-height:52vh;overflow:auto;background:var(--fs-recessed);border-radius:8px;padding:10px;font-size:12px}
+:is(#versionsDialog,#duelDialog) form {display:flex;justify-content:flex-end;margin-bottom:6px}
+#changeList label,.fs-controls label {display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 0}
+.fs-controls {display:grid;gap:6px;margin:6px 0 12px}
+.fs-controls input[type=number]{width:5.2em;margin-inline-start:auto}
+.fs-controls input:not([type=checkbox]),.fs-controls select {padding:6px;background:var(--fs-recessed);color:inherit;border:1px solid var(--fs-line);border-radius:7px;max-width:100%}
+#pager {align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#pager:not([hidden]){display:flex}
+#quickAskCard:focus-within {border-color:color-mix(in srgb,var(--fs-accent) 50%,transparent)}
+#quickAskSendBtn::after {content:"↗";display:inline-block;margin-left:6px}
+#quickAskSendBtn:disabled::after {content:"…"}
+#quickAskSendBtn {position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}
+.fs-fold>summary {list-style:none;display:flex;align-items:center;gap:7px}
+.fs-fold>summary::before {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;rotate:-45deg;opacity:.72;flex-shrink:0}
+.fs-fold[open]>summary::before {rotate:45deg}
+#currentRoute {margin-left:auto;color:var(--fs-accent);max-width:48%}
+#quickAskInput {resize:vertical;line-height:1.55}
+#quickAskCard .quick-ask-title {font-size:13px}
+#quickAskCard .quick-ask-head {margin-top:5px}
+#quickAskCard #moreAsk {margin:0}
+#quickAskCard #moreAsk>summary {font-size:12px}
+#quickAskCard .quick-ask-actions {margin-top:2px}
+#quickAskCard #chooseProject {text-align:left;justify-content:flex-start;font-weight:500;line-height:1.5}
+#tab-dash .hero {padding-block:11px}
+#quickAskCard .quick-ask-ta::placeholder {color:var(--fs-muted,#98a5bb);opacity:.9}
+#tab-dash #quickAskSendBtn {font-size:13px;letter-spacing:.01em}
+.fs-feedback {position:fixed;pointer-events:none;z-index:9999;background:var(--fs-accent);border-radius:100%;width:7px;height:7px}
+@keyframes fsReveal {from{opacity:0;translate:0 5px}to{opacity:1;translate:0}}
+@keyframes fsFocus {from{scale:.97;opacity:.5}to{scale:1;opacity:1}}
+@keyframes fsApprove {0%{box-shadow:0 0 0 0 #f7af4c66}100%{box-shadow:0 0 0 7px transparent}}
+@keyframes fsPass {from{translate:-150% 0}to{translate:300% 0}}
+@media(prefers-reduced-motion:no-preference) {
+ body:not([data-motion=still]) {--fs-time:180ms}
+ body[data-motion=lively] {--fs-time:290ms}
+ body:not([data-motion=still]) :is(.fs-fold>summary::before,#quickAskSendBtn::after,.fs-fold>summary,#quickAskCard,#chooseProject,.review-file) {transition:rotate var(--fs-time),translate var(--fs-time),color var(--fs-time),border-color var(--fs-time),scale var(--fs-time)}
+ body:not([data-motion=still]) .fs-fold>summary:hover {color:var(--fs-accent)}
+ body:not([data-motion=still]) #quickAskSendBtn:hover::after {translate:2px -2px}
+ body:not([data-motion=still]) #quickAskSendBtn:disabled::before {content:"";position:absolute;inset:0 auto 0 0;width:45%;background:linear-gradient(100deg,transparent,#ffffff42,transparent);animation:fsPass 1.35s ease-in-out infinite}
+ body:not([data-motion=still]) :is(dialog[open],.review-file:checked) {animation:fsFocus var(--fs-time) ease-out}
+ body:not([data-motion=still]) :is(.fs-fold[open]>:not(summary),.hist-detail,.fs-output:not(:empty),#memFactsList>details,#reviewStatus:not(:empty)) {animation:fsReveal var(--fs-time) ease-out both}
+ body:not([data-motion=still]) #approvalBox:not([hidden]) {animation:fsApprove .6s ease-out}
+ body:not([data-motion=still]) #quickAskCard:focus-within {box-shadow:0 0 0 2px color-mix(in srgb,var(--fs-accent) 9%,transparent)}
+}
+body[data-motion=still] *,body[data-motion=still] *::before,body[data-motion=still] *::after {transition:none!important;animation:none!important}
+@media(max-width:280px){#mainTabs .tab-btn{font-size:10px!important}#mainTabs .ico{width:14px}}
+
+#profileBox,#desktopScope,#browserAccess,.fs-controls,.fs-controls>*{min-width:0;overflow-wrap:anywhere}
+#profileBox textarea{width:100%;min-height:84px;resize:vertical;font:11px/1.5 monospace;padding:8px;color:inherit;background:var(--fs-recessed);border:1px solid var(--fs-line);border-radius:8px;box-sizing:border-box}
+:is(#profileBox,#desktopScope,#browserAccess) button,.feedback-reason,#desktopScope select,#accessMinutes,#benchmarkCase{font:inherit;font-size:12px;line-height:1.4;padding:6px 9px;margin:3px 2px;max-width:100%;white-space:normal;overflow-wrap:anywhere;color:inherit;background:var(--fs-recessed);border:1px solid var(--fs-line);border-radius:8px;cursor:pointer}
+#desktopScope label{display:block;margin:6px 0}
+:is(#desktopScope,#browserAccess,#profileBox) button:hover{border-color:var(--fs-accent)}
+#profileSave,#maskShare,#accessOnce{font-weight:600;color:var(--fs-accent)}
+#profileDiff:empty{display:none}
+#accessInfo,#desktopStatus,#profileDiff,#benchmarkResults{font-size:11px;line-height:1.55}
+@media(prefers-reduced-motion:no-preference){
+ body:not([data-motion=still]) :is(#maskTools,#desktopStatus,#profileDiff,#benchmarkResults):not(:empty){animation:fsReveal var(--fs-time) ease-out}
+ body:not([data-motion=still]) :is(#desktopScope,#browserAccess,#profileBox) button{transition:background .16s,translate .16s,border-color .16s}
+ body:not([data-motion=still]) :is(#desktopScope,#browserAccess,#profileBox) button:hover{translate:0 -1px}
+}
+
+#duelDialog article{min-width:0;overflow-wrap:anywhere}
+
+#fsWaitStack{position:fixed;left:10px;right:10px;bottom:calc(74px + env(safe-area-inset-bottom,0px));max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto;z-index:140}
+.fs-wait{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;overflow-wrap:break-word;background:var(--fs-card-solid,var(--fs-card,#111827));color:var(--fs-fg,#f3f4f6);border:1px solid var(--fs-line,rgba(255,255,255,0.18));border-radius:11px;padding:8px 10px;font-size:12px;box-shadow:0 12px 30px rgba(0,0,0,0.45)}
+button[aria-busy=true]{cursor:progress;opacity:.65}

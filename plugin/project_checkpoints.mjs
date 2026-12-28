@@ -8,7 +8,11 @@ import { SENSITIVE_FILE_RE } from './tools_engine.mjs';
 const dataRoot = join(dirname(STATE_PATH), '.fsatg_checkpoints');
 const excluded = new Set([
   '.git', '.hg', '.svn', '.aws', '.ssh', '.codex', '.gnupg', '.agents', '.idea', '.cache',
-  '.frst', '.frst-tmp', 'project-checkpoints', 'deferred-work', 'node_modules', 'dist', 'build', 'coverage', '.next', '.venv', 'venv',
+  '.frst', '.frst-tmp', 'project-checkpoints', 'deferred-work',
+  'node_modules', 'dist', 'build', 'out', 'target', 'coverage', 'vendor',
+  '.next', '.nuxt', '.output', '.svelte-kit', '.turbo', '.vite', '.parcel-cache',
+  '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache',
+  '.gradle', '.dart_tool', 'pods', 'deriveddata', 'obj',
 ]);
 const maxBytes = 32 * 1024 * 1024;
 const maxFiles = 3_000;

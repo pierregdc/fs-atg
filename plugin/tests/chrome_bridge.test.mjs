@@ -26,8 +26,7 @@ test('Manifest Chrome du dépôt', { skip: !existsSync(join(REPO_DIR, 'chrome-ex
   assert.ok(manifest.host_permissions.includes('http://127.0.0.1/*'));
 });
 
-test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte de réception, sécurité plan & archive ZIP', async () => {
-  assert.ok(MCP_TOOL_CATALOG.some((t) => t.name === 'fs_chrome'));
+test('v2.11.0 Extension Chrome (chrome_bridge) : pont local, commandes, boîte de réception, sécurité plan & archive ZIP', async () => {
   assert.ok(CHROME_READ_ACTIONS.includes('debug_page'));
   assert.ok(CHROME_READ_ACTIONS.includes('extract_markdown'));
   assert.ok(CHROME_WRITE_ACTIONS.includes('click'));
@@ -36,14 +35,8 @@ test('v2.11.0 Extension Chrome (fs_chrome) : pont MCP local, commandes, boîte d
   // 1. Archive ZIP téléchargeable & manifest MV3 v1.3.0 valides
   assert.ok(existsSync(CHROME_EXTENSION_ZIP_PATH), 'fs-atg-chrome-extension.zip manquant');
   assert.ok(statSync(CHROME_EXTENSION_ZIP_PATH).size > 40_000, 'Archive ZIP trop petite');
-  // 2. Enregistrement MCP & carte UI dans le panneau
-  const mcpSrc = readFileSync(join(PLUGIN_DIR, 'mcp_server.mjs'), 'utf-8');
-  assert.match(mcpSrc, /registerTool\(\s*'fs_chrome'/);
-  const html = readFileSync(join(PLUGIN_DIR, 'sidecars', 'fs_atg_panel', 'index.html'), 'utf-8');
-  assert.match(html, /id="chromeExtDownloadBtn"/);
-  assert.match(html, /\/api\/chrome\/download/);
 
-  // 3. Optionnel par défaut (chromeExtensionEnabled === false) & blocage écriture en mode plan
+  // 2. Optionnel par défaut (chromeExtensionEnabled === false) & blocage écriture en mode plan
   assert.equal(DEFAULT_STATE.chromeExtensionEnabled, false);
   const disabledStatus = await executeChromeAction({ action: 'status' }, { chromeExtensionEnabled: false });
   assert.equal(disabledStatus.ok, true);
