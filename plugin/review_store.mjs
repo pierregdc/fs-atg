@@ -237,3 +237,19 @@ export function undoReview(id, { storeDir = REVIEW_DIR } = {}) {
   }
   return publicReview(record);
 }
+
+export function compareReview(id, path, { storeDir = REVIEW_DIR } = {}) {
+  const record = loadReview(id, { storeDir });
+  const change = record.changes.find((c) => c.path === path);
+  if (!change) throw new Error('Fichier absent de la revue');
+  const { abs } = resolveSafe(record.workspaceRoot, path);
+  const exists = existsSync(abs);
+  if (exists && statSync(abs).size > REVIEW_MAX_FILE_BYTES) throw new Error('Fichier actuel trop volumineux');
+  const current = exists ? textFile(abs) : null;
+  return {
+    initial: change.existed ? change.before : null,
+    current,
+    proposed: change.content,
+    conflict: exists !== change.existed || (exists && sha256(current) !== change.beforeHash),
+  };
+}

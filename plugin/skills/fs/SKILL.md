@@ -1,10 +1,10 @@
 ---
 name: fs
-description: Déléguer une demande à France Student depuis Antigravity.
+description: Déléguer une tâche technique (code, debug, refactor) à France Student via fs_delegate.
 ---
-
-Si le dossier est inconnu, repère-le en une lecture rapide. Appelle `fs_delegate` avec `/fs ` + la demande exacte, le dossier de travail absolu si disponible, et `contextMode="minimal"`. Respecte les permissions du panneau ou celles demandées. En mode lecture, présente le résultat sans appliquer de modifications.
-
-Si le job est encore en cours, attends-le avec `fs_job_status` et le même `jobId`. Affiche le bilan des fichiers et des commandes réellement observés.
-
-Pour une modification, choisis `executionMode="apply"`. Si le budget de tours est atteint, reprends avec `parentJobId` et `nextHint`. Réserve `options.planB` aux réponses textuelles sans accès aux fichiers.
+Délègue la demande à France Student en un seul appel `fs_delegate` (sans pré-lecture inutile du dépôt) :
+- Indique `task`, `workspaceRoot` (chemin absolu) et `files` si connus.
+- Passe `executionMode="apply"` pour modifier sur disque, `plan` pour analyser, `patch` pour un diff.
+- Laisse le routage adaptatif automatique (`auto`) sauf surcharge explicite (`/eco`, `/max` ou modèle demandé).
+- Si le job reste en cours, attends avec `fs_job_status` (`waitSeconds=110`, max `120`).
+- Vérifie `filesWritten` et `commandsRun` avant de conclure.

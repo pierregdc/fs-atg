@@ -1,27 +1,45 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import net from 'node:net';
+/**
+ * mcp_hub.mjs — Hub MCP Productivité v4.0.0 (France Student [ATG]).
+ *
+ * - 100 % axé productivité & développement (18 connecteurs curatés en 4 catégories : Code, Web, Données, Notes).
+ * - Zéro connecteur jeu/loisir/social parasite (Discord, Roblox, Minecraft, Spotify, OBS… retirés).
+ * - 4 ponts natifs instantanés zéro dépendance (`git`, `fetch`, `documents`, `sqlite`) + protocole MCP complet
+ *   pour tous les serveurs externes `stdio`, `http` (Streamable HTTP) et `sse` :
+ *   `ping`, `tools`, `call`, `resources`, `read_resource`, `prompts`, `verify_all`, `add_custom`, `remove_custom`.
+ * - Zéro pollution de `plugin/mcp_config.json` : Antigravity ne charge qu'un seul outil `fs_mcp_hub`.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CREDENTIAL_TARGET, readCredential, writeCredential } from './credential_store.mjs';
 import {
   addCloudMcpServer,
   buildFsCloudMcpPayload,
   CONNECTOR_VERSION,
-  controlDeskDock,
   deleteCloudMcpServer,
   fetchCloudMcpServers,
   loadState,
+  measureAntigravityFootprint,
+  saveState,
   updateCloudMcpServer,
 } from './fs_core.mjs';
-
-export const MCP_HUB_ACTIONS = Object.freeze([
-  'list', 'probe', 'enable', 'disable', 'configure', 'export_config',
-  'ping', 'tools', 'call', 'resources', 'read_resource', 'prompts',
-  'cloud_list', 'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs',
-  'blender', 'roblox', 'deskdock',
-]);
+import { executeGitAction } from './git_tools.mjs';
+import { executeWebFetch } from './web_fetch.mjs';
+import { executeDocRead } from './doc_tools.mjs';
+import {
+  clearPcScanCache,
+  detectAntigravityPlugins,
+  detectRuntimes,
+  humanizeMcpSetup,
+  normalizeScanDecision,
+  provisionAndConnectMcp,
+  purgeLegacyScanEntries,
+  scanPcForMcpApps,
+  searchUnifiedMcpCatalog,
+  syncAntigravityMcpEntry,
+} from './pc_mcp_scanner.mjs';
 import { logEvent } from './logger.mjs';
 import { safeChildEnv } from './tools_engine.mjs';
 import { validatePublicHttpUrl } from './web_fetch.mjs';
@@ -44,8 +62,8 @@ const LAUNCHER_PRE_PACKAGE_FLAGS = new Set(['-y', '--yes', '-q', '--quiet', '--n
 
 const PLAN_BLOCKED_HUB_ACTIONS = new Set([
   'configure', 'import_local', 'enable', 'disable',
-  'ping', 'tools', 'call', 'resources', 'read_resource', 'prompts',
-  'blender', 'roblox',
+  'add_custom', 'remove_custom', 'set_decision', 'install_connector',
+  'ping', 'test', 'verify_all', 'tools', 'call', 'resources', 'read_resource', 'prompts',
   'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs',
 ]);
 
@@ -111,891 +129,505 @@ export function validateStdioCommand(command, args = []) {
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-export const MCP_HUB_CONFIG_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_mcp_hub.json');
-export const MCP_HUB_CACHE_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_mcp_cache.json');
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const HUB_STATE_DIR = String(process.env.FS_ATG_STATE_DIR || '').trim() || join(__dirname, 'sidecars', 'fs_atg_panel');
+export const MCP_HUB_CONFIG_PATH = join(HUB_STATE_DIR, '.fsatg_mcp_hub.json');
+export const MCP_HUB_CACHE_PATH = join(HUB_STATE_DIR, '.fsatg_mcp_cache.json');
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
+export const MCP_HUB_ACTIONS = Object.freeze([
+  'list', 'status', 'probe', 'compatibility', 'scan_pc', 'catalog_search',
+  'enable', 'disable', 'configure', 'set_decision', 'install_connector',
+  'add_custom', 'remove_custom', 'detect_local', 'import_local', 'export_config',
+  'ping', 'test', 'verify_all', 'tools', 'call', 'resources', 'read_resource', 'prompts',
+  'cloud_list', 'cloud_add', 'cloud_update', 'cloud_delete', 'sync_to_fs',
+]);
 
 export const MCP_HUB_CATEGORIES = Object.freeze({
-  '3d-games': '3D, Jeux & Création',
-  'web-search': 'Web, Scraping & Média',
-  'ai-memory': 'Mémoire IA, Raisonnement & Graphes',
-  databases: 'Bases de données & Backend',
-  devops: 'Code, Git & Cloud DevOps',
-  productivity: 'Productivité, Business & Domotique',
+  code: 'Code & Dev',
+  web: 'Web & Recherche',
+  data: 'Données & Bases',
+  notes: 'Notes & Organisation',
 });
 
+export const DEFAULT_ENABLED_MCPS = Object.freeze([
+  'git',
+  'fetch',
+  'documents',
+  'sqlite',
+  'context7',
+  'sequential-thinking',
+]);
+
 /**
- * 66 verified GitHub & official MCP connectors + local application bridges across 6 categories.
- * Supports stdio, Streamable HTTP, SSE, and native Blender/Roblox bridges.
+ * Curated productivity-only MCP connectors (18 verified tools across Code, Web, Data, Notes).
+ * Zero gaming, social chat, entertainment, or duplicate Antigravity bloat.
  */
 export const MCP_HUB_CATALOG = Object.freeze([
-  // --- 3D, Jeux & Création (13) ---
+  // --- Code & Dev (5) ---
   {
-    id: 'blender',
-    name: 'Blender 3D',
-    category: '3d-games',
-    description: 'Pilote Blender (création de scènes 3D, maillages, matériaux, rendus Python bpy via socket 9876 ou CLI).',
-    command: 'uvx',
-    args: ['blender-mcp'],
-    defaultPort: 9876,
-    bridgeType: 'blender',
-    repo: 'https://github.com/ahujasid/blender-mcp',
+    id: 'git',
+    name: 'Git local',
+    category: 'code',
+    description: 'Inspecte status, diff, log, branches, show et stash en lecture seule (natif, instantané).',
+    command: '',
+    args: [],
+    bridgeType: 'native',
     envKeys: [],
-  },
-  {
-    id: 'roblox',
-    name: 'Roblox Studio',
-    category: '3d-games',
-    description: 'Connecteur Roblox Studio & Rojo (scripts Luau, instances DataModel, Workspace, pont HTTP local 44755).',
-    command: 'npx',
-    args: ['-y', 'robloxstudio-mcp'],
-    defaultPort: 44755,
-    bridgeType: 'roblox',
-    repo: 'https://github.com/gmh5225/vibe-blocks-mcp',
-    envKeys: ['ROBLOX_API_KEY'],
-  },
-  {
-    id: 'unity',
-    name: 'Unity Engine',
-    category: '3d-games',
-    description: 'Contrôle Unity Editor (GameObjects, scènes, composants C#, compilation et Play Mode via port 6400).',
-    command: 'npx',
-    args: ['-y', '@unity-mcp/server'],
-    defaultPort: 6400,
-    bridgeType: 'tcp',
-    repo: 'https://github.com/IvanMurzak/Unity-MCP',
-    envKeys: [],
-  },
-  {
-    id: 'unreal',
-    name: 'Unreal Engine 5',
-    category: '3d-games',
-    description: 'Pilote Unreal Editor via Remote Control API (acteurs, Blueprints, matériaux, niveau actif sur port 30010).',
-    command: 'uvx',
-    args: ['unreal-mcp'],
-    defaultPort: 30010,
-    bridgeType: 'http',
-    repo: 'https://github.com/chongdashu/unreal-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'godot',
-    name: 'Godot Engine 4',
-    category: '3d-games',
-    description: 'Inspecte et édite les scènes Godot (.tscn), nœuds et scripts GDScript via LSP/DAP (port 6005).',
-    command: 'npx',
-    args: ['-y', '@godot-mcp/server'],
-    defaultPort: 6005,
-    bridgeType: 'tcp',
-    repo: 'https://github.com/Coding-Solo/godot-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'figma',
-    name: 'Figma Design',
-    category: '3d-games',
-    description: 'Lit les maquettes Figma, composants, variables CSS/Design Tokens et exporte les assets SVG/PNG.',
-    command: 'npx',
-    args: ['-y', 'figma-developer-mcp', '--stdio'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/GLips/Figma-Context-MCP',
-    envKeys: ['FIGMA_API_KEY'],
-  },
-  {
-    id: 'aseprite',
-    name: 'Aseprite Pixel Art',
-    category: '3d-games',
-    description: 'Génère et exporte des spritesheets, palettes et animations pixel-art via Aseprite CLI / MCP.',
-    command: 'uvx',
-    args: ['aseprite-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/diivi/aseprite-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'minecraft',
-    name: 'Minecraft Bot & Builder',
-    category: '3d-games',
-    description: 'Contrôle un bot Minecraft (Mineflayer) : construction 3D, inventaire, chat et exploration serveur.',
-    command: 'npx',
-    args: ['-y', 'minecraft-mcp-server'],
-    defaultPort: 25565,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/yuniko-software/minecraft-mcp-server',
-    envKeys: [],
-  },
-  {
-    id: 'obs-studio',
-    name: 'OBS Studio WebSocket',
-    category: '3d-games',
-    description: 'Pilote OBS Studio via WebSocket (scènes, sources, enregistrement, streaming et transitions sur port 4455).',
-    command: 'npx',
-    args: ['-y', 'obs-mcp'],
-    defaultPort: 4455,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/royshil/obs-mcp',
-    envKeys: ['OBS_WEBSOCKET_PASSWORD'],
-  },
-  {
-    id: 'canva',
-    name: 'Canva Design Studio',
-    category: '3d-games',
-    description: 'Crée, redimensionne, commente et exporte des designs Canva directement via le serveur MCP officiel.',
-    command: 'npx',
-    args: ['-y', 'mcp-remote', 'https://mcp.canva.com/mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/canva/canva-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'excalidraw',
-    name: 'Excalidraw Diagrammes',
-    category: '3d-games',
-    description: 'Crée et édite des schémas d’architecture, wireframes et tableaux blancs Excalidraw en JSON/SVG.',
-    command: 'npx',
-    args: ['-y', 'excalidraw-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/yctimlin/mcp_excalidraw',
-    envKeys: [],
-  },
-  {
-    id: 'sketchfab',
-    name: 'Sketchfab 3D Assets',
-    category: '3d-games',
-    description: 'Recherche et télécharge des modèles 3D glTF/FBX/OBJ depuis Sketchfab pour Blender, Unity ou Roblox.',
-    command: 'uvx',
-    args: ['sketchfab-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['SKETCHFAB_API_TOKEN'],
-  },
-  {
-    id: 'mermaid-mcp',
-    name: 'Mermaid Charts',
-    category: '3d-games',
-    description: 'Génère et valide des diagrammes Mermaid (flowcharts, séquences, ERD, Gantt) en SVG/PNG.',
-    command: 'npx',
-    args: ['-y', '@peng-shawn/mermaid-mcp-server'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/peng-shawn/mermaid-mcp-server',
-    envKeys: [],
-  },
-
-  // --- Web, Scraping & Média (12) ---
-  {
-    id: 'playwright',
-    name: 'Playwright Testing',
-    category: 'web-search',
-    description: 'Tests E2E multi-navigateurs, assertions DOM, traces réseau et captures Playwright.',
-    command: 'npx',
-    args: ['-y', '@playwright/mcp@latest'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/microsoft/playwright-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'puppeteer',
-    name: 'Puppeteer Headless',
-    category: 'web-search',
-    description: 'Automatisation Chromium et génération de PDF/captures via Puppeteer.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-puppeteer'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-  {
-    id: 'firecrawl',
-    name: 'Firecrawl Web Scraper',
-    category: 'web-search',
-    description: 'Crawl profond, extraction Markdown propre, recherche structurée et scraping anti-JS Firecrawl.',
-    command: 'npx',
-    args: ['-y', 'firecrawl-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/mendableai/firecrawl-mcp-server',
-    envKeys: ['FIRECRAWL_API_KEY'],
-  },
-  {
-    id: 'exa',
-    name: 'Exa Neural Search',
-    category: 'web-search',
-    description: 'Moteur de recherche sémantique IA ultra-précis pour articles techniques, GitHub, papers et entreprises.',
-    command: 'npx',
-    args: ['-y', 'exa-mcp-server'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/exa-labs/exa-mcp-server',
-    envKeys: ['EXA_API_KEY'],
-  },
-  {
-    id: 'tavily',
-    name: 'Tavily AI Search',
-    category: 'web-search',
-    description: 'Recherche web temps réel optimisée pour agents IA avec extraction de réponses sourcées.',
-    command: 'npx',
-    args: ['-y', 'tavily-mcp@latest'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/tavily-ai/tavily-mcp',
-    envKeys: ['TAVILY_API_KEY'],
-  },
-  {
-    id: 'perplexity',
-    name: 'Perplexity Sonar',
-    category: 'web-search',
-    description: 'Interroge les modèles Perplexity Sonar (recherche web + citations en direct).',
-    command: 'npx',
-    args: ['-y', 'server-perplexity-ask'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/ppl-ai/modelcontextprotocol',
-    envKeys: ['PERPLEXITY_API_KEY'],
-  },
-  {
-    id: 'brave-search',
-    name: 'Brave Search API',
-    category: 'web-search',
-    description: 'Recherche web, images et actualités via l’API officielle Brave Search.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-brave-search'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['BRAVE_API_KEY'],
-  },
-  {
-    id: 'fetch',
-    name: 'Fetch Officiel MCP',
-    category: 'web-search',
-    description: 'Serveur de référence officiel MCP : télécharge des pages web et les convertit en Markdown propre.',
-    command: 'uvx',
-    args: ['mcp-server-fetch'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-  {
-    id: 'browserbase',
-    name: 'Browserbase Cloud',
-    category: 'web-search',
-    description: 'Navigateurs cloud isolés avec Stagehand pour automatisation web résiliente à grande échelle.',
-    command: 'npx',
-    args: ['-y', '@browserbasehq/mcp-server-browserbase'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/browserbase/mcp-server-browserbase',
-    envKeys: ['BROWSERBASE_API_KEY', 'BROWSERBASE_PROJECT_ID'],
   },
   {
     id: 'context7',
-    name: 'Context7 Live Docs',
-    category: 'web-search',
-    description: 'Documentation à jour des librairies et frameworks (React, Next, Tailwind, Three.js, etc.).',
+    name: 'Context7 Docs',
+    category: 'code',
+    description: 'Documentation technique officielle et à jour des bibliothèques (React, Next, Node, Python…).',
     command: 'npx',
     args: ['-y', '@upstash/context7-mcp'],
-    defaultPort: null,
     bridgeType: 'stdio',
     repo: 'https://github.com/upstash/context7',
     envKeys: [],
   },
   {
-    id: 'ffmpeg',
-    name: 'FFmpeg Audio & Vidéo',
-    category: 'web-search',
-    description: 'Conversion vidéo/audio, découpage, extraction de pistes et compression FFmpeg.',
-    command: 'uvx',
-    args: ['ffmpeg-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/video-creator/ffmpeg-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'youtube',
-    name: 'YouTube Transcripts',
-    category: 'web-search',
-    description: 'Récupère et résume les sous-titres et chapitres de vidéos YouTube.',
-    command: 'npx',
-    args: ['-y', '@kimtaeyoon83/mcp-server-youtube-transcript'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/kimtaeyoon83/mcp-server-youtube-transcript',
-    envKeys: [],
-  },
-
-  // --- Mémoire IA, Raisonnement & Graphes (8) ---
-  {
-    id: 'sequential-thinking',
-    name: 'Sequential Thinking',
-    category: 'ai-memory',
-    description: 'Serveur officiel MCP de raisonnement structuré étape par étape avec révision d’hypothèses.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-sequential-thinking'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-  {
-    id: 'memory',
-    name: 'Knowledge Graph Memory',
-    category: 'ai-memory',
-    description: 'Mémoire persistante en graphe de connaissances (entités, relations, observations) entre sessions.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-memory'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-  {
-    id: 'filesystem',
-    name: 'Filesystem Officiel MCP',
-    category: 'ai-memory',
-    description: 'Lecture, écriture, recherche et gestion sécurisée de dossiers locaux autorisés.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-  {
-    id: 'qdrant',
-    name: 'Qdrant Vector Memory',
-    category: 'ai-memory',
-    description: 'Base vectorielle sémantique Qdrant pour mémoire long-terme et recherche RAG haute vitesse.',
-    command: 'uvx',
-    args: ['mcp-server-qdrant'],
-    defaultPort: 6333,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/qdrant/mcp-server-qdrant',
-    envKeys: ['QDRANT_URL', 'QDRANT_API_KEY'],
-  },
-  {
-    id: 'neo4j',
-    name: 'Neo4j Graph DB',
-    category: 'ai-memory',
-    description: 'Requêtes Cypher, modélisation et exploration de graphes dans Neo4j.',
-    command: 'uvx',
-    args: ['mcp-neo4j-cypher'],
-    defaultPort: 7687,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/neo4j-contrib/mcp-neo4j',
-    envKeys: ['NEO4J_URI', 'NEO4J_USERNAME', 'NEO4J_PASSWORD'],
-  },
-  {
-    id: 'duckdb',
-    name: 'DuckDB Analytics SQL',
-    category: 'ai-memory',
-    description: 'Requêtes SQL analytiques ultra-rapides directement sur fichiers Parquet, CSV et JSON locaux.',
-    command: 'uvx',
-    args: ['mcp-server-duckdb'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/ktanaka101/mcp-server-duckdb',
-    envKeys: [],
-  },
-  {
-    id: 'chroma',
-    name: 'ChromaDB Embeddings',
-    category: 'ai-memory',
-    description: 'Stockage et recherche vectorielle locale/cloud sur collections ChromaDB.',
-    command: 'uvx',
-    args: ['chroma-mcp'],
-    defaultPort: 8000,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/chroma-core/chroma-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'time',
-    name: 'Time & Fuseaux Horaires',
-    category: 'ai-memory',
-    description: 'Serveur officiel MCP de conversion d’heures et fuseaux horaires IANA exacts.',
-    command: 'uvx',
-    args: ['mcp-server-time'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: [],
-  },
-
-  // --- Bases de données & Backend (9) ---
-  {
-    id: 'postgres',
-    name: 'PostgreSQL',
-    category: 'databases',
-    description: 'Inspection de schéma, tables, index et requêtes SQL sécurisées sur PostgreSQL.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres'],
-    defaultPort: 5432,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['POSTGRES_URL'],
-  },
-  {
-    id: 'sqlite',
-    name: 'SQLite Local',
-    category: 'databases',
-    description: 'Explore et interroge les fichiers SQLite (.db, .sqlite) locaux du projet.',
-    command: 'npx',
-    args: ['-y', 'mcp-server-sqlite'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['SQLITE_DB_PATH'],
-  },
-  {
-    id: 'mysql',
-    name: 'MySQL / MariaDB',
-    category: 'databases',
-    description: 'Exploration des tables et requêtes SQL sur serveurs MySQL et MariaDB.',
-    command: 'npx',
-    args: ['-y', '@benborla29/mcp-server-mysql'],
-    defaultPort: 3306,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/benborla/mcp-server-mysql',
-    envKeys: ['MYSQL_HOST', 'MYSQL_USER', 'MYSQL_PASSWORD', 'MYSQL_DB'],
-  },
-  {
-    id: 'mongodb',
-    name: 'MongoDB',
-    category: 'databases',
-    description: 'Inspecte les collections, index BSON et pipelines d’agrégation MongoDB.',
-    command: 'npx',
-    args: ['-y', 'mongodb-mcp-server'],
-    defaultPort: 27017,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/mongodb-js/mongodb-mcp-server',
-    envKeys: ['MONGODB_URI'],
-  },
-  {
-    id: 'redis',
-    name: 'Redis Cache',
-    category: 'databases',
-    description: 'Lit et gère les clés, TTL, streams et structures de données Redis.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-redis'],
-    defaultPort: 6379,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/redis/mcp-redis',
-    envKeys: ['REDIS_URL'],
-  },
-  {
-    id: 'supabase',
-    name: 'Supabase',
-    category: 'databases',
-    description: 'Gère les projets Supabase, tables Postgres, Edge Functions, Auth et Storage.',
-    command: 'npx',
-    args: ['-y', '@supabase/mcp-server-supabase@latest'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/supabase-community/supabase-mcp',
-    envKeys: ['SUPABASE_ACCESS_TOKEN'],
-  },
-  {
-    id: 'firebase',
-    name: 'Firebase',
-    category: 'databases',
-    description: 'Pilote Firestore, Firebase Auth, Hosting et Cloud Functions.',
-    command: 'npx',
-    args: ['-y', 'firebase-tools@latest', 'experimental:mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/firebase/firebase-tools',
-    envKeys: [],
-  },
-  {
-    id: 'prisma',
-    name: 'Prisma ORM',
-    category: 'databases',
-    description: 'Introspection schema.prisma, migrations et requêtes typées.',
-    command: 'npx',
-    args: ['-y', 'prisma', 'mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/prisma/prisma',
-    envKeys: [],
-  },
-  {
-    id: 'neon',
-    name: 'Neon Serverless Postgres',
-    category: 'databases',
-    description: 'Crée des branches Postgres instantanées, migrations SQL et projets Neon.',
-    command: 'npx',
-    args: ['-y', '@neondatabase/mcp-server-neon'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/neondatabase/mcp-server-neon',
-    envKeys: ['NEON_API_KEY'],
-  },
-
-  // --- Code, Git & Cloud DevOps (10) ---
-  {
     id: 'github',
-    name: 'GitHub Officiel',
-    category: 'devops',
-    description: 'Gère dépôts, Pull Requests, Issues, Actions CI/CD et revues de code GitHub.',
+    name: 'GitHub',
+    category: 'code',
+    description: 'Dépôts, issues, pull requests et recherche de code GitHub.',
     command: 'npx',
     args: ['-y', '@modelcontextprotocol/server-github'],
-    defaultPort: null,
     bridgeType: 'stdio',
-    repo: 'https://github.com/github/github-mcp-server',
+    repo: 'https://github.com/modelcontextprotocol/servers',
     envKeys: ['GITHUB_PERSONAL_ACCESS_TOKEN'],
   },
   {
-    id: 'gitlab',
-    name: 'GitLab',
-    category: 'devops',
-    description: 'Gère Merge Requests, pipelines CI, issues et dépôts GitLab.',
+    id: 'filesystem',
+    name: 'Filesystem MCP',
+    category: 'code',
+    description: 'Accès fichiers contrôlé sur des dossiers autorisés en dehors du workspace courant.',
     command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-gitlab'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['GITLAB_PERSONAL_ACCESS_TOKEN'],
-  },
-  {
-    id: 'git',
-    name: 'Git Local',
-    category: 'devops',
-    description: 'Historique Git, branches, diff, blame, stash et recherche de commits locaux.',
-    command: 'uvx',
-    args: ['mcp-server-git'],
-    defaultPort: null,
+    args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
     bridgeType: 'stdio',
     repo: 'https://github.com/modelcontextprotocol/servers',
     envKeys: [],
   },
   {
     id: 'docker',
-    name: 'Docker & Compose',
-    category: 'devops',
-    description: 'Inspecte et contrôle conteneurs, images, volumes, réseaux et logs Docker.',
-    command: 'npx',
-    args: ['-y', '@quantgeekdev/docker-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/QuantGeekDev/docker-mcp',
-    envKeys: [],
-  },
-  {
-    id: 'kubernetes',
-    name: 'Kubernetes (kubectl)',
-    category: 'devops',
-    description: 'Inspection des pods, déploiements, services, logs et événements Kubernetes.',
-    command: 'npx',
-    args: ['-y', 'mcp-server-kubernetes'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/Flux159/mcp-server-kubernetes',
-    envKeys: [],
-  },
-  {
-    id: 'cloudflare',
-    name: 'Cloudflare Workers',
-    category: 'devops',
-    description: 'Déploiement et gestion Workers, KV, D1, R2 et DNS Cloudflare.',
-    command: 'npx',
-    args: ['-y', '@cloudflare/mcp-server-cloudflare'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/cloudflare/mcp-server-cloudflare',
-    envKeys: ['CLOUDFLARE_API_TOKEN'],
-  },
-  {
-    id: 'vercel',
-    name: 'Vercel',
-    category: 'devops',
-    description: 'Suivi des déploiements, logs de build, domaines et variables d’environnement Vercel.',
-    command: 'npx',
-    args: ['-y', 'mcp-vercel'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/vercel/mcp-vercel',
-    envKeys: ['VERCEL_API_TOKEN'],
-  },
-  {
-    id: 'sentry',
-    name: 'Sentry Monitoring',
-    category: 'devops',
-    description: 'Analyse des stacktraces, erreurs de production et releases Sentry.',
-    command: 'npx',
-    args: ['-y', '@sentry/mcp-server'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/getsentry/sentry-mcp',
-    envKeys: ['SENTRY_AUTH_TOKEN'],
-  },
-  {
-    id: 'aws',
-    name: 'AWS Cloud & Docs',
-    category: 'devops',
-    description: 'Documentation AWS temps réel, S3, Lambda, CloudFormation et CDK via serveurs AWS Labs MCP.',
+    name: 'Docker',
+    category: 'code',
+    description: 'Gestion des conteneurs, images, logs et services Docker locaux.',
     command: 'uvx',
-    args: ['awslabs.aws-documentation-mcp-server@latest'],
-    defaultPort: null,
+    args: ['mcp-server-docker'],
     bridgeType: 'stdio',
-    repo: 'https://github.com/awslabs/mcp',
-    envKeys: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'],
-  },
-  {
-    id: 'terraform',
-    name: 'Terraform Registry IaC',
-    category: 'devops',
-    description: 'Recherche de providers, modules et documentation officielle HashiCorp Terraform.',
-    command: 'npx',
-    args: ['-y', '@hashicorp/terraform-mcp-server'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/hashicorp/terraform-mcp-server',
+    repo: 'https://github.com/ckreiling/mcp-server-docker',
     envKeys: [],
   },
 
-  // --- Productivité, Business & Domotique (14) ---
+  // --- Web & Recherche (4) ---
+  {
+    id: 'fetch',
+    name: 'Fetch Web',
+    category: 'web',
+    description: 'Lit n’importe quelle page web publique en Markdown propre avec protection SSRF (natif, instantané).',
+    command: '',
+    args: [],
+    bridgeType: 'native',
+    envKeys: [],
+  },
+  {
+    id: 'playwright',
+    name: 'Playwright',
+    category: 'web',
+    description: 'Automatisation navigateur, captures et vérifications E2E d’applications web.',
+    command: 'npx',
+    args: ['-y', '@playwright/mcp@latest'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/microsoft/playwright-mcp',
+    envKeys: [],
+  },
+  {
+    id: 'brave-search',
+    name: 'Brave Search',
+    category: 'web',
+    description: 'Recherche web rapide et sans tracking via l’API Brave Search.',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-brave-search'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/modelcontextprotocol/servers',
+    envKeys: ['BRAVE_API_KEY'],
+  },
+  {
+    id: 'tavily',
+    name: 'Tavily Search',
+    category: 'web',
+    description: 'Recherche web IA sourcée avec extraction structurée pour la veille et l’analyse.',
+    command: 'npx',
+    args: ['-y', 'tavily-mcp'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/tavily-ai/tavily-mcp',
+    envKeys: ['TAVILY_API_KEY'],
+  },
+
+  // --- Données & Bases (3) ---
+  {
+    id: 'sqlite',
+    name: 'SQLite local',
+    category: 'data',
+    description: 'Inspecte tables, schémas et exécute des requêtes SELECT sur fichiers .db/.sqlite (natif, instantané).',
+    command: '',
+    args: [],
+    bridgeType: 'native',
+    envKeys: [],
+  },
+  {
+    id: 'postgres',
+    name: 'PostgreSQL',
+    category: 'data',
+    description: 'Inspection de schémas et requêtes lecture seule sur bases PostgreSQL.',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-postgres'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/modelcontextprotocol/servers',
+    envKeys: ['POSTGRES_URL'],
+  },
+  {
+    id: 'supabase',
+    name: 'Supabase',
+    category: 'data',
+    description: 'Tables, migrations, auth et Edge Functions de vos projets Supabase.',
+    command: 'npx',
+    args: ['-y', '@supabase/mcp-server-supabase'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/supabase-community/supabase-mcp',
+    envKeys: ['SUPABASE_ACCESS_TOKEN'],
+  },
+
+  // --- Notes & Organisation (6) ---
+  {
+    id: 'documents',
+    name: 'Documents (PDF / Office)',
+    category: 'notes',
+    description: 'Extrait le contenu de fichiers PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx) et CSV (natif).',
+    command: '',
+    args: [],
+    bridgeType: 'native',
+    envKeys: [],
+  },
+  {
+    id: 'sequential-thinking',
+    name: 'Sequential Thinking',
+    category: 'notes',
+    description: 'Raisonnement structuré étape par étape avec vérification d’hypothèses.',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-sequential-thinking'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/modelcontextprotocol/servers',
+    envKeys: [],
+  },
+  {
+    id: 'memory',
+    name: 'Knowledge Memory',
+    category: 'notes',
+    description: 'Graphe de connaissances local persistant (entités, relations, observations).',
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-memory'],
+    bridgeType: 'stdio',
+    repo: 'https://github.com/modelcontextprotocol/servers',
+    envKeys: [],
+  },
   {
     id: 'notion',
-    name: 'Notion Workspace',
-    category: 'productivity',
-    description: 'Recherche, lecture et édition de pages et bases de données Notion.',
+    name: 'Notion',
+    category: 'notes',
+    description: 'Recherche, lecture et édition de pages, wikis et bases de données Notion.',
     command: 'npx',
     args: ['-y', '@notionhq/notion-mcp-server'],
-    defaultPort: null,
     bridgeType: 'stdio',
     repo: 'https://github.com/makenotion/notion-mcp-server',
     envKeys: ['NOTION_TOKEN'],
   },
   {
     id: 'obsidian',
-    name: 'Obsidian Vault',
-    category: 'productivity',
-    description: 'Navigation, recherche plein-texte et création de notes Markdown dans un coffre Obsidian.',
+    name: 'Obsidian',
+    category: 'notes',
+    description: 'Recherche et gestion des notes Markdown dans un coffre Obsidian local.',
     command: 'npx',
     args: ['-y', 'mcp-obsidian'],
-    defaultPort: null,
     bridgeType: 'stdio',
     repo: 'https://github.com/MarkusPfundstein/mcp-obsidian',
     envKeys: ['OBSIDIAN_VAULT_PATH'],
   },
   {
-    id: 'discord',
-    name: 'Discord Bot & Webhooks',
-    category: 'productivity',
-    description: 'Lecture de salons, envoi de messages et gestion de serveurs Discord.',
-    command: 'npx',
-    args: ['-y', 'mcp-discord'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/v-3/discordmcp',
-    envKeys: ['DISCORD_TOKEN'],
-  },
-  {
-    id: 'slack',
-    name: 'Slack Workspace',
-    category: 'productivity',
-    description: 'Recherche de messages, lecture de canaux et notifications Slack.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-slack'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['SLACK_BOT_TOKEN'],
-  },
-  {
     id: 'linear',
-    name: 'Linear Project Tracking',
-    category: 'productivity',
-    description: 'Création, tri et suivi des tickets, sprints et projets Linear.',
+    name: 'Linear',
+    category: 'notes',
+    description: 'Gestion des issues, cycles et feuilles de route Linear.',
     command: 'npx',
-    args: ['-y', 'mcp-linear'],
-    defaultPort: null,
+    args: ['-y', 'mcp-remote', 'https://mcp.linear.app/sse'],
     bridgeType: 'stdio',
-    repo: 'https://github.com/jerhadf/linear-mcp-server',
+    repo: 'https://linear.app/docs/mcp',
     envKeys: ['LINEAR_API_KEY'],
-  },
-  {
-    id: 'stripe',
-    name: 'Stripe Paiements',
-    category: 'productivity',
-    description: 'Clients, factures, abonnements, remboursements et produits via le MCP officiel Stripe.',
-    command: 'npx',
-    args: ['-y', '@stripe/mcp', '--tools=all'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/stripe/agent-toolkit',
-    envKeys: ['STRIPE_SECRET_KEY'],
-  },
-  {
-    id: 'home-assistant',
-    name: 'Home Assistant Domotique',
-    category: 'productivity',
-    description: 'Contrôle lumières, capteurs, scènes et automatisations de votre maison connectée Home Assistant.',
-    command: 'uvx',
-    args: ['mcp-server-home-assistant'],
-    defaultPort: 8123,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/allenporter/mcp-server-home-assistant',
-    envKeys: ['HASS_URL', 'HASS_TOKEN'],
-  },
-  {
-    id: 'spotify',
-    name: 'Spotify Musique',
-    category: 'productivity',
-    description: 'Lecture/pause, playlists, recherche de titres et files d’attente Spotify.',
-    command: 'uvx',
-    args: ['spotify-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/varunneal/spotify-mcp',
-    envKeys: ['SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'],
-  },
-  {
-    id: 'google-drive',
-    name: 'Google Drive & Docs',
-    category: 'productivity',
-    description: 'Recherche, lecture et export de fichiers Google Drive, Docs et Sheets.',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-gdrive'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/modelcontextprotocol/servers',
-    envKeys: ['GDRIVE_CREDENTIALS_PATH'],
-  },
-  {
-    id: 'gmail',
-    name: 'Gmail Messagerie',
-    category: 'productivity',
-    description: 'Lecture, recherche, brouillons, labels et envoi d’e-mails Gmail.',
-    command: 'npx',
-    args: ['-y', '@gongrzhe/server-gmail-autoauth-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/GongRzhe/Gmail-MCP-Server',
-    envKeys: ['GMAIL_CREDENTIALS_PATH'],
-  },
-  {
-    id: 'google-calendar',
-    name: 'Google Calendar Agenda',
-    category: 'productivity',
-    description: 'Consultation, création et gestion d’événements et disponibilités Google Calendar.',
-    command: 'npx',
-    args: ['-y', '@cocal/google-calendar-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/nspady/google-calendar-mcp',
-    envKeys: ['GOOGLE_OAUTH_CREDENTIALS'],
-  },
-  {
-    id: 'atlassian',
-    name: 'Jira & Confluence',
-    category: 'productivity',
-    description: 'Tickets Jira, sprints, pages Confluence et wikis d’équipe Atlassian.',
-    command: 'uvx',
-    args: ['mcp-atlassian'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/sooperset/mcp-atlassian',
-    envKeys: ['JIRA_URL', 'JIRA_API_TOKEN'],
-  },
-  {
-    id: 'n8n',
-    name: 'n8n Workflows Auto',
-    category: 'productivity',
-    description: 'Crée, déclenche et inspecte des workflows d’automatisation n8n (400+ intégrations).',
-    command: 'npx',
-    args: ['-y', 'n8n-mcp'],
-    defaultPort: 5678,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/czlonkowski/n8n-mcp',
-    envKeys: ['N8N_API_URL', 'N8N_API_KEY'],
-  },
-  {
-    id: 'telegram',
-    name: 'Telegram Bot & Chats',
-    category: 'productivity',
-    description: 'Envoi de messages, alertes et lecture de canaux/groupes Telegram.',
-    command: 'uvx',
-    args: ['telegram-mcp'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/chigwell/telegram-mcp',
-    envKeys: ['TELEGRAM_BOT_TOKEN'],
-  },
-  {
-    id: 'airtable',
-    name: 'Airtable Bases',
-    category: 'productivity',
-    description: 'Lit, filtre et met à jour les tables, vues et enregistrements Airtable.',
-    command: 'npx',
-    args: ['-y', 'airtable-mcp-server'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/domdomegg/airtable-mcp-server',
-    envKeys: ['AIRTABLE_API_KEY'],
-  },
-  {
-    id: 'trello',
-    name: 'Trello Kanban',
-    category: 'productivity',
-    description: 'Gestion des tableaux, listes, cartes et checklists Trello.',
-    command: 'npx',
-    args: ['-y', '@delorenj/mcp-server-trello'],
-    defaultPort: null,
-    bridgeType: 'stdio',
-    repo: 'https://github.com/delorenj/mcp-server-trello',
-    envKeys: ['TRELLO_API_KEY', 'TRELLO_TOKEN'],
   },
 ]);
 
+const CATALOG_IDS = new Set(MCP_HUB_CATALOG.map((c) => c.id));
+
+// --- Native Built-in Zero-Dependency MCP Adapters (git, fetch, documents, sqlite) ---
+
+const NATIVE_TOOLS = Object.freeze({
+  git: [
+    {
+      name: 'git_status',
+      description: 'Retourne l’état Git courant (fichiers modifiés, branche) du workspace.',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' } } },
+    },
+    {
+      name: 'git_diff',
+      description: 'Retourne le diff Git courant (staged ou working tree).',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' }, staged: { type: 'boolean' }, path: { type: 'string' } } },
+    },
+    {
+      name: 'git_log',
+      description: 'Retourne l’historique récent des commits Git.',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' }, limit: { type: 'number' } } },
+    },
+    {
+      name: 'git_branch',
+      description: 'Liste les branches Git locales et la branche active.',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' } } },
+    },
+    {
+      name: 'git_show',
+      description: 'Affiche le détail d’un commit ou d’une révision Git.',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' }, ref: { type: 'string' } } },
+    },
+    {
+      name: 'git_stash_list',
+      description: 'Liste les entrées git stash disponibles.',
+      inputSchema: { type: 'object', properties: { workspaceRoot: { type: 'string' } } },
+    },
+  ],
+  fetch: [
+    {
+      name: 'fetch_url',
+      description: 'Récupère une URL http(s) publique (protection SSRF) et la convertit en Markdown propre.',
+      inputSchema: {
+        type: 'object',
+        required: ['url'],
+        properties: {
+          url: { type: 'string' },
+          maxChars: { type: 'number' },
+          extractLinks: { type: 'boolean' },
+          raw: { type: 'boolean' },
+        },
+      },
+    },
+  ],
+  documents: [
+    {
+      name: 'read_document',
+      description: 'Lit un fichier local (.pdf, .docx, .xlsx, .pptx, .csv, .md, .txt) en Markdown propre.',
+      inputSchema: {
+        type: 'object',
+        required: ['path'],
+        properties: {
+          path: { type: 'string' },
+          workspaceRoot: { type: 'string' },
+          maxChars: { type: 'number' },
+        },
+      },
+    },
+  ],
+  sqlite: [
+    {
+      name: 'sqlite_tables',
+      description: 'Liste toutes les tables et vues d’une base SQLite locale.',
+      inputSchema: { type: 'object', required: ['dbPath'], properties: { dbPath: { type: 'string' }, workspaceRoot: { type: 'string' } } },
+    },
+    {
+      name: 'sqlite_schema',
+      description: 'Retourne le schéma SQL (CREATE TABLE) d’une base ou table SQLite.',
+      inputSchema: { type: 'object', required: ['dbPath'], properties: { dbPath: { type: 'string' }, table: { type: 'string' }, workspaceRoot: { type: 'string' } } },
+    },
+    {
+      name: 'sqlite_query',
+      description: 'Exécute une requête SELECT / PRAGMA / EXPLAIN en lecture seule (max 200 lignes).',
+      inputSchema: { type: 'object', required: ['dbPath', 'sql'], properties: { dbPath: { type: 'string' }, sql: { type: 'string' }, workspaceRoot: { type: 'string' } } },
+    },
+  ],
+});
+
+function resolveDbPath(dbPath, workspaceRoot = '') {
+  const raw = String(dbPath || '').trim();
+  if (!raw) throw new Error('Paramètre "dbPath" requis.');
+  const full = isAbsolute(raw) ? resolve(raw) : resolve(workspaceRoot || process.cwd(), raw);
+  if (!existsSync(full)) throw new Error(`Base SQLite introuvable : ${full}`);
+  return full;
+}
+
+async function runNativeSqliteTool(toolName, args = {}, workspaceRoot = '') {
+  const { DatabaseSync } = await import('node:sqlite');
+  const fullPath = resolveDbPath(args.dbPath || args.path, workspaceRoot);
+  const db = new DatabaseSync(fullPath, { open: true, readOnly: true });
+  try {
+    if (toolName === 'sqlite_tables') {
+      const rows = db.prepare("SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+      return { ok: true, dbPath: fullPath, count: rows.length, tables: rows };
+    }
+    if (toolName === 'sqlite_schema') {
+      const table = String(args.table || '').trim();
+      const rows = table
+        ? db.prepare("SELECT name, type, sql FROM sqlite_master WHERE name = ?").all(table)
+        : db.prepare("SELECT name, type, sql FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+      return { ok: true, dbPath: fullPath, schema: rows };
+    }
+    if (toolName === 'sqlite_query') {
+      const sql = String(args.sql || args.query || '').trim();
+      if (!/^(?:SELECT|PRAGMA|EXPLAIN|WITH)\b/i.test(sql) || /;\s*\S/.test(sql)) {
+        throw new Error('Seule une requête lecture seule unique (SELECT / WITH / PRAGMA / EXPLAIN) est autorisée.');
+      }
+      const rows = db.prepare(sql).all();
+      const capped = rows.slice(0, 200);
+      return { ok: true, dbPath: fullPath, rowCount: rows.length, truncated: rows.length > 200, rows: capped };
+    }
+    throw new Error(`Outil SQLite inconnu : ${toolName}`);
+  } finally {
+    try { db.close(); } catch { /* ignore */ }
+  }
+}
+
+async function queryNativeConnector(connector, { method = 'tools/list', params = {}, workspaceRoot = '' } = {}) {
+  const id = connector.id;
+  if (method === 'ping') {
+    if (id === 'sqlite') {
+      await import('node:sqlite');
+    }
+    return { ok: true, native: true };
+  }
+  if (method === 'tools/list') {
+    return { tools: NATIVE_TOOLS[id] || [] };
+  }
+  if (method === 'resources/list') return { resources: [] };
+  if (method === 'prompts/list') return { prompts: [] };
+  if (method === 'tools/call') {
+    const toolName = String(params?.name || '').trim();
+    const args = (params?.arguments && typeof params.arguments === 'object') ? params.arguments : {};
+    const ws = args.workspaceRoot || workspaceRoot || loadState().lastWorkspaceRoot || '';
+    let data;
+    if (id === 'git') {
+      const map = {
+        git_status: 'status',
+        git_diff: 'diff',
+        git_log: 'log',
+        git_branch: 'branch',
+        git_show: 'show',
+        git_stash_list: 'stash_list',
+      };
+      const action = map[toolName] || toolName.replace(/^git_/, '');
+      data = await executeGitAction({ ...args, action, workspaceRoot: ws });
+    } else if (id === 'fetch') {
+      data = await executeWebFetch(args);
+    } else if (id === 'documents') {
+      data = await executeDocRead({ ...args, workspaceRoot: ws });
+    } else if (id === 'sqlite') {
+      data = await runNativeSqliteTool(toolName, args, ws);
+    } else {
+      throw new Error(`Connecteur natif non géré : ${id}`);
+    }
+    return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };
+  }
+  throw new Error(`Méthode MCP non supportée sur le connecteur natif ${id} : ${method}`);
+}
+
+// --- Configuration Persistence (auto-migrates & strips legacy non-productivity IDs) ---
+
 export function loadHubConfig(filePath = MCP_HUB_CONFIG_PATH) {
+  let vaultDecisions = {};
+  if (filePath === MCP_HUB_CONFIG_PATH) {
+    try {
+      const st = loadState();
+      if (st?.mcpScanDecisions && typeof st.mcpScanDecisions === 'object') {
+        vaultDecisions = st.mcpScanDecisions;
+      }
+    } catch { /* ignore */ }
+  }
+  let parsed = null;
   try {
     if (existsSync(filePath)) {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, ''));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return {
-          enabled: Array.isArray(parsed.enabled) ? parsed.enabled.map(String) : ['blender', 'roblox', 'context7', 'git', 'sqlite', 'playwright', 'sequential-thinking', 'firecrawl'],
-          overrides: (parsed.overrides && typeof parsed.overrides === 'object') ? parsed.overrides : {},
-          customConnectors: Array.isArray(parsed.customConnectors) ? parsed.customConnectors : [],
-        };
-      }
+      const raw = JSON.parse(readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, ''));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw;
     }
-  } catch {}
+  } catch { /* ignore */ }
+
+  const customConnectors = Array.isArray(parsed?.customConnectors) ? parsed.customConnectors : [];
+  const allowedIds = new Set([...CATALOG_IDS, ...customConnectors.map((c) => String(c.id || '').toLowerCase())]);
+  const rawEnabled = Array.isArray(parsed?.enabled) ? parsed.enabled.map((s) => String(s).toLowerCase()) : null;
+  const filteredEnabled = rawEnabled
+    ? [...new Set(rawEnabled.filter((id) => allowedIds.has(id)))]
+    : [...DEFAULT_ENABLED_MCPS];
+
+  // If upgrading from a legacy v3 config whose enabled list became empty or missed core native tools, seed defaults gently.
+  const effectiveEnabled = (parsed && parsed.v4Migrated)
+    ? filteredEnabled
+    : [...new Set([...filteredEnabled, ...DEFAULT_ENABLED_MCPS.filter((id) => id === 'git' || id === 'fetch' || id === 'documents' || id === 'sqlite')])];
+
+  const mergedDecisions = { ...vaultDecisions, ...((parsed?.scanDecisions && typeof parsed.scanDecisions === 'object') ? parsed.scanDecisions : {}) };
+  const cleanDecisions = {};
+  for (const [k, v] of Object.entries(mergedDecisions)) {
+    if (allowedIds.has(k.toLowerCase())) cleanDecisions[k.toLowerCase()] = v;
+  }
+
+  const cleanOverrides = {};
+  for (const [k, v] of Object.entries((parsed?.overrides && typeof parsed.overrides === 'object') ? parsed.overrides : {})) {
+    if (allowedIds.has(k.toLowerCase())) cleanOverrides[k.toLowerCase()] = v;
+  }
+
   return {
-    enabled: ['blender', 'roblox', 'context7', 'git', 'sqlite', 'playwright', 'sequential-thinking', 'firecrawl'],
-    overrides: {},
-    customConnectors: [],
+    v4Migrated: true,
+    enabled: effectiveEnabled,
+    overrides: cleanOverrides,
+    customConnectors,
+    scanDecisions: cleanDecisions,
   };
 }
 
 export function saveHubConfig(config, filePath = MCP_HUB_CONFIG_PATH) {
+  const customConnectors = Array.isArray(config?.customConnectors) ? config.customConnectors : [];
+  const allowedIds = new Set([...CATALOG_IDS, ...customConnectors.map((c) => String(c.id || '').toLowerCase())]);
+  const cleanOverrides = {};
+  for (const [k, v] of Object.entries((config?.overrides && typeof config.overrides === 'object') ? config.overrides : {})) {
+    if (allowedIds.has(k.toLowerCase())) cleanOverrides[k.toLowerCase()] = v;
+  }
   const clean = {
-    enabled: [...new Set((config?.enabled || []).map((s) => String(s).trim()).filter(Boolean))],
-    overrides: (config?.overrides && typeof config.overrides === 'object') ? config.overrides : {},
-    customConnectors: Array.isArray(config?.customConnectors) ? config.customConnectors : [],
+    v4Migrated: true,
+    enabled: [...new Set((config?.enabled || []).map((s) => String(s).trim().toLowerCase()).filter((id) => id && allowedIds.has(id)))],
+    overrides: cleanOverrides,
+    customConnectors,
+    scanDecisions: (() => {
+      const out = {};
+      for (const [k, v] of Object.entries(config?.scanDecisions || {})) {
+        if (allowedIds.has(k.toLowerCase())) out[k.toLowerCase()] = v;
+      }
+      return out;
+    })(),
   };
+  if (filePath === MCP_HUB_CONFIG_PATH) {
+    try {
+      const st = loadState();
+      if (!st._ephemeral) {
+        st.mcpScanDecisions = clean.scanDecisions;
+        saveState(st);
+      }
+    } catch { /* best effort */ }
+  }
   const payload = JSON.stringify(clean, null, 2);
   const tmp = `${filePath}.${process.pid}.tmp`;
   try {
     mkdirSync(dirname(filePath), { recursive: true });
     writeFileSync(tmp, payload, 'utf-8');
     try { renameSync(tmp, filePath); } catch {
-      try { unlinkSync(tmp); } catch {}
+      try { unlinkSync(tmp); } catch { /* ignore */ }
       writeFileSync(filePath, payload, 'utf-8');
     }
     return true;
   } catch {
-    try { unlinkSync(tmp); } catch {}
+    try { unlinkSync(tmp); } catch { /* ignore */ }
     return false;
   }
 }
@@ -1006,7 +638,7 @@ function loadSchemaCache() {
       const parsed = JSON.parse(readFileSync(MCP_HUB_CACHE_PATH, 'utf-8').replace(/^\uFEFF/, ''));
       if (parsed && typeof parsed === 'object') return parsed;
     }
-  } catch {}
+  } catch { /* ignore */ }
   return {};
 }
 
@@ -1014,37 +646,62 @@ function saveSchemaCache(cache) {
   try {
     mkdirSync(dirname(MCP_HUB_CACHE_PATH), { recursive: true });
     writeFileSync(MCP_HUB_CACHE_PATH, JSON.stringify(cache, null, 2), 'utf-8');
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 export function allHubConnectors(filePath = MCP_HUB_CONFIG_PATH) {
   const cfg = loadHubConfig(filePath);
   const enabledSet = new Set(cfg.enabled);
+  const runtimes = detectRuntimes();
   const list = [...MCP_HUB_CATALOG, ...(cfg.customConnectors || [])];
   return list.map((item) => {
     const ov = cfg.overrides?.[item.id] || {};
-    const transport = ov.transport || (ov.url || item.url ? (ov.type === 'sse' || item.type === 'sse' ? 'sse' : 'http') : (item.bridgeType || 'stdio'));
+    const rec = cfg.scanDecisions?.[item.id] || {};
+    const url = ov.url || item.url || null;
+    const transport = ov.transport || (url ? (ov.type === 'sse' || item.type === 'sse' ? 'sse' : 'http') : (item.bridgeType || 'stdio'));
+    const envKeys = Array.isArray(item.envKeys) ? item.envKeys : [];
+    const configuredEnvKeys = Object.keys(ov.env || {});
+    const hasEnvKeys = !envKeys.length || envKeys.every((k) => Boolean(ov.env?.[k] || process.env[k]));
+    const enabled = enabledSet.has(item.id);
+    const setup = humanizeMcpSetup(
+      { ...item, command: ov.command || item.command || '', envKeys, installMode: transport === 'native' ? 'native_bridge' : transport },
+      {
+        decision: enabled ? 'allow' : 'on_demand',
+        connectionStatus: rec.connectionStatus,
+        lastError: rec.lastError,
+        runtimes,
+        hasEnvKeys,
+        toolsCount: rec.toolsCount,
+        latencyMs: rec.latencyMs,
+      },
+    );
     return {
       ...item,
+      categoryLabel: MCP_HUB_CATEGORIES[item.category] || 'Code & Dev',
       command: ov.command || item.command || '',
       args: Array.isArray(ov.args) ? ov.args : (item.args || []),
-      url: ov.url || item.url || null,
+      url,
       headers: ov.headers || item.headers || null,
-      defaultPort: ov.port ?? item.defaultPort ?? null,
-      nativeBridge: item.id === 'blender' || item.id === 'roblox',
       transport,
-      package: ov.url || item.url || (item.args && item.args.length ? item.args[item.args.length - 1] : item.command),
-      enabled: enabledSet.has(item.id),
-      configuredEnvKeys: Object.keys(ov.env || {}),
+      nativeBridge: transport === 'native',
+      custom: !CATALOG_IDS.has(item.id),
+      enabled,
+      envKeys,
+      configuredEnvKeys,
+      hasEnvKeys,
+      toolsCount: rec.toolsCount ?? (NATIVE_TOOLS[item.id]?.length ?? null),
+      latencyMs: rec.latencyMs ?? null,
+      verifiedAt: rec.verifiedAt ?? null,
+      lastError: rec.lastError ?? null,
+      statusBadge: setup.badge,
+      statusState: setup.state,
+      setup,
     };
   });
 }
 
-/**
- * Auto-discovers MCP servers already configured on the user's PC across
- * Claude Desktop, Claude Code, Cursor, Windsurf, Gemini CLI, Antigravity & VS Code
- * (inspired by x3vren/fs-mcp-cli).
- */
+// --- Local MCP Auto-Discovery (other editors/CLIs) ---
+
 export function detectLocalMcpServers(workspaceRoot = '') {
   const home = os.homedir();
   const appData = process.env.APPDATA || join(home, '.config');
@@ -1068,7 +725,6 @@ export function detectLocalMcpServers(workspaceRoot = '') {
   if (workspaceRoot) {
     sources.push(
       ['Projet (.mcp.json)', join(workspaceRoot, '.mcp.json')],
-      ['Cursor (projet)', join(workspaceRoot, '.cursor', 'mcp.json')],
       ['VS Code (projet)', join(workspaceRoot, '.vscode', 'mcp.json')],
     );
   }
@@ -1083,7 +739,7 @@ export function detectLocalMcpServers(workspaceRoot = '') {
     const names = [];
     for (const [rawName, entry] of Object.entries(block)) {
       if (!entry || typeof entry !== 'object' || entry.disabled === true || entry.enabled === false) continue;
-      if (/^fs-atg$/i.test(rawName)) continue;
+      if (/^(?:fs-atg|fs-scan-)/i.test(rawName)) continue;
       const url = entry.url || entry.serverUrl || entry.httpUrl || null;
       const normalized = url
         ? {
@@ -1119,217 +775,17 @@ export function detectLocalMcpServers(workspaceRoot = '') {
   };
 }
 
-function checkPortOpen(port, host = '127.0.0.1', timeoutMs = 450) {
-  if (!port) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let done = false;
-    const finish = (ok) => {
-      if (done) return;
-      done = true;
-      try { socket.destroy(); } catch {}
-      resolve(ok);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-    socket.connect(port, host);
-  });
-}
+// --- Full MCP Client Transports (Streamable HTTP/SSE + Stdio with Content-Length & NDJSON support) ---
 
-function findLocalBinary(candidates = []) {
-  for (const p of candidates) {
-    if (p && existsSync(p)) return p;
-  }
-  return null;
-}
-
-function findBlenderDynamic(pf) {
-  const base = join(pf, 'Blender Foundation');
-  if (existsSync(base)) {
+async function resolveConnectorSecrets(connector) {
+  const secretEnv = {};
+  for (const key of connector.envKeys || []) {
     try {
-      const dirs = readdirSync(base)
-        .filter((d) => /^blender/i.test(d))
-        .sort((a, b) => b.localeCompare(a));
-      for (const d of dirs) {
-        const exe = join(base, d, 'blender.exe');
-        if (existsSync(exe)) return exe;
-      }
-    } catch {}
+      const stored = await readCredential(`${CREDENTIAL_TARGET}.MCP.${connector.id}.${key}`);
+      if (stored?.value) secretEnv[key] = stored.value;
+    } catch { /* ignore */ }
   }
-  return findLocalBinary([
-    join(pf, 'Blender Foundation', 'Blender 4.4', 'blender.exe'),
-    join(pf, 'Blender Foundation', 'Blender 4.3', 'blender.exe'),
-    join(pf, 'Blender Foundation', 'Blender 4.2', 'blender.exe'),
-  ]);
-}
-
-export function detectLocalApps() {
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const local = process.env.LOCALAPPDATA || '';
-  const blenderPath = findBlenderDynamic(pf);
-
-  let robloxPath = null;
-  const robloxVersionsDir = local ? join(local, 'Roblox', 'Versions') : '';
-  if (robloxVersionsDir && existsSync(robloxVersionsDir)) {
-    robloxPath = robloxVersionsDir;
-  }
-
-  const unityHubPath = findLocalBinary([
-    join(pf, 'Unity Hub', 'Unity Hub.exe'),
-    local ? join(local, 'Programs', 'Unity Hub', 'Unity Hub.exe') : '',
-  ]);
-  const obsPath = findLocalBinary([
-    join(pf, 'obs-studio', 'bin', '64bit', 'obs64.exe'),
-  ]);
-
-  const hasCmd = (cmd) => {
-    try {
-      return spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [cmd], { stdio: 'ignore', windowsHide: true }).status === 0;
-    } catch { return false; }
-  };
-
-  return {
-    npx: hasCmd('npx'),
-    uvx: hasCmd('uvx'),
-    python: hasCmd('python'),
-    git: hasCmd('git'),
-    docker: hasCmd('docker'),
-    ffmpeg: hasCmd('ffmpeg'),
-    blender: Boolean(blenderPath) || hasCmd('blender'),
-    blenderPath,
-    robloxStudio: Boolean(robloxPath),
-    unity: Boolean(unityHubPath),
-    godot: hasCmd('godot') || hasCmd('godot4'),
-    obs: Boolean(obsPath),
-  };
-}
-
-/**
- * Sends a Python expression or command directly to a running Blender MCP socket
- * on 127.0.0.1:9876 (or executes blender --background --python-expr if installed).
- */
-export async function executeBlenderBridge({ code, port = 9876, timeoutMs = 10_000 } = {}) {
-  const pyCode = String(code || '').trim();
-  if (!pyCode) throw new Error('Paramètre "code" (script Python bpy) requis pour Blender.');
-
-  const portOpen = await checkPortOpen(port);
-  if (portOpen) {
-    return await new Promise((resolve, reject) => {
-      const sock = new net.Socket();
-      let buf = '';
-      const timer = setTimeout(() => {
-        try { sock.destroy(); } catch {}
-        reject(new Error(`Timeout Blender bridge (port ${port}).`));
-      }, timeoutMs);
-      sock.connect(port, '127.0.0.1', () => {
-        sock.write(JSON.stringify({ type: 'execute_code', params: { code: pyCode } }) + '\n');
-      });
-      sock.on('data', (chunk) => {
-        buf += chunk.toString('utf8');
-        try {
-          const parsed = JSON.parse(buf.trim());
-          clearTimeout(timer);
-          sock.destroy();
-          resolve({ ok: true, mode: 'socket-9876', result: parsed });
-        } catch {}
-      });
-      sock.on('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      sock.on('close', () => {
-        clearTimeout(timer);
-        if (buf.trim()) resolve({ ok: true, mode: 'socket-9876', raw: buf.trim() });
-      });
-    });
-  }
-
-  const apps = detectLocalApps();
-  const exe = apps.blenderPath || (apps.blender ? 'blender' : null);
-  if (!exe) {
-    return {
-      ok: false,
-      mode: 'offline',
-      message: `Blender n'écoute pas sur 127.0.0.1:${port} et blender.exe est introuvable. Ouvre Blender avec l'addon Blender-MCP actif sur le port ${port}.`,
-    };
-  }
-
-  return await new Promise((resolve, reject) => {
-    const child = spawn(exe, ['--background', '--python-expr', pyCode], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: safeChildEnv(),
-      windowsHide: true,
-    });
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => { try { child.kill(); } catch {} reject(new Error('Timeout Blender CLI.')); }, timeoutMs);
-    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
-    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('close', (exitCode) => {
-      clearTimeout(timer);
-      resolve({ ok: exitCode === 0, mode: 'blender-cli', exitCode, stdout: stdout.slice(-2000), stderr: stderr.slice(-1000) });
-    });
-  });
-}
-
-/**
- * Interacts with a running Roblox Studio MCP plugin bridge (127.0.0.1:44755)
- * or generates/validates a Rojo + Luau project structure in workspaceRoot.
- */
-export async function executeRobloxBridge({ action = 'status', code = '', workspaceRoot = '', port = 44755 } = {}) {
-  const portOpen = await checkPortOpen(port);
-  if (portOpen && (action === 'execute_luau' || action === 'query_studio')) {
-    const res = await fetch(`http://127.0.0.1:${port}/${action}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-      signal: AbortSignal.timeout(8000),
-    });
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, mode: 'studio-bridge', port, data };
-  }
-
-  if (action === 'scaffold_rojo' && workspaceRoot) {
-    mkdirSync(join(workspaceRoot, 'src', 'ServerScriptService'), { recursive: true });
-    mkdirSync(join(workspaceRoot, 'src', 'ReplicatedStorage'), { recursive: true });
-    mkdirSync(join(workspaceRoot, 'src', 'StarterPlayer', 'StarterPlayerScripts'), { recursive: true });
-    const projectJsonPath = join(workspaceRoot, 'default.project.json');
-    const projectJson = {
-      name: 'RobloxGameATG',
-      tree: {
-        $className: 'DataModel',
-        ReplicatedStorage: { $path: 'src/ReplicatedStorage' },
-        ServerScriptService: { $path: 'src/ServerScriptService' },
-        StarterPlayer: {
-          StarterPlayerScripts: { $path: 'src/StarterPlayer/StarterPlayerScripts' },
-        },
-      },
-    };
-    writeFileSync(projectJsonPath, JSON.stringify(projectJson, null, 2), 'utf-8');
-    const initServer = join(workspaceRoot, 'src', 'ServerScriptService', 'Main.server.luau');
-    if (!existsSync(initServer)) {
-      writeFileSync(initServer, '--!strict\nlocal Players = game:GetService("Players")\nPlayers.PlayerAdded:Connect(function(player: Player)\n\tprint("Bienvenue dans Roblox ATG :", player.Name)\nend)\n', 'utf-8');
-    }
-    return {
-      ok: true,
-      mode: 'rojo-scaffold',
-      workspaceRoot,
-      filesCreated: ['default.project.json', 'src/ServerScriptService/Main.server.luau'],
-    };
-  }
-
-  return {
-    ok: true,
-    mode: portOpen ? 'studio-bridge-online' : 'studio-bridge-standby',
-    port,
-    studioListening: portOpen,
-    hint: portOpen
-      ? 'Roblox Studio écoute sur le port 44755.'
-      : 'Pont Roblox Studio (port 44755) en veille. Tu peux utiliser action="scaffold_rojo" avec workspaceRoot pour générer un projet Rojo/Luau.',
-  };
+  return secretEnv;
 }
 
 /**
@@ -1340,9 +796,15 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
   if (!url) throw new Error(`URL MCP manquante pour ${connector.id}.`);
   const allowLocalHosts = resolveAllowedLocalHttpHosts(allowLocalHttpHosts);
   await validatePublicHttpUrl(url, { allowLocalHosts });
+  const secretEnv = await resolveConnectorSecrets(connector);
+  const authHeader = {};
+  if (secretEnv.API_KEY || secretEnv.TOKEN || secretEnv.LINEAR_API_KEY) {
+    authHeader.Authorization = `Bearer ${secretEnv.API_KEY || secretEnv.TOKEN || secretEnv.LINEAR_API_KEY}`;
+  }
   const baseHeaders = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
+    ...authHeader,
     ...(connector.headers || {}),
   };
 
@@ -1363,13 +825,12 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
     if (text.trim().startsWith('{')) {
       data = JSON.parse(text);
     } else {
-      // Parse SSE streamable response frames (`data: {...}`)
       for (const line of text.split(/\r?\n/)) {
         if (line.startsWith('data:')) {
           try {
             const parsed = JSON.parse(line.slice(5).trim());
             if (parsed?.result !== undefined || parsed?.error) data = parsed;
-          } catch {}
+          } catch { /* ignore */ }
         }
       }
     }
@@ -1396,26 +857,32 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
  * Calls any stdio MCP server via JSON-RPC 2.0 (`ping`, `tools/list`, `tools/call`,
  * `resources/list`, `resources/read`, `prompts/list`).
  */
-export async function queryStdioMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000 } = {}) {
+export async function queryStdioMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000, workspaceRoot = '' } = {}) {
   const validated = validateStdioCommand(connector.command, connector.args || []);
-  const cmd = process.platform === 'win32' && ['npx', 'uvx', 'npm'].includes(validated.command)
-    ? `${validated.command}.cmd`
-    : validated.command;
+  const isWinBatch = process.platform === 'win32' && validated.command === 'npx';
+  const validWs = workspaceRoot && existsSync(workspaceRoot) ? workspaceRoot : '';
+  const rawArgs = validated.args.map((a) => (
+    connector.id === 'filesystem' && a === '.' && validWs ? validWs : a
+  ));
+  const quoteWin = (s) => (/[\s"&|<>^()]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
+  const cmd = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : validated.command;
+  const spawnArgs = isWinBatch
+    ? ['/d', '/s', '/c', [validated.command, ...rawArgs].map(quoteWin).join(' ')]
+    : rawArgs;
 
-  const secretEnv = {};
-  for (const key of connector.envKeys || []) {
-    try {
-      const stored = await readCredential(`${CREDENTIAL_TARGET}.MCP.${connector.id}.${key}`);
-      if (stored?.value) secretEnv[key] = stored.value;
-    } catch {}
+  const secretEnv = await resolveConnectorSecrets(connector);
+  const missing = (connector.envKeys || []).filter((k) => !secretEnv[k] && !process.env[k]);
+  if (missing.length) {
+    throw new Error(`Variable requise manquante : ${missing.join(', ')}`);
   }
 
-  return await new Promise((resolve, reject) => {
+  return await new Promise((resolvePromise, reject) => {
     let child;
     try {
-      child = spawn(cmd, validated.args, {
+      child = spawn(cmd, spawnArgs, {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: { ...safeChildEnv(), ...secretEnv },
+        ...(validWs ? { cwd: validWs } : {}),
         windowsHide: true,
       });
     } catch (err) {
@@ -1424,38 +891,65 @@ export async function queryStdioMcpServer(connector, { method = 'tools/list', pa
     }
 
     let buffer = '';
+    let stderrBuf = '';
+    let settled = false;
     const timer = setTimeout(() => {
-      try { child.kill(); } catch {}
-      reject(new Error(`Timeout MCP stdio (${connector.id}, ${Math.round(timeoutMs / 1000)}s).`));
+      finish(new Error(`Timeout MCP stdio (${connector.id}, ${Math.round(timeoutMs / 1000)}s)${stderrBuf ? ` — ${stderrBuf.trim().slice(-160)}` : ''}`));
     }, timeoutMs);
 
     const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      try { if (!child.killed) child.kill(); } catch {}
+      try { if (!child.killed) child.kill(); } catch { /* ignore */ }
       if (err) reject(err);
-      else resolve(val);
+      else resolvePromise(val);
+    };
+
+    const handleMsg = (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.id === 1) {
+        if (msg.error) {
+          finish(new Error(msg.error.message || 'Erreur initialize MCP'));
+          return;
+        }
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }) + '\n');
+      } else if (msg.id === 2) {
+        if (msg.error) finish(new Error(msg.error.message || 'Erreur JSON-RPC MCP'));
+        else finish(null, msg.result ?? {});
+      }
     };
 
     child.on('error', (err) => finish(err));
+    child.stderr.on('data', (chunk) => {
+      stderrBuf = (stderrBuf + chunk.toString('utf8')).slice(-800);
+    });
+    child.on('close', (code) => {
+      if (!settled) {
+        finish(new Error(`Serveur MCP "${connector.id}" fermé (code ${code ?? '?'})${stderrBuf ? ` : ${stderrBuf.trim().slice(-180)}` : ''}`));
+      }
+    });
     child.stdout.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
+      // Support both LSP Content-Length framing and newline-delimited JSON-RPC
       for (;;) {
+        const clMatch = /^Content-Length:\s*(\d+)\r?\n\r?\n/i.exec(buffer);
+        if (clMatch) {
+          const len = Number(clMatch[1]);
+          const headLen = clMatch[0].length;
+          if (buffer.length < headLen + len) return;
+          const body = buffer.slice(headLen, headLen + len);
+          buffer = buffer.slice(headLen + len);
+          try { handleMsg(JSON.parse(body)); } catch { /* ignore */ }
+          continue;
+        }
         const nl = buffer.indexOf('\n');
         if (nl < 0) return;
         const line = buffer.slice(0, nl).trim();
         buffer = buffer.slice(nl + 1);
-        if (!line) continue;
-        try {
-          const msg = JSON.parse(line);
-          if (msg.id === 1) {
-            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
-            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method, params }) + '\n');
-          } else if (msg.id === 2) {
-            if (msg.error) finish(new Error(msg.error.message || 'Erreur JSON-RPC MCP'));
-            else finish(null, msg.result);
-            return;
-          }
-        } catch {}
+        if (!line || !line.startsWith('{')) continue;
+        try { handleMsg(JSON.parse(line)); } catch { /* ignore */ }
       }
     });
 
@@ -1472,13 +966,67 @@ export async function queryStdioMcpServer(connector, { method = 'tools/list', pa
   });
 }
 
-/** Dispatches JSON-RPC call across stdio or Streamable HTTP / SSE transport. */
 export async function queryMcpServer(connector, opts = {}) {
+  if (connector.transport === 'native' || connector.bridgeType === 'native') {
+    return await queryNativeConnector(connector, opts);
+  }
   if (connector.url && (connector.transport === 'http' || connector.transport === 'sse')) {
     return await queryHttpMcpServer(connector, opts);
   }
   return await queryStdioMcpServer(connector, opts);
 }
+
+async function testConnectorLive(conn, workspaceRoot = '', { allowLocalHttpHosts = [] } = {}) {
+  const t0 = Date.now();
+  if (conn.envKeys?.length && !conn.hasEnvKeys) {
+    return {
+      ok: false,
+      connectorId: conn.id,
+      name: conn.name,
+      state: 'needs_key',
+      badge: `Clé requise (${conn.envKeys[0]})`,
+      toolsCount: null,
+      latencyMs: Date.now() - t0,
+      error: `Variable requise manquante : ${conn.envKeys.join(', ')}`,
+    };
+  }
+  try {
+    const res = await queryMcpServer(conn, { method: 'tools/list', params: {}, timeoutMs: 25_000, workspaceRoot, allowLocalHttpHosts });
+    const tools = Array.isArray(res?.tools) ? res.tools : [];
+    const latencyMs = Date.now() - t0;
+    return {
+      ok: true,
+      connectorId: conn.id,
+      name: conn.name,
+      state: 'ready',
+      badge: `Actif · ${tools.length} outil${tools.length > 1 ? 's' : ''} · ${latencyMs} ms`,
+      toolsCount: tools.length,
+      tools: tools.map((t) => ({ name: t.name, description: String(t.description || '').slice(0, 120) })),
+      latencyMs,
+      elapsedMs: latencyMs,
+      error: null,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - t0;
+    const rawMsg = String(err?.message || err);
+    const message = (conn.id === 'docker' && /DockerException|dockerDesktopLinuxEngine|CreateFile|npipe/i.test(rawMsg))
+      ? 'Docker Desktop n’est pas démarré (lancez Docker Desktop pour utiliser ce connecteur).'
+      : rawMsg.slice(0, 180);
+    return {
+      ok: false,
+      connectorId: conn.id,
+      name: conn.name,
+      state: 'error',
+      badge: conn.id === 'docker' && /Docker Desktop/i.test(message) ? 'Docker fermé' : 'À vérifier',
+      toolsCount: null,
+      latencyMs,
+      elapsedMs: latencyMs,
+      error: message,
+    };
+  }
+}
+
+// --- Main Hub Dispatcher ---
 
 export async function executeMcpHubAction(
   params = {},
@@ -1502,18 +1050,29 @@ export async function executeMcpHubAction(
 
   if (action === 'status') {
     const enabledCount = connectors.filter((c) => c.enabled).length;
+    const nativeCount = connectors.filter((c) => c.enabled && c.nativeBridge).length;
     const remoteEnabledCount = connectors.filter((c) => c.enabled && c.url && /^https?:\/\//i.test(c.url)).length;
-    return { ok: true, action: 'status', totalCatalog: connectors.length, enabledCount, remoteEnabledCount };
+    return { ok: true, action: 'status', totalCatalog: connectors.length, enabledCount, nativeCount, remoteEnabledCount };
+  }
+
+  if (action === 'compatibility') {
+    if (effectivePath === MCP_HUB_CONFIG_PATH) purgeLegacyScanEntries();
+    return {
+      ok: true,
+      action: 'compatibility',
+      antigravity: detectAntigravityPlugins(),
+      footprint: measureAntigravityFootprint(),
+    };
   }
 
   if (action === 'list' || action === 'search') {
-    const category = String(params.category || '').trim();
+    const category = String(params.category || '').trim().toLowerCase();
     const q = String(params.query || '').trim().toLowerCase();
     const onlyEnabled = Boolean(params.onlyEnabled);
     const filtered = connectors.filter((c) => {
       if (onlyEnabled && !c.enabled) return false;
       if (category && c.category !== category) return false;
-      if (q && !`${c.id} ${c.name} ${c.description} ${c.category} ${c.repo || ''}`.toLowerCase().includes(q)) return false;
+      if (q && !`${c.id} ${c.name} ${c.description} ${c.category} ${c.categoryLabel}`.toLowerCase().includes(q)) return false;
       return true;
     });
     return {
@@ -1527,9 +1086,73 @@ export async function executeMcpHubAction(
     };
   }
 
+  if (action === 'probe') {
+    const runtimes = detectRuntimes();
+    const localMcp = detectLocalMcpServers(params.workspaceRoot || '');
+    const compat = detectAntigravityPlugins();
+    return {
+      ok: true,
+      action: 'probe',
+      totalCatalog: connectors.length,
+      enabledCount: connectors.filter((c) => c.enabled).length,
+      runtimes,
+      localMcpDiscovered: localMcp.totalDiscovered,
+      localMcpSources: localMcp.found,
+      antigravityCompatibility: compat,
+    };
+  }
+
+  if (action === 'scan_pc') {
+    const cfg = loadHubConfig(effectivePath);
+    const res = await scanPcForMcpApps({
+      force: Boolean(params.force),
+      decisions: cfg.scanDecisions || {},
+      enabledIds: cfg.enabled || [],
+      existingEnvCheck: (cid, keys) => keys.every((k) => Boolean(cfg.overrides?.[cid]?.env?.[k] || process.env[k])),
+    });
+    return { ...res, action: 'scan_pc' };
+  }
+
+  if (action === 'catalog_search') {
+    const cfg = loadHubConfig(effectivePath);
+    const schemaCache = loadSchemaCache();
+    const enrichedCatalog = connectors.map((c) => ({
+      ...c,
+      cachedTools: Array.isArray(schemaCache?.[c.id]?.tools)
+        ? schemaCache[c.id].tools
+        : (Array.isArray(NATIVE_TOOLS[c.id]) ? NATIVE_TOOLS[c.id] : []),
+    }));
+    const res = await searchUnifiedMcpCatalog({
+      query: params.query || '',
+      category: params.category || '',
+      filter: params.filter || 'all',
+      page: params.page || 1,
+      pageSize: params.pageSize || 30,
+      decisions: cfg.scanDecisions || {},
+      enabledIds: cfg.enabled || [],
+      hubCatalog: enrichedCatalog,
+      existingEnvCheck: (cid, keys) => keys.every((k) => Boolean(cfg.overrides?.[cid]?.env?.[k] || process.env[k])),
+    });
+    return { ...res, action: 'catalog_search' };
+  }
+
+  if (action === 'refresh_registry') {
+    clearPcScanCache();
+    const local = detectLocalMcpServers(params.workspaceRoot || '');
+    const runtimes = detectRuntimes();
+    return {
+      ok: true,
+      action: 'refresh_registry',
+      count: connectors.length,
+      enabledCount: connectors.filter((c) => c.enabled).length,
+      localDetected: local.totalDiscovered,
+      runtimes,
+      syncedAt: new Date().toISOString(),
+    };
+  }
+
   if (action === 'detect_local') {
-    const discovered = detectLocalMcpServers(params.workspaceRoot || '');
-    return { ok: true, action: 'detect_local', ...discovered };
+    return { ok: true, action: 'detect_local', ...detectLocalMcpServers(params.workspaceRoot || '') };
   }
 
   if (action === 'import_local') {
@@ -1542,20 +1165,19 @@ export async function executeMcpHubAction(
       return { ok: false, action: 'import_local', imported: [], message: 'Aucun serveur MCP local correspondant trouvé.' };
     }
     const cfg = loadHubConfig(effectivePath);
-    const existingIds = new Set([...MCP_HUB_CATALOG.map((c) => c.id), ...cfg.customConnectors.map((c) => c.id)]);
+    const existingIds = new Set([...CATALOG_IDS, ...cfg.customConnectors.map((c) => c.id)]);
     const imported = [];
     for (const srv of toImport) {
       if (!existingIds.has(srv.id)) {
         cfg.customConnectors.push({
           id: srv.id,
           name: `${srv.name} (${srv.source})`,
-          category: 'devops',
-          description: `Importé automatiquement depuis ${srv.source} (${srv.transport}).`,
+          category: 'code',
+          description: `Importé depuis ${srv.source} (${srv.transport}).`,
           command: srv.command || '',
           args: srv.args || [],
           url: srv.url || null,
           headers: srv.headers || null,
-          defaultPort: null,
           bridgeType: srv.transport || 'stdio',
           envKeys: srv.envKeys || [],
         });
@@ -1565,87 +1187,92 @@ export async function executeMcpHubAction(
       imported.push({ id: srv.id, name: srv.name, source: srv.source, transport: srv.transport });
     }
     saveHubConfig(cfg, effectivePath);
-    logEvent('info', 'mcp_hub', 'hub.import_local', `${imported.length} serveur(s) MCP locaux importés.`, { count: imported.length });
     return { ok: true, action: 'import_local', importedCount: imported.length, imported };
   }
 
-  if (action === 'probe') {
-    const apps = detectLocalApps();
-    const withPorts = connectors.filter((c) => c.defaultPort);
-    const portResults = {};
-    await Promise.all(withPorts.map(async (c) => {
-      portResults[c.id] = { port: c.defaultPort, listening: await checkPortOpen(c.defaultPort) };
-    }));
-    const localMcp = detectLocalMcpServers(params.workspaceRoot || '');
-    return {
-      ok: true,
-      action: 'probe',
-      totalCatalog: connectors.length,
-      localApps: apps,
-      bridges: portResults,
-      localMcpDiscovered: localMcp.totalDiscovered,
-      localMcpSources: localMcp.found,
-      detected: {
-        blender: {
-          installed: apps.blender,
-          executable: apps.blenderPath || 'blender',
-          mcpSocketOpen: Boolean(portResults.blender?.listening),
-        },
-        robloxStudio: {
-          installed: apps.robloxStudio,
-          executable: 'RobloxStudioBeta.exe',
-          studioPluginOpen: Boolean(portResults.roblox?.listening),
-        },
-        unity: {
-          installed: apps.unity,
-          mcpBridgeOpen: Boolean(portResults.unity?.listening),
-        },
-        godot: {
-          installed: apps.godot,
-          mcpBridgeOpen: Boolean(portResults.godot?.listening),
-        },
-        obs: {
-          installed: apps.obs,
-          websocketOpen: Boolean(portResults['obs-studio']?.listening),
-        },
-        cli: {
-          node: true,
-          npx: apps.npx,
-          python: apps.python,
-          uvx: apps.uvx,
-          docker: apps.docker,
-          git: apps.git,
-          ffmpeg: apps.ffmpeg,
-        },
-      },
+  if (action === 'add_custom') {
+    const rawName = String(params.name || '').trim();
+    const id = String(params.connectorId || params.id || rawName)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    if (!id) throw new Error('Nom ou identifiant du connecteur requis.');
+    const url = String(params.url || '').trim() || null;
+    const command = String(params.command || '').trim();
+    if (!url && !command) throw new Error('Indique soit une URL (HTTP/SSE), soit une commande (stdio).');
+    const args = Array.isArray(params.args)
+      ? params.args.map(String)
+      : (typeof params.args === 'string' && params.args.trim() ? params.args.trim().split(/\s+/) : []);
+    const category = MCP_HUB_CATEGORIES[params.category] ? params.category : 'code';
+    const transport = url ? (params.transport === 'sse' ? 'sse' : 'http') : 'stdio';
+    const allowLocalHosts = resolveAllowedLocalHttpHosts(allowLocalHttpHosts);
+    if (url) {
+      await validatePublicHttpUrl(url, { allowUnresolvedDns: true, allowLocalHosts });
+    }
+    let validatedStdio = null;
+    if (transport === 'stdio' || command) {
+      validatedStdio = validateStdioCommand(command, args);
+    }
+    const cfg = loadHubConfig(effectivePath);
+    const entry = {
+      id,
+      name: rawName || id,
+      category,
+      description: String(params.description || `Connecteur MCP personnalisé (${transport}).`).trim().slice(0, 180),
+      command: validatedStdio ? validatedStdio.command : '',
+      args: validatedStdio ? validatedStdio.args : [],
+      url,
+      headers: (params.headers && typeof params.headers === 'object') ? params.headers : null,
+      bridgeType: transport,
+      envKeys: Array.isArray(params.envKeys) ? params.envKeys.map(String).filter(Boolean) : [],
     };
+    cfg.customConnectors = cfg.customConnectors.filter((c) => c.id !== id);
+    cfg.customConnectors.push(entry);
+    if (!cfg.enabled.includes(id)) cfg.enabled.push(id);
+    saveHubConfig(cfg, effectivePath);
+    return { ok: true, action: 'add_custom', connector: entry };
+  }
+
+  if (action === 'remove_custom') {
+    const id = String(params.connectorId || params.id || '').trim().toLowerCase();
+    if (!id) throw new Error('Paramètre "connectorId" requis.');
+    const cfg = loadHubConfig(effectivePath);
+    const before = cfg.customConnectors.length;
+    cfg.customConnectors = cfg.customConnectors.filter((c) => c.id !== id);
+    cfg.enabled = cfg.enabled.filter((x) => x !== id);
+    delete cfg.overrides[id];
+    delete cfg.scanDecisions[id];
+    saveHubConfig(cfg, effectivePath);
+    return { ok: true, action: 'remove_custom', removed: cfg.customConnectors.length < before, connectorId: id };
   }
 
   if (action === 'enable' || action === 'disable') {
     const id = String(params.connectorId || params.id || '').trim().toLowerCase();
-    const found = connectors.find((c) => c.id === id);
-    if (!found) throw new Error(`Connecteur MCP inconnu : "${id}".`);
+    if (!id) throw new Error('Paramètre "connectorId" requis.');
+    const conn = connectors.find((c) => c.id === id);
+    if (!conn) throw new Error(`Connecteur MCP inconnu : "${id}".`);
     const cfg = loadHubConfig(effectivePath);
     const set = new Set(cfg.enabled);
     if (action === 'enable') set.add(id);
     else set.delete(id);
     cfg.enabled = [...set];
-    saveHubConfig(cfg, effectivePath);
-    logEvent('info', 'mcp_hub', `hub.${action}`, `Connecteur MCP ${id} ${action === 'enable' ? 'activé' : 'désactivé'}.`);
-    return {
-      ok: true,
-      action,
-      connectorId: id,
-      connector: found,
-      enabled: action === 'enable',
-      enabledCount: cfg.enabled.length,
-      enabledList: cfg.enabled,
+    cfg.scanDecisions[id] = {
+      ...(cfg.scanDecisions[id] || {}),
+      decision: action === 'enable' ? 'allow' : 'on_demand',
+      decidedAt: Date.now(),
     };
+    if (effectivePath === MCP_HUB_CONFIG_PATH) syncAntigravityMcpEntry(id, null);
+    saveHubConfig(cfg, effectivePath);
+    clearPcScanCache();
+    return { ok: true, action, connectorId: id, enabled: action === 'enable' };
   }
 
   if (action === 'configure') {
     const id = String(params.connectorId || params.id || '').trim().toLowerCase();
-    if (!id) throw new Error('Paramètre "connectorId" requis pour configure.');
+    if (!id) throw new Error('Paramètre "connectorId" requis.');
     const cfg = loadHubConfig(effectivePath);
     const existingConnector = connectors.find((c) => c.id === id);
     const transport = ['stdio', 'http', 'sse'].includes(params.transport) ? params.transport : (params.url ? 'http' : 'stdio');
@@ -1681,84 +1308,182 @@ export async function executeMcpHubAction(
       cfg.customConnectors.push({
         id,
         name: String(params.name || id),
-        category: String(params.category || 'devops'),
+        category: MCP_HUB_CATEGORIES[params.category] ? params.category : 'code',
         description: String(params.description || 'Connecteur MCP personnalisé.'),
         command: validatedStdio ? validatedStdio.command : '',
         args: validatedStdio ? validatedStdio.args : [],
         url: params.url ? String(params.url).trim() : null,
         headers: params.headers && typeof params.headers === 'object' ? params.headers : null,
-        defaultPort: Number(params.port) || null,
         bridgeType: transport,
         envKeys: [],
       });
     }
-    const ov = { ...(cfg.overrides[id] || {}) };
+    const ov = { ...(cfg.overrides?.[id] || {}) };
     if (validatedStdio && params.command !== undefined) ov.command = validatedStdio.command;
     if (validatedStdio && Array.isArray(params.args)) ov.args = validatedStdio.args;
-    if (params.url) ov.url = String(params.url).trim();
-    if (params.transport) ov.transport = transport;
+    if (params.url !== undefined) ov.url = String(params.url).trim() || null;
+    if (params.transport !== undefined) ov.transport = transport;
     if (params.headers && typeof params.headers === 'object') ov.headers = params.headers;
-    if (params.port !== undefined) ov.port = Number(params.port) || null;
-    if (params.env && typeof params.env === 'object') {
+    const secrets = params.apiKeys || params.env || null;
+    if (secrets && typeof secrets === 'object') {
       ov.env = { ...(ov.env || {}) };
-      for (const [k, v] of Object.entries(params.env)) {
-        const val = String(v ?? '').trim();
-        if (!val) continue;
-        await writeCredential(val, `${CREDENTIAL_TARGET}.MCP.${id}.${k}`).catch(() => {});
+      for (const [k, v] of Object.entries(secrets)) {
+        const cleanVal = String(v ?? '').trim();
+        if (!cleanVal) continue;
+        await writeCredential(cleanVal, `${CREDENTIAL_TARGET}.MCP.${id}.${k}`).catch(() => {});
         ov.env[k] = 'stored-in-keychain';
       }
     }
     cfg.overrides[id] = ov;
-    if (!cfg.enabled.includes(id)) cfg.enabled.push(id);
+    if (params.enable !== false && !cfg.enabled.includes(id)) cfg.enabled.push(id);
     saveHubConfig(cfg, effectivePath);
-    return { ok: true, action: 'configure', connectorId: id, transport, enabled: true };
+    clearPcScanCache();
+    return { ok: true, action: 'configure', connectorId: id, configuredEnvKeys: Object.keys(ov.env || {}) };
   }
 
-  if (action === 'export_config') {
-    const enabled = connectors.filter((c) => c.enabled);
-    const mcpServers = {};
-    const cloudMcpServers = [];
-    for (const c of enabled) {
-      if (c.url) {
-        mcpServers[c.id] = { url: c.url, type: c.transport === 'sse' ? 'sse' : 'http', ...(c.headers ? { headers: c.headers } : {}) };
-        cloudMcpServers.push(buildFsCloudMcpPayload({
-          label: c.id,
-          url: c.url,
-          description: c.description || c.name,
-          headers: c.headers || null,
-          enabled: true,
-        }));
-      } else {
-        mcpServers[c.id] = { command: c.command, args: c.args };
+  if (action === 'set_decision' || action === 'install_connector') {
+    const id = String(params.connectorId || params.id || '').trim().toLowerCase();
+    if (!id) throw new Error('Paramètre "connectorId" requis.');
+    const cfg = loadHubConfig(effectivePath);
+    const rawDec = action === 'install_connector' ? 'allow' : String(params.decision || 'allow').trim().toLowerCase();
+    const decision = normalizeScanDecision(rawDec);
+    const apiKeyValues = {};
+    if (params.apiKeys && typeof params.apiKeys === 'object') {
+      for (const [k, v] of Object.entries(params.apiKeys)) {
+        const cleanVal = String(v ?? '').trim();
+        if (!cleanVal) continue;
+        apiKeyValues[k] = cleanVal;
+        await writeCredential(cleanVal, `${CREDENTIAL_TARGET}.MCP.${id}.${k}`).catch(() => {});
+        cfg.overrides[id] = { ...(cfg.overrides[id] || {}), env: { ...(cfg.overrides[id]?.env || {}), [k]: 'stored-in-keychain' } };
       }
     }
+    const prov = await provisionAndConnectMcp(id, {
+      decision,
+      apiKeyValues,
+      hubCatalog: [...MCP_HUB_CATALOG, ...(cfg.customConnectors || [])],
+      ...(params.mcpConfigPath ? { configPath: params.mcpConfigPath } : {}),
+    });
+    const enabledSet = new Set(cfg.enabled || []);
+    if (decision === 'allow') enabledSet.add(id);
+    else enabledSet.delete(id);
+    cfg.enabled = [...enabledSet];
+    cfg.scanDecisions[id] = {
+      ...(cfg.scanDecisions[id] || {}),
+      decision,
+      decidedAt: Date.now(),
+      connectionStatus: prov.connectionStatus,
+      lastError: prov.lastError || null,
+    };
+    saveHubConfig(cfg, effectivePath);
+    clearPcScanCache();
+    return { ...prov, action, decision };
+  }
+
+  if (action === 'test') {
+    const id = String(params.connectorId || params.id || '').trim().toLowerCase();
+    const conn = connectors.find((c) => c.id === id);
+    if (!conn) throw new Error(`Connecteur MCP inconnu : "${id}".`);
+    const isNativeConnector = conn.transport === 'native' || conn.bridgeType === 'native';
+    const isHttpConnector = Boolean(conn.url && (conn.transport === 'http' || conn.transport === 'sse'));
+    if (!isHttpConnector && !isNativeConnector && !isApprovedOrFull) {
+      throw new Error(`Exécution MCP stdio ("${id}") nécessite le mode Complet (full) ou une approbation utilisateur explicite.`);
+    }
+    const result = await testConnectorLive(conn, params.workspaceRoot || '', { allowLocalHttpHosts });
+    const cfg = loadHubConfig(effectivePath);
+    cfg.scanDecisions[id] = {
+      ...(cfg.scanDecisions[id] || {}),
+      decision: conn.enabled ? 'allow' : 'on_demand',
+      connectionStatus: result.badge,
+      toolsCount: result.toolsCount,
+      latencyMs: result.latencyMs,
+      lastError: result.error,
+      verifiedAt: Date.now(),
+    };
+    saveHubConfig(cfg, effectivePath);
+    if (result.ok && Array.isArray(result.tools)) {
+      const cache = loadSchemaCache();
+      cache[id] = { at: Date.now(), tools: result.tools };
+      saveSchemaCache(cache);
+    }
     return {
-      ok: true,
-      action: 'export_config',
-      count: enabled.length,
-      mcpServers,
-      cloudMcpServers,
-      json: JSON.stringify({ mcpServers }, null, 2),
+      ...result,
+      connectionStatus: result.badge,
+      elapsedMs: result.latencyMs,
+      message: result.ok
+        ? `${result.name} · ${result.badge}`
+        : `${result.name} · ${result.error || result.badge}`,
+      action: 'test',
     };
   }
 
-  if (action === 'blender') {
-    if (!isApprovedOrFull) {
-      throw new Error('Action MCP Hub "blender" nécessite le mode Complet (full) ou une approbation utilisateur explicite.');
+  if (action === 'verify_all') {
+    const selectedSet = Array.isArray(params.selected) && params.selected.length
+      ? new Set(params.selected.map((s) => String(s).trim().toLowerCase()))
+      : null;
+    const targets = selectedSet
+      ? connectors.filter((c) => selectedSet.has(c.id))
+      : connectors.filter((c) => c.enabled);
+    const results = await Promise.all(targets.map((c) => {
+      const isNativeConn = c.transport === 'native' || c.bridgeType === 'native';
+      const isHttpConn = Boolean(c.url && (c.transport === 'http' || c.transport === 'sse'));
+      if (!isHttpConn && !isNativeConn && !isApprovedOrFull) {
+        return Promise.resolve({
+          ok: false,
+          connectorId: c.id,
+          name: c.name,
+          state: 'error',
+          badge: 'Mode Complet requis',
+          toolsCount: null,
+          latencyMs: 0,
+          elapsedMs: 0,
+          error: `Exécution MCP stdio ("${c.id}") nécessite le mode Complet (full) ou une approbation utilisateur explicite.`,
+        });
+      }
+      return testConnectorLive(c, params.workspaceRoot || '', { allowLocalHttpHosts });
+    }));
+    const cfg = loadHubConfig(effectivePath);
+    const cache = loadSchemaCache();
+    for (const r of results) {
+      const targetConn = targets.find((c) => c.id === r.connectorId);
+      cfg.scanDecisions[r.connectorId] = {
+        ...(cfg.scanDecisions[r.connectorId] || {}),
+        decision: targetConn?.enabled ? 'allow' : 'on_demand',
+        connectionStatus: r.badge,
+        toolsCount: r.toolsCount,
+        latencyMs: r.latencyMs,
+        lastError: r.error,
+        verifiedAt: Date.now(),
+      };
+      if (r.ok && Array.isArray(r.tools)) {
+        cache[r.connectorId] = { at: Date.now(), tools: r.tools };
+      }
     }
-    return await executeBlenderBridge({ code: params.code, port: params.port || 9876 });
+    saveHubConfig(cfg, effectivePath);
+    saveSchemaCache(cache);
+    const readyCount = results.filter((r) => r.ok).length;
+    return {
+      ok: true,
+      action: 'verify_all',
+      testedCount: results.length,
+      readyCount,
+      failedCount: results.length - readyCount,
+      message: results.length
+        ? `${readyCount}/${results.length} connecteur(s) MCP productivité vérifiés et prêts.`
+        : 'Aucun connecteur MCP activé.',
+      results,
+      checks: results,
+    };
   }
 
-  if (action === 'roblox') {
-    if (!isApprovedOrFull) {
-      throw new Error('Action MCP Hub "roblox" nécessite le mode Complet (full) ou une approbation utilisateur explicite.');
+  if (action === 'export_config') {
+    const enabled = connectors.filter((c) => c.enabled && !c.nativeBridge);
+    const mcpServers = {};
+    for (const c of enabled) {
+      mcpServers[c.id] = c.url
+        ? { url: c.url, ...(c.headers ? { headers: c.headers } : {}) }
+        : { command: c.command, args: c.args };
     }
-    return await executeRobloxBridge({
-      action: params.robloxAction || 'status',
-      code: params.code || '',
-      workspaceRoot: params.workspaceRoot || '',
-      port: params.port || 44755,
-    });
+    return { ok: true, action: 'export_config', count: enabled.length, config: { mcpServers } };
   }
 
   if (action === 'cloud_list') {
@@ -1833,29 +1558,31 @@ export async function executeMcpHubAction(
       action: 'sync_to_fs',
       syncedCount: synced.length,
       skippedCount: skipped.length,
-      localStdioOnlyCount: connectors.filter((c) => c.enabled && !c.url).length,
       synced,
       skipped,
-      note: 'Les connecteurs HTTP/SSE distants sont enregistrés dans France Student (/mcp/servers) pour être utilisés nativement par les modèles FS.',
     };
-  }
-
-  if (action === 'deskdock') {
-    const st = loadState();
-    const res = await controlDeskDock(st, params.deskdockAction || 'status');
-    return { ok: res.available, action: 'deskdock', ...res };
   }
 
   if (['ping', 'tools', 'call', 'resources', 'read_resource', 'prompts'].includes(action)) {
     const id = String(params.connectorId || params.id || '').trim().toLowerCase();
     const conn = connectors.find((c) => c.id === id);
     if (!conn) throw new Error(`Connecteur MCP inconnu : "${id}".`);
+    if (!conn.enabled && params.explicitUserRequest !== true) {
+      return {
+        ok: false,
+        status: 'disabled',
+        connectorId: id,
+        name: conn.name,
+        message: `${conn.name} est désactivé dans le Hub MCP. Active-le dans le panneau ou passe explicitUserRequest: true.`,
+      };
+    }
 
+    const isNativeConnector = conn.transport === 'native' || conn.bridgeType === 'native';
     const isHttpConnector = Boolean(conn.url && (conn.transport === 'http' || conn.transport === 'sse'));
-    if (!isHttpConnector && !isApprovedOrFull) {
+    if (!isHttpConnector && !isNativeConnector && !isApprovedOrFull) {
       throw new Error(`Exécution MCP stdio ("${id}") nécessite le mode Complet (full) ou une approbation utilisateur explicite.`);
     }
-    const queryOpts = { allowLocalHttpHosts };
+    const queryOpts = { allowLocalHttpHosts, workspaceRoot: params.workspaceRoot || '' };
 
     if (action === 'ping') {
       const t0 = Date.now();
@@ -1866,7 +1593,7 @@ export async function executeMcpHubAction(
     if (action === 'tools') {
       const cache = loadSchemaCache();
       const cached = cache[id];
-      if (!params.forceRefresh && cached && (Date.now() - Number(cached.at || 0) < CACHE_TTL_MS)) {
+      if (!conn.nativeBridge && !params.forceRefresh && cached && (Date.now() - Number(cached.at || 0) < CACHE_TTL_MS)) {
         return { ok: true, connectorId: id, cached: true, tools: cached.tools || [] };
       }
       const res = await queryMcpServer(conn, { ...queryOpts, method: 'tools/list', params: {} });
@@ -1899,6 +1626,7 @@ export async function executeMcpHubAction(
       ...queryOpts,
       method: 'tools/call',
       params: { name: toolName, arguments: params.toolArgs || {} },
+      workspaceRoot: params.workspaceRoot || '',
     });
     return { ok: true, connectorId: id, toolName, result: res };
   }

@@ -25,24 +25,120 @@ const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const UNDO_DIR = join(process.env.FS_ATG_STATE_DIR?.trim() || join(__dirname, 'sidecars', 'fs_atg_panel'), '.fsatg_undo');
 
-export function recordActivity(job, label) {
+export function recordActivity(job, label, meta = null) {
+  if (!job || !label) return;
   const events = job.activityLog ??= [];
-  if (events.at(-1)?.label === label) return;
-  events.push({ at: Date.now(), label });
-  if (events.length > 30) events.shift();
+  const cleanLabel = redactSecrets(clipText(String(label).trim(), 140));
+  const kind = meta?.kind ? String(meta.kind) : 'info';
+  const status = meta?.status ? String(meta.status) : 'info';
+  const detail = meta?.detail ? redactSecrets(clipText(String(meta.detail).trim(), 160)) : '';
+  const durationMs = typeof meta?.durationMs === 'number' && Number.isFinite(meta.durationMs)
+    ? Math.max(0, Math.round(meta.durationMs))
+    : undefined;
+  const prev = events.at(-1);
+  if (prev && prev.label === cleanLabel && (prev.detail || '') === detail && prev.status === status) return;
+  const entry = {
+    at: Date.now(),
+    label: cleanLabel,
+    kind,
+    status,
+    ...(detail ? { detail } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  };
+  events.push(entry);
+  if (events.length > 40) events.shift();
 }
 
 export function recordToolActivity(job, name, args) {
   if (name === 'run_command' && /^todo(?:\s|$)/i.test(String(args?.command || '').trim())) return;
   const labels = {
-    read_file: 'Lecture du fichier', list_directory: 'Exploration du dossier',
-    search_files: 'Recherche dans le projet', edit_file: 'Modification du fichier',
-    write_file: 'Écriture du fichier', run_command: 'Lancement d’une commande',
+    read_file: 'Lecture', list_directory: 'Exploration',
+    search_files: 'Recherche', edit_file: 'Modification',
+    write_file: 'Écriture', run_command: 'Commande',
+  };
+  const kinds = {
+    read_file: 'read', list_directory: 'read', search_files: 'search',
+    edit_file: 'edit', write_file: 'write', run_command: 'command',
   };
   const file = String(args?.path || args?.file_path || '').split(/[\\/]/).pop();
-  const detail = file && ['read_file', 'edit_file', 'write_file', 'list_directory'].includes(name)
-    ? ' · ' + redactSecrets(clipText(file, 80)) : '';
-  recordActivity(job, (labels[name] || 'Appel d’un outil') + detail);
+  let detail = '';
+  if (name === 'read_file' && file) {
+    const sl = args?.start_line ?? args?.startLine;
+    const el = args?.end_line ?? args?.endLine;
+    detail = (sl || el) ? `${file} (L${sl || 1}–${el || 'fin'})` : file;
+  } else if (['edit_file', 'write_file', 'list_directory'].includes(name) && file) {
+    detail = file;
+  } else if (name === 'search_files') {
+    const q = String(args?.query || args?.pattern || '').trim();
+    if (q) detail = `« ${clipText(q, 52)} »`;
+  } else if (name === 'run_command') {
+    const cmd = String(args?.command || '').trim();
+    if (cmd) detail = clipText(cmd, 72);
+  }
+  const fullLabel = detail ? `${labels[name] || 'Outil'} · ${detail}` : (labels[name] || `Outil · ${name}`);
+  recordActivity(job, fullLabel, { kind: kinds[name] || 'tool', status: 'running' });
+}
+
+export function recordToolResult(job, name, args, res, durationMs = 0) {
+  if (!job || (name === 'run_command' && /^todo(?:\s|$)/i.test(String(args?.command || '').trim()))) return;
+  const kinds = {
+    read_file: 'read', list_directory: 'read', search_files: 'search',
+    edit_file: 'edit', write_file: 'write', run_command: 'command',
+  };
+  const out = String(res?.output || '');
+  const isErr = Boolean(res?.isError);
+  const file = String(args?.path || args?.file_path || '').split(/[\\/]/).pop();
+  let label = '';
+  let detail = '';
+  if (isErr) {
+    label = `Échec · ${name}${file ? ' (' + file + ')' : ''}`;
+    detail = clipText(out.replace(/^Erreur\s+[^:]+:\s*/i, ''), 120);
+  } else if (name === 'edit_file' || name === 'write_file') {
+    const diffMatch = /(\+\d+\s+-\d+\s+ligne\(s\))/.exec(out);
+    label = `${name === 'write_file' ? 'Écrit' : 'Modifié'} · ${file || 'fichier'}`;
+    detail = [diffMatch ? diffMatch[1] : '', out.includes('[undo:') ? '/undo prêt' : ''].filter(Boolean).join(' · ');
+  } else if (name === 'run_command') {
+    const cmd = clipText(String(args?.command || '').trim(), 60);
+    const exitMatch = /^exit=(\d+)/.exec(out);
+    const code = exitMatch ? Number(exitMatch[1]) : 0;
+    label = `Commande · ${cmd || 'shell'}`;
+    detail = code === 0 ? 'OK (code 0)' : `Code de sortie ${code}`;
+    const events = job.activityLog ??= [];
+    const last = events.at(-1);
+    if (last && last.status === 'running' && last.kind === 'command') events.pop();
+    recordActivity(job, label, { kind: 'command', status: code === 0 ? 'ok' : 'error', detail, durationMs });
+    return;
+  } else if (name === 'search_files') {
+    const q = clipText(String(args?.query || args?.pattern || '').trim(), 48);
+    const lines = out && !/aucun r[ée]sultat/i.test(out) ? out.split(/\r?\n/).filter(Boolean).length : 0;
+    label = `Recherche · « ${q || 'projet'} »`;
+    detail = lines ? `${lines} ligne(s) trouvée(s)${res?.cached ? ' · cache' : ''}` : 'Aucun résultat';
+  } else if (name === 'read_file') {
+    const sl = args?.start_line ?? args?.startLine;
+    const el = args?.end_line ?? args?.endLine;
+    const kb = Math.max(0.1, out.length / 1024).toFixed(1).replace('.', ',');
+    label = `Lu · ${file || 'fichier'}`;
+    detail = [(sl || el) ? `L${sl || 1}–${el || 'fin'}` : '', `${kb} ko`, res?.cached ? 'cache instantané' : ''].filter(Boolean).join(' · ');
+  } else if (name === 'list_directory') {
+    const count = out ? out.split(/\r?\n/).filter(Boolean).length : 0;
+    label = `Exploré · ${file || 'racine'}`;
+    detail = `${count} élément(s)${res?.cached ? ' · cache' : ''}`;
+  } else {
+    label = `Outil · ${name}`;
+    detail = 'Terminé';
+  }
+  // Replace matching trailing 'running' entry for cleaner, real non-duplicate timeline
+  const events = job.activityLog ??= [];
+  const last = events.at(-1);
+  if (last && last.status === 'running' && last.kind === (kinds[name] || 'tool')) {
+    events.pop();
+  }
+  recordActivity(job, label, {
+    kind: kinds[name] || 'tool',
+    status: isErr ? 'error' : (res?.cached ? 'cached' : 'ok'),
+    detail,
+    durationMs,
+  });
 }
 
 export function buildToolInstructions({ clientTools, workspaceRoot, files, maxToolTurns, platform = process.platform }) {
@@ -52,7 +148,10 @@ export function buildToolInstructions({ clientTools, workspaceRoot, files, maxTo
     `${os} · ${paths} · ${maxToolTurns} tours d’outils au maximum.`,
     'Repère les fichiers avec search_files (literal: ou regex:, context 0–3) ou list_directory. Lis les gros fichiers par plages de 150 lignes au plus avec read_file (start_line, end_line).',
     clientTools.includes('edit_file')
-      ? 'Si une modification est demandée, utilise edit_file ou write_file directement sur disque dès que possible, idéalement avant la fin du 4e tour. Évite Canvas et les patchs à recopier.'
+      ? [
+        'Si une modification ou création de fichiers est demandée, écris directement sur disque avec edit_file ou write_file dès que possible (idéalement avant le 4e tour), fichier par fichier de façon modulaire.',
+        'N’utilise JAMAIS Canvas (createDocument) ni de longs blocs de code recopiés dans le chat à la place des outils disque.',
+      ].join(' ')
       : 'Lecture seule. Présente tes conclusions sans modifier le projet.',
     clientTools.includes('run_command')
       ? 'run_command lance un programme autorisé directement, sans shell, powershell, cmd, bash, curl, grep, head, sed, |, && ni ;. Le suivi todo est facultatif.'
@@ -64,8 +163,9 @@ export function buildToolInstructions({ clientTools, workspaceRoot, files, maxTo
 export const PERMISSION_MODES = Object.freeze(['plan', 'acceptEdits', 'full']);
 export const READ_TOOLS = Object.freeze(['list_directory', 'read_file', 'search_files']);
 
-// Short-lived cache for read/discovery tools; targeted invalidation on file writes, full clear on run_command.
-export const READ_CACHE_TTL_MS = 120_000;
+// Short-lived LRU cache for read/discovery tools; targeted invalidation on file writes, full clear on run_command.
+export const READ_CACHE_TTL_MS = 300_000;
+const MAX_READ_CACHE_ENTRIES = 160;
 const READ_CACHE = new Map();
 export function clearReadCache() { READ_CACHE.clear(); }
 export function readCacheSize() { return READ_CACHE.size; }
@@ -1070,7 +1170,7 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
         if (cacheable) {
           const hit = READ_CACHE.get(cacheKey);
           if (hit && Date.now() - hit.at < READ_CACHE_TTL_MS) {
-            return { callId: call.callId, output: hit.output };
+            return { callId: call.callId, output: hit.output, cached: true };
           }
         }
         let mutatedRel = '';
@@ -1097,6 +1197,10 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
         }
         if (cacheable) {
           const relPath = call.name === 'read_file' ? resolveWorkspacePath(workspaceRoot, args.path).rel : '';
+          if (READ_CACHE.size >= MAX_READ_CACHE_ENTRIES) {
+            const oldestKey = READ_CACHE.keys().next().value;
+            if (oldestKey !== undefined) READ_CACHE.delete(oldestKey);
+          }
           READ_CACHE.set(cacheKey, { at: Date.now(), workspaceRoot, tool: call.name, relPath, output: String(output ?? '') });
         } else if (call.name === 'edit_file' || call.name === 'write_file') {
           invalidateReadCacheForPath(workspaceRoot, mutatedRel);

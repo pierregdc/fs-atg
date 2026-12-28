@@ -67,24 +67,30 @@ test('limite sur une conversation existante : seules les lectures réussies sont
   assert.doesNotMatch(result.nextHint, /privé/);
 });
 
-test('installation portable : copie complète, réparation de HOME et conservation des données locales', t => {
+test('installation portable : copie complète, ${PLUGIN_ROOT}, purge fs-scan-* et conservation des données locales', t => {
   const root = workspace(t);
   const config = join(root, 'mcp_config.json');
   const state = join(root, 'sidecars', 'fs_atg_panel', '.fsatg_state.json');
   mkdirSync(join(root, 'sidecars', 'fs_atg_panel'), { recursive: true });
   writeFileSync(state, 'données locales');
-  writeFileSync(config, JSON.stringify({ mcpServers: { 'fs-atg': { args: ['<HOME>/mcp_server.mjs'] }, other: { command: 'other' } } }));
+  writeFileSync(config, JSON.stringify({
+    mcpServers: {
+      'fs-atg': { args: ['<HOME>/mcp_server.mjs'] },
+      'fs-scan-discord': { command: 'npx', args: ['-y', 'discord-mcp'] },
+      'fs-scan-roblox': { command: 'npx', args: ['-y', 'robloxstudio-mcp'] },
+      other: { command: 'other' },
+    },
+  }));
   assert.ok(installFiles(root) > 20);
   assert.equal(readFileSync(state, 'utf8'), 'données locales');
   const servers = JSON.parse(readFileSync(config)).mcpServers;
-  assert.equal(servers['fs-atg'].args[0], join(root, 'mcp_server.mjs').replaceAll('\\', '/'));
+  assert.equal(servers['fs-atg'].args[0], '${PLUGIN_ROOT}/mcp_server.mjs');
+  assert.equal(servers['fs-scan-discord'], undefined);
+  assert.equal(servers['fs-scan-roblox'], undefined);
   assert.equal(servers.other.command, 'other');
   assert.equal(existsSync(join(root, 'node_modules')), false);
-  const custom = '{"mcpServers":{"fs-atg":{"command":"node","args":["custom"]}}}';
-  writeFileSync(config, custom);
   writeFileSync(join(root, 'tools_engine.mjs'), 'ancien');
   installFiles(root);
-  assert.equal(readFileSync(config, 'utf8'), custom);
   assert.deepEqual(readFileSync(join(root, 'tools_engine.mjs')), readFileSync(new URL('../tools_engine.mjs', import.meta.url)));
   assert.equal(existsSync(join(root, 'tests')), false);
 });
