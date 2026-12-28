@@ -90,5 +90,24 @@ test('computer_use : garde-fous fs-plus (fenêtres protégées, UIA sans accents
   const prof = getComputerControlProfile();
   assert.ok(prof.actionsCount >= 18);
   assert.ok(prof.protectedWindows.includes('powershell'));
+  assert.ok(prof.protectedWindows.includes('git-bash'));
+  assert.ok(prof.protectedWindows.includes('mmc'));
+  assert.ok(prof.protectedWindows.includes('taskmgr'));
   assert.ok(prof.guardrails.length >= 3);
+});
+
+test('permissions granulaires : Vérificateur et Crash test ne reçoivent JAMAIS edit_file/write_file', async () => {
+  const { toolsForPermissionMode } = await import('../tools_engine.mjs');
+  for (const id of ['verificateur', 'crash-test']) {
+    const agent = getAgent(id);
+    assert.equal(agent.permissions.writeFiles, false);
+    const brief = buildAgentExecutionBrief(agent, 'Audit');
+    const tools = toolsForPermissionMode(brief.permissionMode, brief.executionMode, brief.capabilities);
+    assert.ok(tools.includes('read_file'), `${id} doit pouvoir lire`);
+    assert.ok(tools.includes('run_command'), `${id} doit pouvoir lancer les tests`);
+    assert.ok(!tools.includes('edit_file'), `${id} NE DOIT PAS recevoir edit_file`);
+    assert.ok(!tools.includes('write_file'), `${id} NE DOIT PAS recevoir write_file`);
+  }
+  const noReadTools = toolsForPermissionMode('plan', 'plan', { readFiles: false, writeFiles: false, runCommands: false });
+  assert.equal(noReadTools.length, 0);
 });

@@ -471,13 +471,17 @@ textarea {
   display: block;
   width: 100%;
   border: 0;
-  outline: 0 !important;
   field-sizing: content;
   min-height: 82px;
   max-height: 180px;
   padding: 6px 6px 10px;
   font-size: 16px;
   line-height: 1.6;
+}
+textarea:focus-visible {
+  outline: 2px solid #5294ff;
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 ::placeholder {
   color: #8f9db5;
@@ -1369,8 +1373,11 @@ body.coding {
 #docArea .cm-editor {
   height: 100%;
   font-size: 14px;
-  outline: 0;
   background: var(--base);
+}
+#docArea .cm-editor.cm-focused {
+  outline: 2px solid #5294ff;
+  outline-offset: -2px;
 }
 #docArea .cm-scroller {
   font-family: Consolas, monospace;

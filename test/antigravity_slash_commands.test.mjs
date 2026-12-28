@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const nativeCommands = ['canvas', 'fs', 'patch', 'plan', 'quota', 'remember', 'undo', 'web'];
+const nativeCommands = ['fs', 'mcp', 'patch', 'plan', 'quota', 'undo'];
 
 test('les commandes France Student sont des skills Antigravity natifs', () => {
   const packaged = readdirSync(join(root, 'plugin', 'skills'), { withFileTypes: true });
@@ -26,12 +26,10 @@ test('le panneau Antigravity ne possède plus sa propre autocomplétion slash', 
   assert.doesNotMatch(panel, /<textarea[^>]+id="task"/u);
 });
 
-test('les raccourcis autorisent un repérage rapide avant de déléguer', () => {
-  const directives = new Map([['fs', '/fs '], ['plan', '/plan '], ['patch', '/patch ']]);
-  for (const [command, directive] of directives) {
+test('les raccourcis v4 restent concis et délèguent via fs_delegate', () => {
+  const directives = ['fs', 'plan', 'patch'];
+  for (const command of directives) {
     const skill = readFileSync(join(root, 'plugin', 'skills', command, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
-    assert.ok(skill.includes(`\`${directive}\` + la demande exacte`));
-    assert.match(skill, /Si le dossier est inconnu.*lecture rapide.*Appelle `fs_delegate`/u);
-    assert.match(skill, /fs_job_status/u);
+    assert.match(skill, /fs_delegate/u);
   }
 });
