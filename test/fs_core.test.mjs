@@ -113,6 +113,7 @@ test('les profils, /plan et /dry-run restent des directives locales', () => {
     requested: { kind: 'model', value: 'fable' },
     profile: 'security',
     executionMode: 'plan',
+    explicitExecutionMode: 'plan',
     permissionMode: null, reasoningEffort: null, quotaQuery: false,
   });
   assert.equal(parseTaskDirectives('/dry-run propose un patch').executionMode, 'dry-run');

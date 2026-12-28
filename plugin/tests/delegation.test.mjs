@@ -95,14 +95,18 @@ test('installation portable : copie complète, ${PLUGIN_ROOT}, purge fs-scan-* e
   assert.equal(existsSync(join(root, 'tests')), false);
 });
 
-test('un commit différent sur main ne propose pas une version antérieure', async t => {
+test('une release taguée ne propose jamais une version antérieure ou identique', async t => {
   const root = workspace(t);
   const metaFile = join(root, 'meta.json');
   writeFileSync(join(root, 'package.json'), '{"version":"2.20.1"}');
-  writeFileSync(metaFile, '{"installedSha":"ancien"}');
-  for (const [version, expected] of [['2.20.0', false], ['2.20.1', true], ['2.20.2', true]]) {
-    const result = await checkForGithubUpdate({ pluginDir: root, metaFile, force: true,
-      fetchImpl: async url => Response.json(url.includes('package.json') ? { version } : { sha: 'nouveau' }) });
+  writeFileSync(metaFile, '{"installedSha":"v2.20.1"}');
+  for (const [version, expected] of [['2.20.0', false], ['2.20.1', false], ['2.20.2', true]]) {
+    const result = await checkForGithubUpdate({
+      pluginDir: root,
+      metaFile,
+      force: true,
+      fetchImpl: async () => Response.json({ tag_name: `v${version}`, name: `Release ${version}`, assets: [] }),
+    });
     assert.equal(result.updateAvailable, expected);
   }
 });

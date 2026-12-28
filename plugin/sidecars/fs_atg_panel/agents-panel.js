@@ -124,7 +124,9 @@
     const sub = bar.querySelector('#fsAlwaysSub');
     if (sub) {
       sub.textContent = autoOn
-        ? `Chef d’orchestre · ${activeCnt || 5} agent${activeCnt === 1 ? '' : 's'} actif${activeCnt === 1 ? '' : 's'}`
+        ? (loaded
+          ? `Chef d’orchestre · ${activeCnt} agent${activeCnt === 1 ? '' : 's'} actif${activeCnt === 1 ? '' : 's'}`
+          : 'Chef d’orchestre actif')
         : 'Délégation manuelle uniquement (/fs)';
     }
     bar.querySelectorAll('[data-always-use]').forEach((btn) => {
@@ -267,12 +269,13 @@
     dlg = document.createElement('dialog');
     dlg.id = 'agEditorDialog';
     dlg.className = 'ag-modal';
+    dlg.setAttribute('aria-labelledby', 'agModalTitle');
     dlg.innerHTML =
       `<div class="ag-modal-head"><h3 id="agModalTitle">Nouvel agent</h3><button type="button" class="ag-modal-close" id="agModalClose" aria-label="Fermer">✕</button></div>`
-      + `<div class="ag-modal-tabs" role="tablist">`
-      + `<button type="button" role="tab" data-ag-step="0" class="on">1. Identité</button>`
-      + `<button type="button" role="tab" data-ag-step="1">2. Modèle</button>`
-      + `<button type="button" role="tab" data-ag-step="2">3. Autorisations</button>`
+      + `<div class="ag-modal-tabs" role="tablist" aria-label="Étapes de configuration">`
+      + `<button type="button" role="tab" id="agStepTab0" aria-controls="agModalBody" aria-selected="true" data-ag-step="0" class="on">1. Identité</button>`
+      + `<button type="button" role="tab" id="agStepTab1" aria-controls="agModalBody" aria-selected="false" tabindex="-1" data-ag-step="1">2. Modèle</button>`
+      + `<button type="button" role="tab" id="agStepTab2" aria-controls="agModalBody" aria-selected="false" tabindex="-1" data-ag-step="2">3. Autorisations</button>`
       + `</div>`
       + `<div class="ag-modal-body" id="agModalBody"></div>`
       + `<div class="ag-modal-foot">`
@@ -326,6 +329,7 @@
         const on = Number(b.dataset.agStep) === step;
         b.classList.toggle('on', on);
         b.setAttribute('aria-selected', String(on));
+        b.tabIndex = on ? 0 : -1;
       });
       prevBtn.disabled = step === 0;
       nextBtn.hidden = step === 2;
@@ -339,7 +343,8 @@
           + `<div class="ag-icon-preview" id="agIconPreview">${renderAvatarHtml(draft.icon)}</div>`
           + `<button type="button" class="btn ghost sm" id="agRandIconBtn">Icône aléatoire</button>`
           + `<button type="button" class="btn ghost sm" id="agGalBtn">Galerie locale</button>`
-          + `<label class="btn ghost sm" style="cursor:pointer;margin:0">Importer une image<input type="file" id="agFileIconIn" accept="image/png,image/jpeg,image/webp,image/gif" hidden /></label>`
+          + `<button type="button" class="btn ghost sm" id="agFileBtn">Importer une image</button>`
+          + `<input type="file" id="agFileIconIn" accept="image/png,image/jpeg,image/webp,image/gif" tabindex="-1" hidden />`
           + `</div>`
           + (showGallery
             ? `<div class="ag-gallery">${gallery.map((g, i) => `<button type="button" data-ag-gal="${i}" title="${esc(g.label || '')}" class="${draft.icon?.seed === g.seed && draft.icon?.type === 'pixel' ? 'on' : ''}">${pixelSvg(g)}</button>`).join('')}</div>`
@@ -350,6 +355,7 @@
         body.querySelector('#agDescIn').oninput = (e) => { draft.description = e.target.value; };
         body.querySelector('#agRandIconBtn').onclick = () => { draft.icon = randomPixelIcon(); renderStep(); };
         body.querySelector('#agGalBtn').onclick = () => { showGallery = !showGallery; renderStep(); };
+        body.querySelector('#agFileBtn').onclick = () => { body.querySelector('#agFileIconIn').click(); };
         body.querySelector('#agFileIconIn').onchange = async (e) => {
           const file = e.target.files?.[0];
           if (!file) return;
@@ -393,7 +399,7 @@
         const p = draft.permissions;
         const toggleRow = (key, title, desc) =>
           `<div class="ag-perm-row"><span><strong>${title}</strong><small>${desc}</small></span>`
-          + `<label class="switch"><input type="checkbox" data-ag-perm="${key}" ${p[key] ? 'checked' : ''} /><span class="slider"></span></label></div>`;
+          + `<label class="switch"><input type="checkbox" data-ag-perm="${key}" aria-label="${esc(title)}" ${p[key] ? 'checked' : ''} /><span class="slider"></span></label></div>`;
         body.innerHTML =
           `<div class="ag-perm-grid">`
           + toggleRow('readFiles', 'Lire les fichiers du projet', 'Exploration et lecture seule dans le dossier confirmé.')
@@ -414,8 +420,13 @@
       }
     }
 
-    dlg.querySelectorAll('[data-ag-step]').forEach((btn) => {
+    const tabBtns = [...dlg.querySelectorAll('[data-ag-step]')];
+    tabBtns.forEach((btn, idx) => {
       btn.onclick = () => { step = Number(btn.dataset.agStep); errText = ''; renderStep(); };
+      btn.onkeydown = (ev) => {
+        if (ev.key === 'ArrowRight') { ev.preventDefault(); const n = tabBtns[(idx + 1) % tabBtns.length]; step = Number(n.dataset.agStep); renderStep(); n.focus(); }
+        if (ev.key === 'ArrowLeft') { ev.preventDefault(); const n = tabBtns[(idx - 1 + tabBtns.length) % tabBtns.length]; step = Number(n.dataset.agStep); renderStep(); n.focus(); }
+      };
     });
     prevBtn.onclick = () => { if (step > 0) { step--; errText = ''; renderStep(); } };
     nextBtn.onclick = () => {
@@ -449,6 +460,7 @@
       dlg = document.createElement('dialog');
       dlg.id = 'agRunDialog';
       dlg.className = 'ag-modal';
+      dlg.setAttribute('aria-labelledby', 'agRunTitle');
       dlg.innerHTML =
         `<div class="ag-modal-head"><h3 id="agRunTitle">Lancer un agent</h3><button type="button" class="ag-modal-close" id="agRunClose" aria-label="Fermer">✕</button></div>`
         + `<div class="ag-modal-body">`
@@ -545,7 +557,7 @@
   function boot() {
     mountAlwaysUseBar();
     bindDelegatedEvents();
-    void loadAgentsTab(true);
+    void loadAgentsTab(false);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

@@ -1655,8 +1655,10 @@ let webRefreshPromise = null;
 
 export function primeWebAccessCache(token, expiresAtMs, version = '') {
   const clean = String(token || '').trim();
+  const rawVer = String(version || '');
+  const normVer = rawVer && !rawVer.includes(':') ? `default:${rawVer}` : rawVer;
   webAccessCache = clean
-    ? { token: clean, expiresAtMs: Number(expiresAtMs) || (Date.now() + 300_000), version: String(version || '') }
+    ? { token: clean, expiresAtMs: Number(expiresAtMs) || (Date.now() + 300_000), version: normVer }
     : { token: '', expiresAtMs: 0, version: '' };
 }
 
@@ -1732,7 +1734,7 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
     forClientTools: false,
     fallbackDeviceId: String(session?.deviceId || '').trim(),
   });
-  const deviceId = identity.deviceId || String(session?.deviceId || '').trim() || randomUUID();
+  const deviceId = String(session?.deviceId || '').trim() || identity.deviceId || randomUUID();
   const cookieParts = [];
   if (Array.isArray(session?.chunks) && session.chunks.length > 0) {
     for (const ch of session.chunks) {
@@ -1800,6 +1802,15 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
   };
 }
 
+function authCacheVersion(activeIdOrState, maybeState) {
+  if (activeIdOrState && typeof activeIdOrState === 'object') {
+    const id = sanitizeAccountId(activeIdOrState.activeAccountId || 'default');
+    return `${id}:${String(activeIdOrState.credentialVersion || '')}`;
+  }
+  const id = sanitizeAccountId(activeIdOrState || maybeState?.activeAccountId || 'default');
+  return `${id}:${String(maybeState?.credentialVersion || '')}`;
+}
+
 export async function saveWebSessionAndPrime(state, session, accessToken, expiresAtMs) {
   const result = await saveWebSession(state, session);
   await clearStateCredential(state).catch(() => {});
@@ -1810,7 +1821,7 @@ export async function saveWebSessionAndPrime(state, session, accessToken, expire
   credentialCache = '';
   credentialCacheLoaded = false;
   credentialCacheVersion = '';
-  primeWebAccessCache(accessToken, expiresAtMs, state.credentialVersion);
+  primeWebAccessCache(accessToken, expiresAtMs, authCacheVersion(state));
   logEvent('info', 'core', 'auth.web_session_saved', 'Session France Student longue durée enregistrée.');
   return result;
 }
@@ -1903,7 +1914,7 @@ export async function upsertAccountProfile(state, {
     credentialCacheLoaded = saved.mode === 'api-key';
     credentialCacheVersion = String(state.credentialVersion);
     if (accessToken) {
-      primeWebAccessCache(accessToken, expiresAtMs, String(state.credentialVersion));
+      primeWebAccessCache(accessToken, expiresAtMs, authCacheVersion(accountId, state));
     } else {
       clearWebAccessCache();
     }
@@ -2004,7 +2015,7 @@ export async function resolveAuthToken(state, { forceRefresh = false, fetchImpl 
   if (environment) return environment;
 
   const activeId = sanitizeAccountId(state?.activeAccountId || 'default');
-  const version = `${activeId}:${String(state?.credentialVersion || '')}`;
+  const version = authCacheVersion(activeId, state);
 
   // Multi-account path for secondary profiles
   if (activeId !== 'default') {
