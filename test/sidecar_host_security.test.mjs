@@ -281,7 +281,7 @@ test('sidecar_host enforces strict Host/Origin checks, per-launch token auth, an
   assert.equal(wrongMethodGetOnly.status, 405);
   assert.equal(wrongMethodGetOnly.headers.allow, 'GET');
 
-  // 9. Static panel pages load with 200 for valid Host without custom header
+  // 9. Static panel pages and scripts load with 200 for valid Host without custom header
   const homePage = await rawRequest({
     port: sidecar.port,
     method: 'GET',
@@ -289,7 +289,16 @@ test('sidecar_host enforces strict Host/Origin checks, per-launch token auth, an
     headers: { Host: sidecar.host },
   });
   assert.equal(homePage.status, 200);
-  assert.match(homePage.body, /X-FSATG-Token/);
+  assert.match(homePage.body, /\/panel-api\.js/);
+
+  const panelApiScript = await rawRequest({
+    port: sidecar.port,
+    method: 'GET',
+    reqPath: '/panel-api.js',
+    headers: { Host: sidecar.host },
+  });
+  assert.equal(panelApiScript.status, 200);
+  assert.match(panelApiScript.body, /X-FSATG-Token/);
 });
 
 test('sidecar_host generates a random token automatically when FSATG_PANEL_TOKEN is unset and never prints it', async (t) => {

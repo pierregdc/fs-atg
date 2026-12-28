@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FS One</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="brand"><img src="logo.svg" alt="">FS One<button data-action="collapse" title="Réduire le volet" data-icon="PanelLeft"></button></div>
+    <button class="primary new" data-action="new"><i data-icon="SquarePen"></i>Nouvelle discussion<kbd>Ctrl N</kbd></button>
+    <div class="recent"><span>Historique</span><button data-action="search" title="Rechercher (Ctrl K)" data-icon="Search"></button></div>
+    <input id="search" type="search" placeholder="Rechercher…" aria-label="Rechercher une discussion" hidden>
+    <section id="history"></section>
+    <footer>
+      <button class="quota" data-action="settings"><span><i data-icon="Gauge"></i>Budget restant<b id="pct">—</b></span><progress id="budget" value="0" max="100"></progress></button>
+      <button class="account" data-action="account"><span class="avatar" data-icon="UserRound"></span><span id="who">Se connecter<small>France Student</small></span><i data-icon="ChevronRight"></i></button>
+      <button class="settings" data-action="settings" title="Réglages" data-icon="Settings"></button>
+    </footer>
+  </aside>
+  <main>
+    <header>
+      <button data-action="collapse" title="Afficher le volet" data-icon="PanelLeft" id="expand"></button>
+      <nav>
+        <button data-mode="chat"><i data-icon="MessageSquare"></i>Chat</button>
+        <button data-mode="image"><i data-icon="Image"></i>Images</button>
+        <button data-mode="project"><i data-icon="CodeXml"></i>IDE</button>
+      </nav>
+      <span id="threadTitle">Nouvelle discussion</span>
+      <div class="right">
+        <button data-action="toggleFiles" class="ideOnly" title="Explorateur (Ctrl B)" data-icon="PanelLeft"></button>
+        <button data-action="terminal" class="ideOnly" title="Terminal" data-icon="Terminal"></button>
+        <button data-action="toggleAssistant" class="ideOnly" title="Assistant" data-icon="PanelRight"></button>
+        <button data-action="folder" id="folder"><i data-icon="FolderOpen"></i>Ouvrir un projet</button>
+        <button data-action="export" title="Exporter en Markdown" data-icon="Download" id="export" hidden></button>
+        <button data-action="settings" title="Réglages" data-icon="SlidersHorizontal"></button>
+      </div>
+    </header>
+    <section id="ide" hidden>
+      <section id="tree"><div class="ideBar">
+        <b id="treeTitle">Explorateur</b>
+        <button title="Nouveau fichier" data-action="newFile" data-icon="FilePlus2"></button>
+        <button title="Nouveau dossier" data-action="newDir" data-icon="FolderPlus"></button>
+        <button title="Actualiser" data-action="refreshTree" data-icon="RefreshCw"></button>
+      </div><div id="files"></div></section>
+      <section id="editor">
+        <div class="ideBar">
+          <div id="tabline"></div>
+          <button title="Aperçu HTML" id="viewHTML" data-action="viewHTML" data-icon="Play" hidden></button>
+          <button title="Recharger le fichier" id="reloadDoc" data-action="reloadDoc" data-icon="RefreshCw"></button>
+          <button title="Enregistrer (Ctrl S)" data-action="saveDoc" id="saveDoc" data-icon="Save"></button>
+        </div>
+        <div id="location"></div>
+        <section id="editorEmpty"><img src="logo.svg" alt="">
+          <h2>Éditeur</h2>
+          <button data-action="choose"><i data-icon="FolderOpen"></i>Ouvrir un dossier</button>
+          <button data-action="newFile"><i data-icon="FilePlus2"></i>Nouveau fichier</button>
+          <button data-action="terminal"><i data-icon="Terminal"></i>Terminal PowerShell</button>
+        </section>
+        <div id="docArea" hidden></div>
+        <section id="console" hidden><div class="ideBar"><b>Terminal</b>PowerShell<button data-action="endShell" title="Arrêter" data-icon="Trash2"></button><button data-action="terminal" title="Masquer" data-icon="X"></button></div><div id="tty"></div></section>
+        <div id="statusLine"><span>FS One</span><span id="cursor"></span></div>
+      </section>
+    </section>
+    <div id="canvas">
+      <div class="ideBar ideOnly"><b>Assistant</b><button title="Compte" data-action="account" data-icon="UserRound"></button><button title="Discussions" data-action="openHistory" data-icon="History"></button><button title="Nouvelle discussion" data-action="new" data-icon="Plus"></button></div>
+      <section id="intro">
+        <div class="art"><svg id="waves" viewBox="0 0 920 150" aria-hidden="true"></svg><div class="gem"><img src="logo.svg" alt=""></div></div>
+        <h1>Que souhaitez-vous créer ?</h1>
+        <p id="subtitle">Discutez, générez des images ou travaillez sur votre projet.</p>
+      </section>
+      <div id="messages" hidden><div id="turns"></div></div>
+      <section id="box">
+        <div id="format" hidden></div>
+        <div id="projectBar" hidden></div>
+        <div class="composer">
+          <div id="attachments"></div>
+          <textarea id="prompt" rows="3" maxlength="60000" aria-label="Votre demande" placeholder="Écrivez votre message…"></textarea>
+          <div class="tools">
+            <button data-action="attach" title="Joindre des fichiers" data-icon="Paperclip"></button>
+            <button data-action="web" title="Recherche sur le Web" aria-pressed="false"><i data-icon="Globe"></i>Web</button>
+            <div class="right">
+              <button data-action="models" id="model"></button>
+              <button class="send" data-action="send" title="Envoyer (Entrée)" data-icon="ArrowUp"></button>
+            </div>
+          </div>
+        </div>
+        <div class="power">
+          <div class="powerHead"><i data-icon="Gauge"></i>Puissance<span id="level"></span><button data-action="auto" aria-pressed="true"><i data-icon="WandSparkles"></i>Auto</button></div>
+          <div id="scale"></div>
+        </div>
+      </section>
+      <section id="ideas"></section>
+    </div>
+    <div id="hints"><kbd>Entrée</kbd> Envoyer <span></span><kbd>Maj</kbd> + <kbd>Entrée</kbd> Nouvelle ligne</div>
+  </main>
+  <dialog id="dialog" aria-labelledby="modalTitle">
+    <div class="dialogHead"><strong id="modalTitle"></strong><button title="Fermer" data-action="close" data-icon="X"></button></div>
+    <div id="content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body></html>

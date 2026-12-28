@@ -1,4 +1,9 @@
 import { acquireProjectMutation, createProjectCheckpoint, listProjectCheckpoints, previewProjectRestore, restoreProjectCheckpoint } from '../../project_checkpoints.mjs';
+import { release, contradictions } from '../../task_runtime.mjs';
+import { stageReview, loadReview, applyReview, undoReview, compareReview } from '../../review_store.mjs';
+import { guidePatch, guidedActions } from '../../guided_modes.mjs';
+import { browserConsent, connectorConsent } from '../../browser_consent.mjs';
+import { projectActions } from './project_actions.mjs';
 import { deferredStore, publicDeferredItems } from '../../deferred_work.mjs';
 import { accountActions, executeAccountAction } from './account.mjs';
 import { randomUUID } from 'node:crypto';
@@ -9,21 +14,37 @@ import { SidecarApp, Response } from 'sidecar_sdk';
 import {
   ATG,
   ANTIGRAVITY_QUOTA_VISIBILITY,
+  BUILTIN_WALLPAPERS,
   CONNECTOR_VERSION,
   DEFAULT_IMAGE_MODELS,
   FULL_CASCADE_MAX_FALLBACK_MODELS,
   MCP_TOOL_CATALOG,
   MODEL_POLICIES,
+  OFFICIAL_API_BASE_URL,
   QUOTA_STRATEGIES,
   QUOTA_STRATEGY_META,
   REASONING_EFFORTS,
   TRIGGER_MODES,
+  WEB_SEARCH_PRESETS,
   acquireGlobalSlot,
+  activateRateLimitCredit,
   apiCredentialStatus,
+  applyWebSearchPreset,
+  assignTeamModels,
+  buildComplexityDirective,
+  buildPromptBoosterRequest,
   buildReasoningDirective,
+  buildTeamSynthesis,
+  cancelRemoteChatStream,
+  classifyTier,
   clearGlobalCooldown,
   compactChatContext,
   computeAdaptiveToolTurns,
+  computeFleetHistoryStats,
+  manageDeskDockSandbox,
+  deleteCustomWallpaper,
+  detectOfficialDesktopApp,
+  detectPromptLanguage,
   estimateFsQuotaAfter,
   enrichModelsCatalog,
   estimateAntigravityJobSavings,
@@ -31,6 +52,7 @@ import {
   fetchAgentsAndModels,
   fetchChatContext,
   chatBudgetPercent,
+  fetchDeskDockStatus,
   fetchImageGenerationModels,
   downloadGeneratedImage,
   fetchModelCatalog,
@@ -41,33 +63,61 @@ import {
   getModelCooldown,
   getModelPolicy,
   getModelTelemetry,
+  fetchLiveAlertsAndNotes,
+  fetchRateLimitCredits,
+  fetchSavedMessages,
+  fetchTokenUsageAnalytics,
+  fetchWebSearchDomains,
+  forkChatFromMessage,
+  getAutoFleetOverview,
+  getEscalationModel,
   getRoutingSummaryMatrix,
   globalSlotStatus,
   groupModelsByTier,
   isQuotaExemptModel,
+  launchOrFocusDesktopApp,
+  listAccounts,
+  listWallpapers,
   loadModelPoliciesFile,
   loadState,
+  measureAntigravityFootprint,
   modelSupportsClientTools,
+  normalizeConnectionSource,
   normalizeProviderTokenUsage,
   normalizeQuotaStrategy,
   normalizeReasoningEffort,
   normalizeTriggerMode,
+  openChatInDesktopApp,
+  openExternalUrl,
   orderModelsForAvailabilityTest,
+  parseFileBlocks,
   parseTaskDirectives,
+  pickDuelPair,
   pickModel,
   readLiveJobs,
+  readWallpaperFile,
   recordAntigravitySavings,
+  recoverState,
+  removeAccountProfile,
   removeApiKey,
   requestCancelJob,
   resolveApiKey,
   saveApiKey,
+  saveCustomWallpaper,
   saveModelPoliciesFile,
   resolveAuthToken,
   saveState,
+  searchCloudChats,
+  streamGeneration,
   streamGenerationWithRefusalFallback,
+  summarizeRetryReason,
+  switchActiveAccount,
   syncAgentsRule,
+  syncWorkspaceToFsProject,
   testModelsAvailability,
+  toggleSavedMessage,
   updateUserPersonalization,
+  upsertAccountProfile,
   webAccessExpiresInMs,
   HISTORY_LIMIT,
   buildApprovalFields,
@@ -98,13 +148,15 @@ import {
   clearProjectMemory,
   getProjectMemory,
   observePromptSignals,
+  previewMemory,
   removeProjectNote,
+  reviseFact,
   setPreprompt,
 } from '../../memory_store.mjs';
 import {
   PERMISSION_MODES,
   buildToolInstructions,
-  recordActivity, recordToolActivity,
+  recordActivity, recordToolActivity, recordToolResult,
   isWriteRequested,
   createWorkspaceToolRunner,
   getUndoDiff,
@@ -112,10 +164,66 @@ import {
   toolsForPermissionMode,
   undoLastChange,
 } from '../../tools_engine.mjs';
-import { executeComputerAction } from '../../computer_use.mjs';
+import { desktopAccess, executeComputerAction, getComputerControlProfile } from '../../computer_use.mjs';
+import {
+  AGENT_ICON_GALLERY,
+  buildAgentExecutionBrief,
+  deleteAgent,
+  getAgent,
+  listAgents,
+  resetAgent,
+  saveAgent,
+  toggleAgent,
+} from '../../agents_store.mjs';
 import { executeCanvasAction } from '../../canvas_tools.mjs';
 import { executeThinkingAction, getThinkingSnapshot } from '../../thinking_tools.mjs';
-import { executeMcpHubAction } from '../../mcp_hub.mjs';
+import { executeMcpHubAction, MCP_HUB_CATALOG } from '../../mcp_hub.mjs';
+import { buildLocalBeginnerGuide, detectAntigravityPlugins, findUnifiedConnectorById, humanizeMcpSetup } from '../../pc_mcp_scanner.mjs';
+let pcScanCacheSummary = null;
+let pcScanInFlight = null;
+function buildPcScanSummary(res) {
+  if (!res?.ok) return null;
+  const newApps = (Array.isArray(res.items) ? res.items : [])
+    .filter((it) => it.decision === 'new')
+    .slice(0, 20)
+    .map((it) => ({
+      id: it.id,
+      name: it.name,
+      categoryLabel: it.categoryLabel || it.category || '',
+      description: it.description || '',
+      badge: it.readiness?.badge || 'Prêt',
+      needsApiKey: Boolean(it.readiness?.needsApiKey),
+      missingKeys: Array.isArray(it.readiness?.missingKeys) ? it.readiness.missingKeys : [],
+      antigravityAssistPrompt: it.readiness?.antigravityAssistPrompt || null,
+    }));
+  return {
+    scannedAt: res.scannedAt,
+    totalDetected: res.totalDetected,
+    newCount: res.newCount,
+    allowedCount: res.allowedCount,
+    onDemandCount: res.onDemandCount,
+    newApps,
+  };
+}
+function refreshPcScanSummaryBg(force = false) {
+  if (pcScanInFlight && !force) return pcScanInFlight;
+  pcScanInFlight = executeMcpHubAction({ action: 'scan_pc', force })
+    .then((res) => {
+      if (res?.ok) pcScanCacheSummary = buildPcScanSummary(res);
+      return res;
+    })
+    .catch(() => null)
+    .finally(() => { pcScanInFlight = null; });
+  return pcScanInFlight;
+}
+const PC_SCAN_INTERVAL_MS = 5 * 60 * 1000;
+const pcScanAutoTimer = setInterval(() => {
+  try {
+    const st = loadState();
+    if (st.autoPcMcpScan !== false) void refreshPcScanSummaryBg(true);
+  } catch { /* ignore */ }
+}, PC_SCAN_INTERVAL_MS);
+pcScanAutoTimer.unref?.();
 import {
   CHROME_EXTENSION_ZIP_PATH,
   ensureChromeBridgeServer,
@@ -166,6 +274,8 @@ const PANEL_CANVAS_INSTRUCTIONS = `Réponds clairement en français. Mets le cod
 
 const PANEL_PLAN_INSTRUCTIONS = `Propose un plan court et clair (étapes et fichiers clés), sans écrire tout le code.`;
 
+const PANEL_WEB_RESEARCH_INSTRUCTIONS = `Réponds en français de façon claire, structurée et sourcée à partir de la recherche web (privilégie les sources officielles/primaires et cite les liens).`;
+
 const PANEL_PATCH_INSTRUCTIONS = `Donne uniquement les extraits à modifier au format TARGET: puis REPLACE: en blocs de code.`;
 
 const EXECUTION_MODES = new Set(['generate', 'apply', 'plan', 'patch', 'dry-run']);
@@ -177,13 +287,27 @@ function profileState(st, profile) {
   return { ...st, routingProfile };
 }
 
-function panelInstructions(executionMode, { reasoningEffort = 'deep', enableCanvas = false } = {}) {
+function panelInstructions(executionMode, {
+  reasoningEffort = 'auto',
+  enableCanvas = false,
+  enableWebSearch = false,
+  complexityLevel = 'medium',
+  category = 'general',
+  promptText = '',
+} = {}) {
+  const isEn = detectPromptLanguage(promptText) === 'en';
   const base = enableCanvas
     ? PANEL_CANVAS_INSTRUCTIONS
-    : (executionMode === 'plan'
-      ? PANEL_PLAN_INSTRUCTIONS
-      : (executionMode === 'patch' ? PANEL_PATCH_INSTRUCTIONS : PANEL_INSTRUCTIONS));
-  return base + buildReasoningDirective(reasoningEffort, executionMode);
+    : (enableWebSearch
+      ? PANEL_WEB_RESEARCH_INSTRUCTIONS
+      : (executionMode === 'plan'
+        ? PANEL_PLAN_INSTRUCTIONS
+        : (executionMode === 'patch'
+          ? PANEL_PATCH_INSTRUCTIONS
+          : (isEn ? 'Reply directly and concisely in English (no fluff), providing complete executable code when requested.' : PANEL_INSTRUCTIONS))));
+  return base
+    + buildReasoningDirective(reasoningEffort, executionMode)
+    + buildComplexityDirective({ complexityLevel, category, executionMode, hasTools: false });
 }
 
 function normalizeDelegation(task, requestedMode, requestedProfile, requestedPerm, requestedEffort) {
@@ -361,7 +485,21 @@ function rememberPanelChat(chatId, modelId, projectId) {
   if (st.reuseChat === false) return;
   const fullKey = panelModelKey(modelId, projectId);
   st.directChats = { ...(st.directChats || {}), [fullKey]: chatId, panel: chatId };
+  st.directChatTimestamps = { ...(st.directChatTimestamps || {}), [fullKey]: Date.now(), panel: Date.now() };
   saveState(st);
+}
+
+function forgetPanelChat(chatId) {
+  if (!chatId) return;
+  const st = loadState();
+  let changed = false;
+  for (const [k, id] of Object.entries(st.directChats || {})) {
+    if (id === chatId) {
+      delete st.directChats[k];
+      changed = true;
+    }
+  }
+  if (changed) saveState(st);
 }
 
 let sessionContextCache = null;
@@ -450,13 +588,41 @@ async function diagnosticsSnapshot() {
   };
 }
 
+const QUOTA_CACHE_TTL_MS = 90_000;
+const QUOTA_RETRY_DELAY_MS = 15_000;
+let quotaRetryAt = 0;
+let quotaInFlight = null;
+
 async function fetchQuota(force = false) {
   state = loadState();
   const credential = await apiCredentialStatus(state);
-  if (!credential.configured) return null;
-  if (!force && quotaCache && Date.now() - quotaCache.at < 20_000) return quotaCache;
-  quotaCache = await fetchQuotaSnapshot(state);
-  return quotaCache;
+  if (!credential.configured) {
+    quotaCache = null;
+    return null;
+  }
+  const now = Date.now();
+  if (!force && quotaCache && now - quotaCache.at < QUOTA_CACHE_TTL_MS) return quotaCache;
+  if (!force && quotaRetryAt > now) return quotaCache ? { ...quotaCache, stale: true } : null;
+  if (quotaInFlight) return await quotaInFlight;
+  quotaInFlight = (async () => {
+    try {
+      const snap = await fetchQuotaSnapshot(state);
+      if (snap && typeof snap.remainingPct === 'number') {
+        quotaCache = { ...snap, stale: false };
+        quotaRetryAt = 0;
+        return quotaCache;
+      }
+      quotaRetryAt = Date.now() + QUOTA_RETRY_DELAY_MS;
+      return quotaCache ? { ...quotaCache, stale: true } : snap;
+    } catch (err) {
+      quotaRetryAt = Date.now() + QUOTA_RETRY_DELAY_MS;
+      if (quotaCache) return { ...quotaCache, stale: true };
+      throw err;
+    } finally {
+      quotaInFlight = null;
+    }
+  })();
+  return await quotaInFlight;
 }
 
 // Garde-fou : modelCache / catalogCache ne contiennent JAMAIS un résultat échoué ou vide.
@@ -552,6 +718,10 @@ function publicView(j) {
     model: j.model,
     requestedModel: j.explicitModel ?? null,
     route: j.routeReason,
+    plainReason: j.plainReason ?? null,
+    category: j.category ?? null,
+    categoryLabel: j.categoryLabel ?? null,
+    complexity: j.complexity ?? null,
     elapsedSec: (j.startedAt || j.createdAt) ? Math.max(0, Math.round((end - (j.startedAt || j.createdAt)) / 1000)) : 0,
     receivedChars: j.receivedChars || 0,
     response: j.response ?? j.summary ?? '',
@@ -612,6 +782,17 @@ function finishJob(job, status) {
     }
   }
   if (status === 'done') {
+    const durMs = job.startedAt ? Math.max(0, job.endedAt - job.startedAt) : undefined;
+    const fw = job.filesWritten?.length || 0;
+    const cm = job.commandsRun?.length || 0;
+    const wb = job.webSearchSources?.length || 0;
+    const doneDetail = [
+      fw ? `${fw} fichier(s)` : '',
+      cm ? `${cm} cmd` : '',
+      wb ? `${wb} source(s)` : '',
+      !fw && !cm && !wb && job.response?.length ? `${job.response.length} car.` : '',
+    ].filter(Boolean).join(' · ');
+    recordActivity(job, 'Terminé', { kind: 'done', status: 'ok', detail: doneDetail || 'Réponse prête', durationMs: durMs });
     job.antigravitySavings = estimateAntigravityJobSavings(job, { waitedInline: false, partsCount: 1 });
     recordAntigravitySavings(state, job.antigravitySavings, { isZeroQuota: isQuotaExemptModel(job.model) });
     logEvent('info', 'panel', 'panel.job.done', `Job panneau ${job.id} terminé (${job.model}, ${job.response?.length ?? 0} car.).`, {
@@ -620,6 +801,7 @@ function finishJob(job, status) {
       chars: job.response?.length ?? 0,
     });
   } else if (status === 'error') {
+    recordActivity(job, 'Échec de la tâche', { kind: 'error', status: 'error', detail: job.error || 'Erreur inconnue' });
     logEvent('error', 'panel', 'panel.job.error', `Job panneau ${job.id} en échec : ${job.error || 'inconnu'}`, {
       jobId: job.id,
       model: job.model,
@@ -627,7 +809,17 @@ function finishJob(job, status) {
       refusals: job.refusals ?? [],
     });
   } else if (status === 'cancelled') {
+    recordActivity(job, 'Annulé par l’utilisateur', { kind: 'error', status: 'info' });
     logEvent('warn', 'panel', 'panel.job.cancelled', `Job panneau ${job.id} annulé.`, { jobId: job.id });
+  }
+  if (job.teamId) {
+    void deferred.recordMember(job.teamId, publicDeferredItems([{
+      jobId: job.id,
+      status,
+      model: job.model || null,
+      summary: String(job.summary || job.response || '').slice(0, 220),
+      error: job.error ? String(job.error).slice(0, 200) : undefined,
+    }])[0]).catch(() => {});
   }
   const stored = {
     ...job,
@@ -659,7 +851,7 @@ async function runJob(job) {
       fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS })),
     ]);
     state = profileState(loadState(), job.routingProfile);
-    const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'deep');
+    const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'auto');
     state.reasoningEffort = effectiveEffort;
     const wsRoot = job.imageJob ? '' : (job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || '');
     const preUseTools = Boolean(state.useClientTools !== false && wsRoot && job.executionMode !== 'patch');
@@ -668,6 +860,7 @@ async function runJob(job) {
       throw new Error('Le générateur choisi est indisponible. Actualise les modèles d’image.');
     }
     const routingState = job.imageJob ? { ...state, imageModelPreference: job.requestedImageModel || 'auto' } : state;
+    const alertsSnap = await fetchLiveAlertsAndNotes(OFFICIAL_API_BASE_URL, fsJson, state).catch(() => ({ degradedProviders: [] }));
     const route = pickModel(job.rawTask ?? job.task, ids, routingState, job.explicitModel, {
       approvedModel: job.approveModel || null,
       metaMap,
@@ -675,11 +868,14 @@ async function runJob(job) {
       workspaceRoot: wsRoot,
       useClientTools: preUseTools,
       hasImages,
+      executionMode: job.executionMode ?? null,
+      filesCount: job.files?.length || 0,
       webSearchMode: job.webSearchMode ?? null,
       canvasMode: job.canvasMode ?? null,
       imageGenMode: job.imageGenMode ?? null,
       quotaRemainingPct: q?.remainingPct ?? null,
       cutoffPercent: state.cutoffPercent ?? 15,
+      degradedProviders: alertsSnap?.degradedProviders || [],
     });
     if (route.quotaBypass) {
       job.thoughts.push(`Budget chat (${q?.remainingPct?.toFixed?.(0) ?? 0} %) : bascule hors-quota sur ${route.model}.`);
@@ -699,6 +895,8 @@ async function runJob(job) {
     job.categoryLabel = route.categoryLabel || null;
     job.imageGenerationModel = route.imageGenerationModel || null;
     job.routeReason = route.reason;
+    job.plainReason = route.plainReason || null;
+    job.complexity = route.complexity || null;
     job.routingProfile = route.profile === 'auto' ? null : route.profile;
     job.executionMode = job.executionMode ?? route.executionMode ?? 'generate';
     job.permissionMode = job.permissionMode ?? route.permissionMode ?? (PERMISSION_MODES.includes(state.permissionMode) ? state.permissionMode : 'acceptEdits');
@@ -714,6 +912,11 @@ async function runJob(job) {
       imageGenerationModel: route.imageGenerationModel || null,
     };
     job.contextMode = 'minimal';
+    recordActivity(job, `Routage · ${route.model}`, {
+      kind: 'route',
+      status: 'ok',
+      detail: route.plainReason || route.categoryLabel || route.reason,
+    });
 
     const useTools = Boolean(
       modelSupportsClientTools(route.model) &&
@@ -832,7 +1035,11 @@ async function runJob(job) {
             chatId: req.chatId,
             enableWebSearch: false,
             signal: req.signal,
-            onChatId: (cid) => { job.chatId = cid; },
+            onChatId: (cid) => {
+              if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
+              job.chatId = cid;
+              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+            },
             onText: (d) => {
               job.activityPhase = 'response';
               job.receivedChars += d.length;
@@ -873,8 +1080,23 @@ async function runJob(job) {
           agentMap,
           instructions: (clientTools.length
             ? buildToolInstructions({ clientTools, workspaceRoot: wsRoot, files: job.files, maxToolTurns })
-            : panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) })) + visionSuffix,
-          fallbackInstructions: panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+              + buildComplexityDirective({ complexityLevel: route.complexity?.level || 'medium', category: route.category, executionMode: job.executionMode, hasTools: true })
+            : panelInstructions(job.executionMode, {
+              reasoningEffort: job.reasoningEffort,
+              enableCanvas: Boolean(route.enableCanvas),
+              enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
+              complexityLevel: route.complexity?.level || 'medium',
+              category: route.category || 'general',
+              promptText: route.prompt,
+            })) + visionSuffix,
+          fallbackInstructions: panelInstructions(job.executionMode, {
+            reasoningEffort: job.reasoningEffort,
+            enableCanvas: Boolean(route.enableCanvas),
+            enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
+            complexityLevel: route.complexity?.level || 'medium',
+            category: route.category || 'general',
+            promptText: route.prompt,
+          }) + visionSuffix,
           fileIds: visionFileIds,
           projectId: job.projectId,
           prompt: finalPrompt,
@@ -886,8 +1108,14 @@ async function runJob(job) {
           enableImageGen: route.enableImageGen ? true : undefined,
           imageGenerationModel: route.imageGenerationModel || undefined,
           reasoningEffort: route.reasoningEffort || job.reasoningEffort || undefined,
+          promptCompression: route.promptCompression || null,
           syncReasoning: true,
-          executeToolCall: runner ? (call) => runner.execute(call) : null,
+          executeToolCall: runner ? async (call) => {
+            const t0 = Date.now();
+            const res = await runner.execute(call);
+            recordToolResult(job, call.name, call.arguments, res, Date.now() - t0);
+            return res;
+          } : null,
           maxToolTurns,
           onToolCall: ({ turn, name, args }) => {
             recordToolActivity(job, name, args);
@@ -898,14 +1126,19 @@ async function runJob(job) {
             job.thoughts = job.thoughts.slice(-20);
           },
           onWebSearch: ({ status, queries, sourcesCount }) => {
-            recordActivity(job, status === 'completed' ? 'Recherche Web terminée' : status === 'failed' ? 'Recherche Web échouée' : 'Recherche Web lancée');
+            const qText = queries?.length ? `« ${queries[0].slice(0, 56)} »` : '';
+            recordActivity(job, status === 'completed' ? 'Recherche Web terminée' : status === 'failed' ? 'Recherche Web échouée' : 'Recherche Web', {
+              kind: 'web',
+              status: status === 'completed' ? 'ok' : status === 'failed' ? 'error' : 'running',
+              detail: [qText, sourcesCount ? `${sourcesCount} source(s)` : ''].filter(Boolean).join(' · '),
+            });
             job.activityPhase = status === 'completed' ? 'web_done' : 'web';
             const label = queries?.length ? `Recherche Web : ${queries[0].slice(0, 60)}` : `Recherche Web (${status || 'actif'})`;
             job.thoughts.push(sourcesCount ? `${label} · ${sourcesCount} sources` : label);
             job.thoughts = job.thoughts.slice(-20);
           },
           onImageGenerated: (img) => {
-            recordActivity(job, 'Réception d’une image');
+            recordActivity(job, 'Image IA générée', { kind: 'image', status: 'ok', detail: img?.model || img?.status || 'prête' });
             job.activityPhase = 'image';
             job.thoughts.push(`Image IA générée (${img.status || 'ok'})`);
             job.thoughts = job.thoughts.slice(-20);
@@ -915,11 +1148,17 @@ async function runJob(job) {
             job.summary = `Génération Canvas en cours (${job.receivedChars} car.)…`;
           },
           onCanvasDocument: (doc) => {
+            const kb = Math.max(0.1, (doc?.content?.length || 0) / 1024).toFixed(1).replace('.', ',');
+            recordActivity(job, `Aperçu Canvas · ${doc.title || 'document'}`, { kind: 'canvas', status: 'ok', detail: `${doc.kind || 'html'} · ${kb} ko` });
             job.thoughts.push(`Canvas prêt : ${doc.title} (${doc.kind}, ${doc.content.length} car.)`);
             job.thoughts = job.thoughts.slice(-20);
           },
           signal: ac.signal,
-          onChatId: (cid) => { job.chatId = cid; },
+          onChatId: (cid) => {
+            if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
+            job.chatId = cid;
+            if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+          },
           onText: (d) => {
             job.activityPhase = 'response';
             job.receivedChars += d.length;
@@ -932,10 +1171,17 @@ async function runJob(job) {
             if (thoughtBuf.includes('\n') || thoughtBuf.length > 240) flushThought();
           },
           onRetry: ({ from, to, reason, attempt }) => {
+            if (/Session\s+r[ée]initialis[ée]e/i.test(String(reason || '')) && job.chatId) {
+              forgetPanelChat(job.chatId);
+              job.chatId = undefined;
+            }
             job.refusals = [...(job.refusals ?? []), { model: from, reason, retryModel: to }];
             job.model = to;
-            job.routeReason = `${route.reason} · repli ${from} → ${to}`;
-            job.thoughts.push(`Repli (${attempt}/${Math.max(1, route.fallbackChain?.length || ids.length)}) : ${from} → ${to}.`);
+            const shortReason = summarizeRetryReason(reason);
+            const tag = shortReason ? ` (${shortReason})` : '';
+            job.routeReason = `${route.reason} · repli ${from} → ${to}${tag}`;
+            recordActivity(job, `Repli auto · ${from} → ${to}`, { kind: 'fallback', status: 'info', detail: shortReason || `tentative ${attempt}` });
+            job.thoughts.push(`Repli (${attempt}/${Math.max(1, route.fallbackChain?.length || ids.length)}) : ${from} → ${to}${tag}.`);
             job.thoughts = job.thoughts.slice(-20);
           },
         });
@@ -954,7 +1200,11 @@ async function runJob(job) {
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: q?.remainingPct ?? null,
             agentMap,
-            instructions: panelInstructions(job.executionMode, { reasoningEffort: job.reasoningEffort, enableCanvas: Boolean(route.enableCanvas) }) + visionSuffix,
+            instructions: panelInstructions(job.executionMode, {
+              reasoningEffort: job.reasoningEffort,
+              enableCanvas: Boolean(route.enableCanvas),
+              enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
+            }) + visionSuffix,
             fileIds: visionFileIds,
             prompt: route.prompt,
             chatId: undefined,
@@ -968,7 +1218,11 @@ async function runJob(job) {
             syncReasoning: true,
             executeToolCall: null,
             signal: ac.signal,
-            onChatId: (cid) => { job.chatId = cid; },
+            onChatId: (cid) => {
+              if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
+              job.chatId = cid;
+              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+            },
             onText: (d) => {
               job.activityPhase = 'response';
               job.receivedChars += d.length;
@@ -992,7 +1246,12 @@ async function runJob(job) {
     flushThought();
     job.chatId = result.chatId ?? job.chatId;
     job.model = result.model ?? job.model;
-    if (usePersistent && !result.toolLimitReached && result.chatId) rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
+    if (usePersistent && !result.toolLimitReached && result.chatId) {
+      rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
+      if (state.autoSyncFsProject && wsRoot) {
+        void syncWorkspaceToFsProject(fsJson, state, { workspaceRoot: wsRoot, chatId: result.chatId }).catch(() => null);
+      }
+    }
     job.refusals = result.refusals ?? job.refusals ?? [];
     job.attemptedModels = result.attemptedModels ?? job.attemptedModels;
     job.toolTurns = result.toolTurns ?? 0;
@@ -1057,7 +1316,9 @@ async function runJob(job) {
 
 function pump() {
   state = loadState();
-  const limit = state.mode === 'eco' ? 1 : (state.maxParallel ?? 3);
+  const hasTeamOrDuel = queue.some((j) => Boolean(j.teamId || /^\[ATG\]\s*\[Duel/.test(String(j.title || ''))));
+  const baseLimit = state.mode === 'eco' ? 1 : (state.maxParallel ?? 3);
+  const limit = state.mode === 'eco' ? 1 : Math.max(baseLimit, hasTeamOrDuel ? 4 : baseLimit);
   while (running.size < limit && queue.length) {
     const job = queue.shift();
     void runJob(job);
@@ -1067,10 +1328,69 @@ function pump() {
 const app = new SidecarApp();
 const deferred = deferredStore();
 
-app.page('/', () => new Response(readFileSync(join(__dirname, 'index.html'), 'utf-8'), {
-  contentType: 'text/html; charset=utf-8',
-  headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+function buildInlineUiPrefsScript(st) {
+  const prefs = st?.uiPrefs && typeof st.uiPrefs === 'object' ? st.uiPrefs : {};
+  const payload = JSON.stringify({
+    theme: typeof prefs.theme === 'string' ? prefs.theme : '',
+    motion: typeof prefs.motion === 'string' ? prefs.motion : '',
+    glassIntensity: typeof prefs.glassIntensity === 'string' ? prefs.glassIntensity : '',
+    glassMode: Boolean(prefs.glassMode),
+    wallpaperId: typeof prefs.wallpaperId === 'string' ? prefs.wallpaperId : 'none',
+    wallpaperDim: typeof prefs.wallpaperDim === 'number' ? prefs.wallpaperDim : 55,
+    wallpaperBlur: typeof prefs.wallpaperBlur === 'number' ? prefs.wallpaperBlur : 8,
+    soundDone: Boolean(prefs.soundDone),
+    favorites: Array.isArray(prefs.favorites) ? prefs.favorites.slice(0, 30) : [],
+    recentModels: Array.isArray(prefs.recentModels) ? prefs.recentModels.slice(0, 15) : [],
+    modelsTab: typeof prefs.modelsTab === 'string' ? prefs.modelsTab : 'catalog',
+    settingsTab: typeof prefs.settingsTab === 'string' ? prefs.settingsTab : 'essential',
+  }).replace(/</g, '\\u003c');
+  return `window.__FS_UI_PREFS__=${payload};document.addEventListener('DOMContentLoaded',function(){var p=window.__FS_UI_PREFS__||{};if(p.theme)document.body.dataset.theme=p.theme;if(p.motion)document.body.dataset.motion=p.motion;if(p.glassIntensity)document.body.dataset.glassIntensity=p.glassIntensity;if(p.glassMode)document.body.classList.add('ui-liquid-glass');});`;
+}
+
+app.page('/', () => {
+  const st = loadState();
+  const rawHtml = readFileSync(join(__dirname, 'index.html'), 'utf-8');
+  const injected = `<script>${buildInlineUiPrefsScript(st)}</script></head>`;
+  const html = rawHtml.includes('</head>') ? rawHtml.replace('</head>', injected) : rawHtml;
+  return new Response(html, {
+    contentType: 'text/html; charset=utf-8',
+    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+  });
+});
+for (const fileName of ['interactions.js', 'interactions.css', 'panel.css', 'panel-api.js', 'panel-state.js', 'setup.js', 'setup.css', 'agents-panel.js', 'agents-panel.css']) {
+  app.page(`/${fileName}`, () => new Response(readFileSync(join(__dirname, fileName), 'utf-8'), {
+    contentType: fileName.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
+  }));
+}
+app.page('/logo.png', () => new Response(readFileSync(join(__dirname, 'logo.png')), {
+  contentType: 'image/png',
+  headers: { 'Cache-Control': 'no-store' },
 }));
+app.page('/preload.js', () => new Response('', {
+  contentType: 'text/javascript; charset=utf-8',
+  headers: { 'Cache-Control': 'no-store' },
+}));
+app.page('/ui-prefs.js', () => new Response(buildInlineUiPrefsScript(loadState()), {
+  contentType: 'text/javascript; charset=utf-8',
+  headers: { 'Cache-Control': 'no-store' },
+}));
+app.page('/wallpaper-current', () => {
+  const st = loadState();
+  const file = readWallpaperFile(st?.uiPrefs?.wallpaperId);
+  if (!file) return new Response('', { status: 404, contentType: 'text/plain; charset=utf-8' });
+  return new Response(file.bytes, {
+    status: 200,
+    contentType: file.mimeType,
+    headers: { 'Cache-Control': 'no-store' },
+  });
+});
+app.api('/api/wallpaper/file', (data) => {
+  const id = String(data?.id || '').trim();
+  const file = readWallpaperFile(id);
+  if (!file) return { ok: false, error: 'Not found' };
+  return { ok: true, id, mimeType: file.mimeType, dataUrl: `data:${file.mimeType};base64,${file.bytes.toString('base64')}` };
+}, 'GET');
 app.page('/account-panel.js', () => new Response(readFileSync(join(__dirname, 'account-panel.js'), 'utf-8'), {
   contentType: 'text/javascript; charset=utf-8',
   headers: { 'Cache-Control': 'no-store' },
@@ -1098,16 +1418,35 @@ app.api('/api/fs-account-actions', () => ({ actions: accountActions() }), 'GET')
 
 app.page('/favicon.ico', () => new Response(readFileSync(join(__dirname, 'favicon.ico')), { contentType: 'image/x-icon' }));
 
+app.api('/api/recover-state', (data) => {
+  if (data?.confirmed !== true) throw new Error('Accord requis');
+  return recoverState();
+});
+
+app.api('/api/live', () => ({
+  active: [...[...jobs.values()].map(publicView), ...readLiveJobs().filter((m) => !jobs.has(m.jobId))],
+  modelTest: modelTestState,
+  thinkingSummary: getThinkingSnapshot(),
+}), 'GET');
+
 app.api('/api/state', async () => {
   state = loadState();
   const credential = await apiCredentialStatus(state);
-  if (credential.configured && (!quotaCache || Date.now() - quotaCache.at >= 20_000)) {
-    await fetchQuota(true).catch(() => null);
+  if (credential.configured && (!quotaCache || Date.now() - quotaCache.at >= QUOTA_CACHE_TTL_MS)) {
+    if (quotaCache) {
+      // Refresh in background so /api/state returns instantly without dropping or resetting the displayed quota
+      void fetchQuota(false).catch(() => null);
+    } else {
+      await fetchQuota(false).catch(() => null);
+    }
   }
-  const [modelsBundle, rawCatalog, imageBundle] = await Promise.all([
+  const [modelsBundle, rawCatalog, imageBundle, desktopApp, liveAlerts, powerUps] = await Promise.all([
     fetchModels().catch(() => ({ ids: [], metaMap: new Map(), available: false, source: 'unavailable' })),
     fetchRawCatalog().catch(() => ({ models: [] })),
     fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS, source: 'local-fallback', activeModel: null, imageToolEnabled: null })),
+    detectOfficialDesktopApp(state).catch(() => ({ installed: false, running: false, configuredSource: 'auto', effectiveSource: 'web', label: 'Site Web' })),
+    fetchLiveAlertsAndNotes(OFFICIAL_API_BASE_URL, fsJson, credential.configured ? state : null).catch(() => ({ alerts: [], degradedProviders: [], latestPatchNotes: [] })),
+    credential.configured ? fetchRateLimitCredits(fsJson, state).catch(() => ({ availableCount: 0, resets: [] })) : Promise.resolve({ availableCount: 0, resets: [] }),
   ]);
   state = loadState();
   const { ids, metaMap } = modelsBundle;
@@ -1132,13 +1471,46 @@ app.api('/api/state', async () => {
   return {
     fsWorkspaceProject: state.fsWorkspaceProjects?.[wsRoot]?.credentialVersion === state.credentialVersion
       ? state.fsWorkspaceProjects?.[wsRoot] || null : null,
-    panelRevision: 2,
+    actionMode: state.actionMode || null,
+    panelRevision: release.panel,
+    release,
+    stateRecovery: Boolean(state.stateRecovery),
     serviceStale: serviceMtime() !== loadedServiceMtime,
     uiMtime: (() => { try { return Math.round(statSync(join(__dirname, 'index.html')).mtimeMs); } catch { return 0; } })(),
     hasKey: credential.configured === true,
     credential,
+    desktopApp,
+    pcScanSummary: (() => {
+      if (state.autoPcMcpScan !== false && !pcScanCacheSummary && !pcScanInFlight) {
+        void refreshPcScanSummaryBg(false);
+      }
+      return pcScanCacheSummary;
+    })(),
+    autoPcMcpScan: state.autoPcMcpScan !== false,
+    scanMinutes: state.scanMinutes || 5,
+    pcMcpPopupEnabled: state.pcMcpPopupEnabled !== false,
+    connectionSource: normalizeConnectionSource(state.connectionSource, 'auto'),
+    activeAccountId: state.activeAccountId || 'default',
+    autoAccountFailover: state.autoAccountFailover !== false,
+    accounts: listAccounts(state),
     authLogin: getBrowserLoginStatus(),
-    quota: credential.configured && quotaCache && Date.now() - quotaCache.at < 20_000 ? quotaCache : null,
+    quota: credential.configured && quotaCache
+      ? { ...quotaCache, stale: Boolean(quotaCache.stale || Date.now() - quotaCache.at >= QUOTA_CACHE_TTL_MS) }
+      : null,
+    uiPrefs: state.uiPrefs && typeof state.uiPrefs === 'object' ? state.uiPrefs : { theme: '', motion: '', glassIntensity: '' },
+    wallpapers: listWallpapers(),
+    webDomainPreset: String(state.webDomainPreset || 'open'),
+    webSearchPresets: Object.values(WEB_SEARCH_PRESETS).map(({ id, label, description }) => ({ id, label, description })),
+    autoPromptCompression: state.autoPromptCompression !== false,
+    autoSyncFsProject: Boolean(state.autoSyncFsProject),
+    liveAlerts,
+    powerUps,
+    autoFleet: getAutoFleetOverview(displayIds, state, metaMap, { degradedProviders: liveAlerts?.degradedProviders || [] }),
+    fleetStats: computeFleetHistoryStats(
+      state.history || [],
+      (id) => classifyTier(id, state, metaMap?.get?.(id) || null),
+      (id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null),
+    ),
     cooldown: getGlobalCooldown(state),
     cutoff: state.cutoffPercent,
     mode: state.mode,
@@ -1186,13 +1558,16 @@ app.api('/api/state', async () => {
       writeBlocked: wsView.workspaceWriteBlocked,
     },
     undoEntries: wsRoot ? listUndoEntries(wsRoot, 15) : [],
-    projectMemory: getProjectMemory(wsRoot),
+    projectMemory: (() => {
+      const mem = getProjectMemory(wsRoot);
+      return { ...mem, conflicts: contradictions((mem.facts || []).map((f) => (f.excluded ? '' : f.text))) };
+    })(),
     autoDelegate: state.autoDelegate !== false,
     quotaStrategy: normalizeQuotaStrategy(state.quotaStrategy, 'fs_priority'),
     quotaStrategiesMeta: QUOTA_STRATEGY_META,
     maxParallel: state.maxParallel,
     showReasoning: state.showReasoning !== false,
-    reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'standard'),
+    reasoningEffort: normalizeReasoningEffort(state.reasoningEffort, 'auto'),
     reuseChat: state.reuseChat !== false,
     contextCompactPercent: state.contextCompactPercent ?? 45,
     contextMode: state.contextMode ?? 'minimal',
@@ -1217,6 +1592,8 @@ app.api('/api/state', async () => {
       toolCount: MCP_TOOL_CATALOG.length,
       tools: MCP_TOOL_CATALOG,
     },
+    footprint: measureAntigravityFootprint(),
+    compatibility: detectAntigravityPlugins(),
     antigravityQuota: ANTIGRAVITY_QUOTA_VISIBILITY,
     antigravitySavings: state.antigravitySavings ?? { jobsOffloaded: 0, turnsSavedEst: 0, inputTokensSavedEst: 0, outputTokensSavedEst: 0, totalTokensSavedEst: 0 },
     recentErrors: countRecentErrors(),
@@ -1343,6 +1720,116 @@ app.api('/api/auth/login-status', () => ({ ok: true, authLogin: getBrowserLoginS
 
 app.api('/api/auth/login-cancel', () => ({ ok: true, authLogin: cancelBrowserLogin() }));
 
+app.api('/api/desktop/launch', async (data) => {
+  state = loadState();
+  const chatId = String(data?.chatId || '').trim();
+  const webUrl = chatId ? `https://ia.francestudent.org/c/${encodeURIComponent(chatId)}` : 'https://ia.francestudent.org';
+  if (data?.openInWeb) {
+    const ok = openExternalUrl(webUrl);
+    return { ok, mode: 'web', url: webUrl, message: ok ? 'Ouvert sur ia.francestudent.org.' : 'Impossible d’ouvrir le navigateur.' };
+  }
+  const res = await launchOrFocusDesktopApp(state, { openWebFallbackUrl: webUrl });
+  const desktopApp = await detectOfficialDesktopApp(state, { force: true }).catch(() => null);
+  return { ...res, desktopApp };
+});
+
+app.api('/api/accounts', async (data) => {
+  state = loadState();
+  const action = String(data?.action || 'list').trim();
+
+  if (action === 'set-source') {
+    state.connectionSource = normalizeConnectionSource(data?.source, 'auto');
+    if (typeof data?.desktopAppPath === 'string') state.desktopAppPath = data.desktopAppPath.trim();
+    saveState(state);
+    const desktopApp = await detectOfficialDesktopApp(state, { force: true });
+    return { ok: true, connectionSource: state.connectionSource, desktopApp, message: `Source : ${desktopApp.label}` };
+  }
+
+  if (action === 'toggle-failover') {
+    state.autoAccountFailover = Boolean(data?.enabled);
+    saveState(state);
+    return { ok: true, autoAccountFailover: state.autoAccountFailover };
+  }
+
+  if (action === 'switch') {
+    const res = switchActiveAccount(state, String(data?.accountId || ''));
+    quotaCache = null;
+    modelCache = null;
+    catalogCache = null;
+    clearGlobalCooldown();
+    const quota = await fetchQuota(true).catch(() => null);
+    return { ...res, quota, message: `Compte actif : ${res.account.label}` };
+  }
+
+  if (action === 'add-token') {
+    const label = String(data?.label || '').trim() || `Compte ${listAccounts(state).length + 1}`;
+    const rawKey = String(data?.apiKey || '').trim();
+    if (!rawKey) throw new Error('Clé API ou jeton de session requis.');
+    const res = await upsertAccountProfile(state, {
+      id: data?.accountId || '',
+      label,
+      email: String(data?.email || '').trim(),
+      source: normalizeConnectionSource(data?.source || state.connectionSource, 'auto'),
+      apiKey: rawKey,
+      setActive: data?.setActive !== false,
+    });
+    quotaCache = null;
+    modelCache = null;
+    catalogCache = null;
+    const quota = await fetchQuota(true).catch(() => null);
+    return { ...res, quota, message: `Compte "${label}" enregistré.` };
+  }
+
+  if (action === 'add-web-start') {
+    const label = String(data?.label || '').trim() || `Compte ${listAccounts(state).length + 1}`;
+    const targetAccountId = `acc-${Date.now().toString(36).slice(-5)}`;
+    const authLogin = await startBrowserLogin({
+      forceTempProfile: true,
+      targetAccountId,
+      accountLabel: label,
+      onComplete: async () => {
+        quotaCache = null;
+        modelCache = null;
+        catalogCache = null;
+        await Promise.all([
+          fetchQuota(true).catch(() => null),
+          fetchModels(true).catch(() => null),
+          fetchRawCatalog(true).catch(() => null),
+        ]);
+      },
+    });
+    return { ok: true, targetAccountId, label, authLogin };
+  }
+
+  if (action === 'rename') {
+    const id = String(data?.accountId || '').trim();
+    const label = String(data?.label || '').trim();
+    if (!id || !label) throw new Error('ID et nouveau nom requis.');
+    const accs = listAccounts(state);
+    state.accounts = accs.map(({ active, ...rest }) => (rest.id === id ? { ...rest, label } : rest));
+    saveState(state);
+    return { ok: true, accounts: listAccounts(state), message: `Compte renommé en "${label}".` };
+  }
+
+  if (action === 'remove') {
+    const id = String(data?.accountId || '').trim();
+    if (!id) throw new Error('ID de compte requis.');
+    const res = await removeAccountProfile(state, id);
+    quotaCache = null;
+    modelCache = null;
+    catalogCache = null;
+    return { ...res, message: 'Compte retiré.' };
+  }
+
+  return {
+    ok: true,
+    accounts: listAccounts(state),
+    activeAccountId: state.activeAccountId || 'default',
+    autoAccountFailover: state.autoAccountFailover !== false,
+    desktopApp: await detectOfficialDesktopApp(state).catch(() => null),
+  };
+});
+
 app.api('/api/settings', (data) => {
   state = loadState();
   // Ciblage du projet : validé en premier pour ne rien modifier si le chemin est refusé (400).
@@ -1350,6 +1837,10 @@ app.api('/api/settings', (data) => {
     applyWorkspaceUpdate(state, data.workspaceRoot, 'panel');
   }
   if (data.mode === 'eco' || data.mode === 'fast') state.mode = data.mode;
+  if (['review', 'auto', 'autonomous'].includes(data.actionMode)) state.actionMode = data.actionMode;
+  if (typeof data.scanMinutes === 'number' && Number.isFinite(data.scanMinutes)) {
+    state.scanMinutes = Math.max(1, Math.min(60, Math.round(data.scanMinutes)));
+  }
   if (ROUTING_PROFILES.has(data.routingProfile)) state.routingProfile = data.routingProfile;
   if (typeof data.autoDelegate === 'boolean') {
     state.autoDelegate = data.autoDelegate;
@@ -1384,6 +1875,43 @@ app.api('/api/settings', (data) => {
   }
   if (typeof data.liveComputerMode === 'boolean') {
     state.liveComputerMode = data.liveComputerMode;
+  }
+  if (data.uiPrefs && typeof data.uiPrefs === 'object') {
+    const prev = state.uiPrefs && typeof state.uiPrefs === 'object' ? state.uiPrefs : {};
+    const next = { ...prev };
+    if (typeof data.uiPrefs.theme === 'string') next.theme = data.uiPrefs.theme.trim().slice(0, 40);
+    if (typeof data.uiPrefs.motion === 'string') next.motion = data.uiPrefs.motion.trim().slice(0, 40);
+    if (typeof data.uiPrefs.glassIntensity === 'string') next.glassIntensity = data.uiPrefs.glassIntensity.trim().slice(0, 40);
+    if (typeof data.uiPrefs.glassMode === 'boolean') next.glassMode = data.uiPrefs.glassMode;
+    if (typeof data.uiPrefs.wallpaperId === 'string') next.wallpaperId = data.uiPrefs.wallpaperId.trim().slice(0, 64) || 'none';
+    if (typeof data.uiPrefs.wallpaperDim === 'number' && Number.isFinite(data.uiPrefs.wallpaperDim)) {
+      next.wallpaperDim = Math.max(15, Math.min(90, Math.round(data.uiPrefs.wallpaperDim)));
+    }
+    if (typeof data.uiPrefs.wallpaperBlur === 'number' && Number.isFinite(data.uiPrefs.wallpaperBlur)) {
+      next.wallpaperBlur = Math.max(0, Math.min(28, Math.round(data.uiPrefs.wallpaperBlur)));
+    }
+    if (typeof data.uiPrefs.soundDone === 'boolean') next.soundDone = data.uiPrefs.soundDone;
+    if (Array.isArray(data.uiPrefs.favorites)) next.favorites = data.uiPrefs.favorites.filter((x) => typeof x === 'string').slice(0, 30);
+    if (Array.isArray(data.uiPrefs.recentModels)) next.recentModels = data.uiPrefs.recentModels.filter((x) => typeof x === 'string').slice(0, 15);
+    if (typeof data.uiPrefs.modelsTab === 'string') next.modelsTab = data.uiPrefs.modelsTab.trim().slice(0, 24);
+    if (typeof data.uiPrefs.settingsTab === 'string') next.settingsTab = data.uiPrefs.settingsTab.trim().slice(0, 24);
+    state.uiPrefs = next;
+  }
+  if (typeof data.autoPromptCompression === 'boolean') {
+    state.autoPromptCompression = data.autoPromptCompression;
+  }
+  if (typeof data.autoSyncFsProject === 'boolean') {
+    state.autoSyncFsProject = data.autoSyncFsProject;
+  }
+  if (typeof data.autoPcMcpScan === 'boolean') {
+    state.autoPcMcpScan = data.autoPcMcpScan;
+    if (data.autoPcMcpScan) void refreshPcScanSummaryBg(true);
+  }
+  if (typeof data.pcMcpPopupEnabled === 'boolean') {
+    state.pcMcpPopupEnabled = data.pcMcpPopupEnabled;
+  }
+  if (typeof data.webDomainPreset === 'string' && WEB_SEARCH_PRESETS[data.webDomainPreset]) {
+    state.webDomainPreset = data.webDomainPreset;
   }
   if (data.imageGenMode !== undefined) {
     state.imageGenMode = normalizeTriggerMode(data.imageGenMode, 'auto');
@@ -1495,6 +2023,63 @@ app.api('/api/workspace', (data) => {
   return { ok: true, ...workspaceView(state) };
 });
 
+app.api('/api/bridge-diagnostics', async () => {
+  const probes = [
+    ['Chrome', 'Extension testée 1.3.0', () => getChromeBridgeStatus(), (v) => [v.connected ? 'Connecté' : 'Sans liaison', v.extVersion]],
+    ['France Student Desktop', 'Client de référence desktop-0.31 · synchronisation locale', () => detectOfficialDesktopApp(loadState(), { force: true }), (v) => [v.running ? (v.readyForAutoSync ? 'Active, synchronisation disponible' : 'Active, synchronisation non confirmée') : v.installed ? 'Installée, fermée' : 'Non détectée', v.installed && v.version !== 'desktop-0.31' ? v.version : null]],
+    ['Hub MCP Productivité', '4 ponts natifs (git, fetch, documents, sqlite)', () => executeMcpHubAction({ action: 'list', onlyEnabled: true }), (v) => [`${v?.enabledCount ?? 0} actif(s)`, 'v4.0.0']],
+    ['Plugins Antigravity', 'Coexistence sans conflit', () => detectAntigravityPlugins(), (v) => [v.healthy ? `Sain (${v.totalPlugins} plugins)` : 'Conflit détecté', `${v.otherPluginsCount} autres`]],
+  ];
+  return {
+    items: await Promise.all(probes.map(async ([name, expected, probe, describe]) => {
+      try {
+        const [status, version] = describe(await probe());
+        return { name, expected, status, version: version || 'OK' };
+      } catch {
+        return { name, expected, status: 'Diagnostic indisponible', version: 'Inconnue' };
+      }
+    })),
+  };
+});
+
+app.api('/api/desktop-access', async (data) => {
+  if (data?.op === 'stop') return desktopAccess('stop');
+  if (loadState().computerUseEnabled === false) throw new Error('Bureau désactivé');
+  if (data?.op === 'list') {
+    const res = await executeComputerAction({ action: 'windows' }, { localPreview: true });
+    return { windows: (res.windows || []).filter((w) => w.hwnd), grant: desktopAccess() };
+  }
+  if (data?.op === 'allow') return desktopAccess('allow', data);
+  return desktopAccess();
+});
+
+projectActions(app, { workspaceView, modelCache: () => modelCache, profiles: ROUTING_PROFILES });
+
+app.api('/api/review', (data) => {
+  const st = loadState();
+  const ws = workspaceView(st);
+  if (!ws.workspaceRootConfirmed || ws.workspaceRoot !== data?.root) {
+    throw new ApiError(409, 'PROJECT_CHANGED', 'Confirmez le projet avant la revue.');
+  }
+  if (data.action === 'stage') {
+    const blocks = parseFileBlocks(String(data.text || ''));
+    if (!blocks.length) throw new Error('Aucun bloc de fichier détecté.');
+    return stageReview(data.root, blocks);
+  }
+  if (data.action === 'compare' && loadReview(data.id).workspaceRoot === data.root) {
+    return compareReview(data.id, data.path);
+  }
+  if (!['acceptEdits', 'full'].includes(st.permissionMode) || st.useClientTools === false) {
+    throw new ApiError(403, 'WRITE_DISABLED', 'Écriture désactivée.');
+  }
+  if (loadReview(data.id).workspaceRoot !== data.root) throw new Error('Projet différent.');
+  if (data.action === 'apply' && Array.isArray(data.paths)) {
+    return applyReview(data.id, { paths: data.paths, selections: data.selections });
+  }
+  if (data.action === 'undo') return undoReview(data.id);
+  throw new Error('Action non reconnue');
+});
+
 app.api('/api/computer', async (data) => {
   state = loadState();
   const params = { ...(data || {}) };
@@ -1516,6 +2101,84 @@ app.api('/api/thinking', async (data) => {
 
 app.api('/api/canvas', async (data) => {
   return await executeCanvasAction(data);
+});
+
+app.api('/api/agents', async (data) => {
+  const op = String(data?.op || 'list').trim().toLowerCase();
+  if (op === 'list') {
+    const st = loadState();
+    const cachedIds = Array.isArray(modelCache?.ids) ? modelCache.ids : [];
+    const cred = apiCredentialStatus(st);
+    const hasLiveConn = Boolean(st.hasKey || cred?.configured || cred?.hasKey || cachedIds.length > 0);
+    return {
+      ok: true,
+      agents: listAgents(),
+      gallery: AGENT_ICON_GALLERY,
+      pcProfile: getComputerControlProfile(),
+      autoDelegate: st.autoDelegate !== false,
+      connected: hasLiveConn,
+      modelCount: cachedIds.length,
+    };
+  }
+  if (op === 'save') {
+    const saved = saveAgent(data?.agent || data);
+    logEvent('info', 'agents', 'agents.save', `Agent enregistré : ${saved.name} (${saved.id})`);
+    return { ok: true, agent: saved, agents: listAgents() };
+  }
+  if (op === 'toggle') {
+    const updated = toggleAgent(data?.id, data?.enabled);
+    logEvent('info', 'agents', 'agents.toggle', `Agent ${updated.name} -> ${updated.enabled ? 'actif' : 'inactif'}`);
+    return { ok: true, agent: updated, agents: listAgents() };
+  }
+  if (op === 'delete') {
+    const res = deleteAgent(data?.id);
+    logEvent('info', 'agents', 'agents.delete', `Agent supprimé : ${res.id}`);
+    return { ok: true, deleted: res.id, agents: listAgents() };
+  }
+  if (op === 'reset') {
+    const restored = resetAgent(data?.id);
+    logEvent('info', 'agents', 'agents.reset', `Agent réinitialisé : ${restored.name}`);
+    return { ok: true, agent: restored, agents: listAgents() };
+  }
+  if (op === 'run') {
+    const agent = getAgent(data?.id);
+    if (!agent) throw new ApiError(404, 'AGENT_NOT_FOUND', 'Agent introuvable.');
+    if (!agent.enabled) throw new ApiError(400, 'AGENT_DISABLED', `L’agent « ${agent.name} » est désactivé.`);
+    const userTask = String(data?.task || '').trim();
+    if (!userTask) throw new ApiError(400, 'EMPTY_TASK', 'Indique une tâche à confier à cet agent.');
+    const brief = buildAgentExecutionBrief(agent, userTask);
+    const st = profileState(loadState(), brief.routingProfile);
+    const writeRequested = isWriteRequested(brief.permissionMode, brief.executionMode, st.useClientTools !== false);
+    const target = resolveTargetWorkspace(String(data?.workspaceRoot || '').trim(), st, { requireForWrite: writeRequested });
+    const job = {
+      id: randomUUID().slice(0, 8),
+      title: `${ATG} [${agent.name}] ${userTask.split('\n')[0].slice(0, 56)}`,
+      task: brief.task,
+      rawTask: userTask,
+      agentId: agent.id,
+      agentName: agent.name,
+      workspaceRoot: target.root || undefined,
+      explicitModel: brief.explicitModel,
+      executionMode: brief.executionMode,
+      permissionMode: brief.permissionMode,
+      reasoningEffort: st.reasoningEffort || 'deep',
+      routingProfile: brief.routingProfile,
+      webSearchMode: brief.webSearch,
+      liveComputerMode: brief.pcAccess === 'autonomous',
+      status: 'queued',
+      createdAt: Date.now(),
+      receivedChars: 0,
+      thoughts: [],
+      response: '',
+      summary: '',
+    };
+    jobs.set(job.id, job);
+    queue.push(job);
+    pump();
+    logEvent('info', 'agents', 'agents.run', `Mission lancée via ${agent.name} (${job.id})`);
+    return { ok: true, jobId: job.id, agent: agent.name };
+  }
+  throw new ApiError(400, 'UNKNOWN_OP', `Opération /api/agents inconnue : ${op}`);
 });
 
 app.api('/api/fs-personalization', async (data) => {
@@ -1764,7 +2427,7 @@ app.api('/api/cli-status', () => ({ clients: clientStatus() }));
 
 app.api('/api/cli-install', (data) => {
   const targets = data?.targets || 'auto';
-  const results = installForTargets({ targets });
+  const results = installForTargets({ targets, preview: data?.preview === true });
   return { ok: true, results };
 });
 
@@ -1772,7 +2435,18 @@ app.api('/api/memory', (data) => {
   state = loadState();
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
   const action = String(data?.action || 'get');
-  if (action === 'add' || action === 'remember') addProjectNote(ws, data?.text || '');
+  if (action === 'preview') {
+    if (ws && ws !== state.lastWorkspaceRoot) throw new Error('Projet différent.');
+    const blocks = [];
+    if (data.skipMemory) blocks.push('Mémoire exclue · nouvelle conversation.');
+    else if (ws && state.workspaceRootConfirmed) {
+      blocks.push('Projet et préférences · au premier tour, contexte court si outils actifs', previewMemory(ws, { task: String(data.task || ''), includeShortContext: state.useClientTools !== false }));
+    }
+    if (data.taskNote) blocks.push(`Cette tâche seulement · ${String(data.taskNote).slice(0, 1600)}`);
+    return { ok: true, context: blocks.filter(Boolean).join('\n\n') };
+  }
+  if (['reviseFact', 'deleteFact', 'excludeFact'].includes(action)) reviseFact(data.scope === 'global' ? '' : ws, data);
+  else if (action === 'add' || action === 'remember') addProjectNote(ws, data?.text || '');
   else if (action === 'remove' || action === 'forget') removeProjectNote(ws, data?.id || data?.text || '');
   else if (action === 'clear') clearProjectMemory(ws);
   else if (action === 'preprompt') setPreprompt(ws, data?.text ?? '');
@@ -1785,6 +2459,18 @@ app.api('/api/session', async (data) => {
 });
 
 app.api('/api/diagnostics', async () => await diagnosticsSnapshot(), 'GET');
+
+app.api('/api/feedback', (data) => {
+  const st = loadState();
+  if (!['utile', 'corriger'].includes(data?.rating) || !st.history?.some((j) => (j.jobId || j.id) === data?.id)) {
+    throw new Error('Avis invalide');
+  }
+  logEvent('info', 'panel', 'feedback', data.rating, {
+    jobId: data.id,
+    reason: ['exactitude', 'delai', 'cout', 'fichiers', 'tests'].includes(data.reason) ? data.reason : null,
+  });
+  return { ok: true };
+});
 
 app.api('/api/logs', (data) => ({
   entries: readLogs({
@@ -1977,6 +2663,13 @@ app.api('/api/mcp-diagnostics', async (data) => {
 app.api('/api/mcp-hub', async (data) => {
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
   return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
+});
+
+app.api('/api/mcp/consent', (data) => connectorConsent.manage(data));
+
+app.api('/api/chrome/access', async (data) => {
+  if (data?.op !== 'stop' && !loadState().chromeExtensionEnabled) throw new Error('Extension désactivée');
+  return browserConsent.manage(data);
 });
 
 app.api('/api/chrome/status', async () => {
@@ -2200,9 +2893,13 @@ app.api('/api/cancel', (data) => {
   if (!id) return { ok: false };
   const job = jobs.get(id);
   if (!job) {
-    // Job belongs to MCP server (fs_delegate) -> write cross-process cancel signal!
+    // Job belongs to MCP server (fs_delegate) -> write cross-process cancel signal AND cancel remote stream immediately!
     requestCancelJob(id);
-    return { ok: true, crossProcess: true };
+    const liveHit = readLiveJobs().find((m) => (m?.jobId || m?.id) === id);
+    if (liveHit?.chatId) {
+      void cancelRemoteChatStream(fsJson, loadState(), liveHit.chatId);
+    }
+    return { ok: true, crossProcess: true, remoteCancelSent: Boolean(liveHit?.chatId) };
   }
   if (job.status === 'queued') {
     const idx = queue.indexOf(job);
@@ -2211,11 +2908,633 @@ app.api('/api/cancel', (data) => {
   } else {
     if (job.chatId) {
       state = loadState();
-      void fsJson(state, 'POST', `/chats/${job.chatId}/stream/cancel`).catch(() => {});
+      void cancelRemoteChatStream(fsJson, state, job.chatId);
     }
     running.get(id)?.abort();
   }
-  return { ok: true };
+  return { ok: true, remoteCancelSent: Boolean(job.chatId) };
+});
+
+app.api('/api/wallpapers', async (data) => {
+  const action = String(data?.action || 'list').trim();
+  if (action === 'upload') {
+    const saved = saveCustomWallpaper({
+      name: data?.name || 'Fond personnalisé',
+      dataUrl: data?.dataUrl || '',
+      mimeType: data?.mimeType || '',
+      base64Data: data?.base64Data || '',
+    });
+    const st = loadState();
+    st.uiPrefs = { ...(st.uiPrefs || {}), wallpaperId: saved.id };
+    saveState(st);
+    return { ok: true, wallpaper: saved, wallpapers: listWallpapers(), wallpaperId: saved.id };
+  }
+  if (action === 'delete') {
+    const res = deleteCustomWallpaper(data?.id);
+    const st = loadState();
+    if (st.uiPrefs?.wallpaperId === data?.id) {
+      st.uiPrefs = { ...(st.uiPrefs || {}), wallpaperId: 'none' };
+      saveState(st);
+    }
+    return { ok: true, ...res, wallpapers: listWallpapers() };
+  }
+  return { ok: true, wallpapers: listWallpapers() };
+});
+
+app.api('/api/innovations/xray', async (data) => {
+  const prompt = String(data?.prompt || '').trim();
+  if (!prompt) return { ok: true, empty: true };
+  const st = loadState();
+  const [modelsBundle, imageBundle] = await Promise.all([
+    fetchModels().catch(() => ({ ids: [], metaMap: new Map() })),
+    fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS })),
+  ]);
+  const pool = modelsBundle.ids?.length ? modelsBundle.ids : ['claude-opus-5-5', 'gpt-6.3-astra', 'claude-fable-5-2', 'claude-sonnet-5-5', 'gpt-6.2-sol', 'gpt-6.1-terra', 'claude-haiku-5-5', 'gpt-6-luna', 'ministral-14b-latest'];
+  const qPct = typeof quotaCache?.remainingPct === 'number' ? quotaCache.remainingPct : 90;
+  const alertsSnap = await fetchLiveAlertsAndNotes(OFFICIAL_API_BASE_URL, fsJson, st).catch(() => ({ degradedProviders: [] }));
+  const route = pickModel(prompt, pool, st, undefined, {
+    metaMap: modelsBundle.metaMap,
+    imageModels: imageBundle?.models || DEFAULT_IMAGE_MODELS,
+    quotaRemainingPct: qPct,
+    cutoffPercent: st.cutoffPercent ?? 15,
+    filesCount: Number(data?.filesCount || 0),
+    degradedProviders: alertsSnap?.degradedProviders || [],
+  });
+  const duelPair = pickDuelPair(prompt, pool, st, {
+    metaMap: modelsBundle.metaMap,
+    quotaRemainingPct: qPct,
+    cutoffPercent: st.cutoffPercent ?? 15,
+  });
+  const quotaEstimate = estimateFsQuotaAfter({
+    model: route.model,
+    remainingPct: qPct,
+    promptText: prompt,
+    hasTools: false,
+    routingProfile: route.profile,
+    reasoningEffort: route.reasoningEffort,
+    enableWebSearch: Boolean(route.enableWebSearch),
+  });
+  return {
+    ok: true,
+    model: route.model,
+    tier: route.tier,
+    category: route.category,
+    categoryLabel: route.categoryLabel,
+    complexity: route.complexity,
+    reason: route.reason,
+    plainReason: route.plainReason || route.reason,
+    promptCompression: route.promptCompression,
+    quotaBypass: Boolean(route.quotaBypass),
+    quotaEstimate,
+    duelPair,
+    fallbackChain: (route.fallbackChain || []).slice(0, 6),
+    mistralFallbackChain: (route.mistralFallbackChain || []).slice(0, 3),
+    triggers: {
+      webSearch: Boolean(route.enableWebSearch),
+      canvas: Boolean(route.enableCanvas),
+      imageGen: Boolean(route.enableImageGen),
+      imageModel: route.imageGenerationModel || null,
+    },
+  };
+});
+
+app.api('/api/innovations/boost-prompt', async (data) => {
+  const draft = String(data?.prompt || '').trim();
+  if (!draft) throw new ApiError(400, 'EMPTY_PROMPT', 'Écris d’abord une idée à améliorer.');
+  const st = loadState();
+  const { ids, agentMap, metaMap } = await fetchModels();
+  const exemptPool = (ids || []).filter((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null) && getModelPolicy(id, st) !== 'deny');
+  const boosterModel = exemptPool[0] || 'ministral-14b-latest';
+  const req = buildPromptBoosterRequest(draft);
+  const res = await streamGeneration({
+    state: st,
+    model: boosterModel,
+    agentMap,
+    instructions: req.instructions,
+    prompt: req.prompt,
+    chatId: undefined,
+    enableWebSearch: false,
+    enableCanvas: false,
+    enableImageGen: false,
+    reasoningEffort: 'standard',
+    syncReasoning: false,
+    timeoutMs: 35_000,
+  });
+  const rawBoosted = String(res?.text || '').trim();
+  const boosted = rawBoosted
+    .replace(/^(?:voici(?:\s+un)?\s+prompt[^:\n]*:\s*|here(?:'s|\s+is)\s+(?:the\s+)?(?:improved|optimized)\s+prompt[^:\n]*:\s*)/i, '')
+    .replace(/^---+\s*\n?/, '')
+    .replace(/\n?---+\s*$/, '')
+    .replace(/^["«']|["»']$/g, '')
+    .trim();
+  if (!boosted) throw new ApiError(502, 'BOOST_EMPTY', 'Aucune reformulation reçue.');
+  return { ok: true, boosted, model: boosterModel, quotaBypass: isQuotaExemptModel(boosterModel, metaMap?.get?.(boosterModel) || null) };
+});
+
+app.api('/api/innovations/duel', async (data) => {
+  const rawTask = String(data?.task || '').trim();
+  if (!rawTask) throw new ApiError(400, 'EMPTY_TASK', 'Saisis une demande pour lancer un Duel 2 IA.');
+  const st = loadState();
+  const [{ ids, metaMap }] = await Promise.all([fetchModels()]);
+  const qPct = typeof quotaCache?.remainingPct === 'number' ? quotaCache.remainingPct : null;
+  const pair = pickDuelPair(rawTask, ids, st, {
+    metaMap,
+    quotaRemainingPct: qPct,
+    cutoffPercent: st.cutoffPercent ?? 15,
+  });
+  const models = [pair.primary, pair.challenger].filter(Boolean);
+  if (models.length < 2) throw new ApiError(400, 'DUEL_UNAVAILABLE', 'Il faut au moins 2 modèles autorisés pour lancer un Duel.');
+  const firstLine = rawTask.split('\n')[0].slice(0, 56);
+  const jobIds = [];
+  for (let i = 0; i < 2; i++) {
+    const m = models[i];
+    const job = {
+      id: randomUUID().slice(0, 8),
+      title: `${ATG} [Duel ${i + 1}/2] ${firstLine}`,
+      task: rawTask,
+      rawTask,
+      workspaceRoot: undefined,
+      explicitModel: m,
+      executionMode: 'plan',
+      permissionMode: 'plan',
+      reasoningEffort: st.reasoningEffort || 'auto',
+      routingProfile: 'auto',
+      status: 'queued',
+      createdAt: Date.now() + i,
+      receivedChars: 0,
+      thoughts: [`Duel 2 IA (${i + 1}/2) : ${m}`],
+      response: '',
+      summary: '',
+    };
+    jobs.set(job.id, job);
+    queue.push(job);
+    jobIds.push(job.id);
+  }
+  pump();
+  return { ok: true, pair, models, jobIds };
+});
+
+app.api('/api/innovations/escalate', async (data) => {
+  const st = loadState();
+  const { ids, metaMap } = await fetchModels();
+  const nextModel = getEscalationModel(data?.currentModel || '', data?.category || 'general', ids, st, metaMap);
+  return { ok: true, nextModel };
+});
+
+app.api('/api/innovations/team', async (data) => {
+  const st = loadState();
+  if (!(await apiCredentialStatus(st)).configured) {
+    throw new ApiError(401, 'NOT_CONFIGURED', 'Connecte-toi à France Student avant de lancer une équipe multi-agent.');
+  }
+  const topic = String(data?.task || '').trim();
+  const preset = String(data?.preset || 'audit_complet').trim();
+  const wsRoot = typeof data?.workspaceRoot === 'string' && data.workspaceRoot.trim() ? data.workspaceRoot.trim() : (st.lastWorkspaceRoot || undefined);
+  const presetTemplates = {
+    audit_complet: {
+      title: topic ? `Équipe Audit · ${topic.slice(0, 42)}` : 'Équipe Audit Complet (3 IA)',
+      members: [
+        { role: 'Architecture & Code', task: topic ? `Analyse l’architecture et la qualité technique pour : ${topic}` : 'Audite la structure du projet et identifie les 3 améliorations prioritaires.' },
+        { role: 'Sécurité & Cas limites', task: topic ? `Identifie les failles, bugs subtils et cas limites pour : ${topic}` : 'Repère les risques de sécurité, erreurs silencieuses et cas limites critiques.' },
+        { role: 'Relecture 0 % & Synthèse', task: topic ? `Résume en 5 actions concrètes simples et mesurables pour : ${topic}` : 'Propose une feuille de route courte en 5 actions simples et vérifiables.' },
+      ],
+    },
+    code_design_test: {
+      title: topic ? `Équipe Build · ${topic.slice(0, 42)}` : 'Équipe Code + Design + Test (3 IA)',
+      members: [
+        { role: 'Backend & Logique', task: `Conçois le plan backend/données et contrats API propres pour : ${topic || 'la fonctionnalité demandée'}` },
+        { role: 'UI & Ergonomie', task: `Propose l’interface, les états (vide/erreur/chargement) et micro-interactions pour : ${topic || 'la fonctionnalité demandée'}` },
+        { role: 'QA & Tests (0 %)', task: `Liste les tests unitaires, cas limites et vérifications avant mise en ligne pour : ${topic || 'la fonctionnalité demandée'}` },
+      ],
+    },
+    recherche_critique: {
+      title: topic ? `Équipe Recherche · ${topic.slice(0, 42)}` : 'Équipe Recherche + Critique (2 IA)',
+      members: [
+        { role: 'Recherche Web & Sources', task: `Recherche web approfondie avec sources primaires fiables sur : ${topic || 'le sujet demandé'}` },
+        { role: 'Critique 0 % & Vérification', task: `Identifie les pièges courants, biais et points à vérifier concrètement sur : ${topic || 'le sujet demandé'}` },
+      ],
+    },
+  };
+  const chosenPreset = presetTemplates[preset] || presetTemplates.audit_complet;
+  const rawMembers = Array.isArray(data?.members) && data.members.length >= 2 ? data.members.slice(0, 6) : chosenPreset.members;
+  const { ids, metaMap } = await fetchModels();
+  const qPct = typeof quotaCache?.remainingPct === 'number' ? quotaCache.remainingPct : null;
+  const assigned = assignTeamModels(rawMembers, ids, st, {
+    metaMap,
+    quotaRemainingPct: qPct,
+    cutoffPercent: st.cutoffPercent ?? 15,
+  });
+  const teamMembers = assigned.map((m) => ({
+    jobId: randomUUID().slice(0, 8),
+    role: m.role,
+    model: m.assignedModel || undefined,
+    status: 'queued',
+  }));
+  const team = await deferred.createTeam({
+    title: String(data?.title || chosenPreset.title).slice(0, 120),
+    credentialVersion: st.credentialVersion,
+    members: teamMembers,
+  });
+  for (let i = 0; i < assigned.length; i++) {
+    const m = assigned[i];
+    const tm = teamMembers[i];
+    const job = {
+      id: tm.jobId,
+      teamId: team.id,
+      title: `${ATG} [${m.role}] ${(topic || chosenPreset.title).slice(0, 52)}`,
+      task: `Rôle : ${m.role}. ${m.task}`,
+      rawTask: m.task,
+      workspaceRoot: wsRoot,
+      explicitModel: m.assignedModel || undefined,
+      executionMode: 'plan',
+      permissionMode: 'plan',
+      reasoningEffort: st.reasoningEffort || 'auto',
+      routingProfile: 'auto',
+      status: 'queued',
+      createdAt: Date.now() + i,
+      receivedChars: 0,
+      thoughts: [`Équipe multi-agent · ${m.role} → ${m.assignedModel || 'Auto'}`],
+      activityLog: [{ at: Date.now(), kind: 'team', status: 'info', label: `Équipe · ${m.role}`, detail: m.assignedModel || 'Auto' }],
+      response: '',
+      summary: '',
+    };
+    jobs.set(job.id, job);
+    queue.push(job);
+  }
+  pump();
+  return {
+    ok: true,
+    teamId: team.id,
+    title: team.title,
+    members: assigned.map((m, i) => ({ jobId: teamMembers[i].jobId, role: m.role, model: m.assignedModel || 'auto' })),
+  };
+});
+
+app.api('/api/desktop/open-chat', async (data) => {
+  const st = loadState();
+  return openChatInDesktopApp(data?.chatId || '', st);
+});
+
+app.api('/api/innovations/analytics', async (data) => {
+  const st = loadState();
+  const cred = await apiCredentialStatus(st);
+  const days = Math.max(7, Math.min(366, Number(data?.days) || 30));
+  const force = Boolean(data?.force);
+  const [tokenUsage, powerUps, alerts, webDomains] = await Promise.all([
+    cred.configured ? fetchTokenUsageAnalytics(fsJson, st, { days, force }).catch((e) => ({ error: e.message, last7Days: [] })) : Promise.resolve(null),
+    cred.configured ? fetchRateLimitCredits(fsJson, st, { force }).catch(() => ({ availableCount: 0, resets: [] })) : Promise.resolve({ availableCount: 0, resets: [] }),
+    fetchLiveAlertsAndNotes(OFFICIAL_API_BASE_URL, fsJson, cred.configured ? st : null, { force }).catch(() => ({ alerts: [], degradedProviders: [], latestPatchNotes: [] })),
+    cred.configured ? fetchWebSearchDomains(fsJson, st).catch(() => null) : Promise.resolve(null),
+  ]);
+  return { ok: true, tokenUsage, powerUps, alerts, webDomains, webDomainPreset: st.webDomainPreset || 'open' };
+});
+
+app.api('/api/guided', (data) => {
+  const st = loadState();
+  if (data?.op === 'save') {
+    Object.assign(st, guidePatch(st, data));
+    saveState(st);
+    state = st;
+    if (data.skip !== true) {
+      try { syncAgentsRule(st.autoDelegate !== false, st.permissionMode, st.quotaStrategy); } catch { /* ignore */ }
+    }
+    if (data.features === true) void ensureChromeBridgeServer().catch(() => {});
+  }
+  if (data?.op === 'answer') {
+    guidedActions.answer(data.id, data.allow);
+    return { ok: true };
+  }
+  return {
+    ok: true,
+    guided: true,
+    finished: st.guidedVersion === 1,
+    mode: st.actionMode ?? null,
+    limited: st.permissionMode !== 'full' || st.useClientTools === false,
+    frequency: !st.autoDelegate ? 'manual' : st.quotaStrategy === 'balanced' ? 'balanced' : st.quotaStrategy === 'fs_only' ? 'only' : 'priority',
+  };
+});
+
+app.api('/api/guided/pending', () => ({ items: guidedActions.list() }), 'GET');
+
+let setupItems = new Map();
+app.api('/api/guided/catalog', async () => {
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: true });
+  if (!scan?.ok) throw new Error('Impossible de vérifier les composants locaux.');
+  const items = (scan.items || []).map((row) => {
+    const c = findUnifiedConnectorById(row.id, MCP_HUB_CATALOG);
+    const reason = row.decision === 'deny' ? 'Refusé'
+      : row.decision === 'on_demand' ? 'À la demande'
+      : row.decision === 'allow' ? 'Déjà autorisé'
+      : !c ? 'Non répertorié'
+      : (row.setup?.state && row.setup.state !== 'ready' ? (row.setup.explain || 'Configuration nécessaire') : '');
+    return {
+      id: row.id,
+      name: row.name,
+      reason,
+      origin: c?.url ? new URL(c.url).origin : ([c?.command, ...(c?.args || [])].filter(Boolean).join(' ') || 'Intégration locale'),
+    };
+  });
+  setupItems = new Map(items.filter((x) => !x.reason).map((x) => [x.id, x]));
+  return { items };
+});
+
+const setupInstalls = new Map();
+app.api('/api/guided/install', async (data) => {
+  const id = data?.id;
+  if (!setupItems.has(id) || data?.confirmed !== true) {
+    throw new Error('Recommencez la détection et confirmez la sélection.');
+  }
+  if (setupInstalls.has(id)) return setupInstalls.get(id);
+  const pending = (async () => {
+    const result = await executeMcpHubAction({ action: 'set_decision', connectorId: id, decision: 'allow' });
+    setupItems.delete(id);
+    return { ok: Boolean(result?.ok), message: result?.message || result?.error || result?.connectionStatus || 'Activé' };
+  })();
+  setupInstalls.set(id, pending);
+  try { return await pending; } finally { setupInstalls.delete(id); }
+});
+
+app.api('/api/mcp/scan-pc', async (data) => {
+  const res = await executeMcpHubAction({ action: 'scan_pc', force: Boolean(data?.force) });
+  if (res?.ok) pcScanCacheSummary = buildPcScanSummary(res);
+  return res;
+});
+
+app.api('/api/mcp/catalog-search', async (data) => {
+  return await executeMcpHubAction({
+    action: 'catalog_search',
+    query: String(data?.query || ''),
+    category: String(data?.category || ''),
+    filter: String(data?.filter || 'all'),
+    page: Number(data?.page) || 1,
+    pageSize: Number(data?.pageSize) || 24,
+  });
+});
+
+app.api('/api/mcp/refresh-registry', async () => {
+  return await executeMcpHubAction({
+    action: 'refresh_registry',
+    workspaceRoot: loadState().lastWorkspaceRoot || '',
+  });
+});
+
+app.api('/api/mcp/inspect', (data) => {
+  const c = findUnifiedConnectorById(String(data?.connectorId || ''), MCP_HUB_CATALOG);
+  if (!c) throw new Error('Connecteur non répertorié');
+  return {
+    name: c.name,
+    command: [c.command, ...(c.args || [])].filter(Boolean).join(' '),
+    origin: c.url ? new URL(c.url).origin : null,
+    keys: c.envKeys || [],
+    source: c.bridgeType === 'native' ? 'Hub natif FSATG' : 'Catalogue productivité FSATG',
+    mode: c.bridgeType || (c.url ? 'http' : 'stdio'),
+  };
+});
+
+app.api('/api/mcp/decision', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  const decision = String(data?.decision || 'allow').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  const apiKeys = data?.apiKeys && typeof data.apiKeys === 'object' ? data.apiKeys : undefined;
+  const res = await executeMcpHubAction({
+    action: 'set_decision',
+    connectorId,
+    decision,
+    apiKeys,
+    verifyLive: Boolean(data?.verifyLive),
+  });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false });
+  if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
+  return { ...res, scan };
+});
+
+app.api('/api/mcp/list', async (data) => {
+  return await executeMcpHubAction({
+    action: 'list',
+    category: String(data?.category || ''),
+    query: String(data?.query || ''),
+    onlyEnabled: Boolean(data?.onlyEnabled),
+  });
+}, 'GET');
+
+app.api('/api/mcp/toggle', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  return await executeMcpHubAction({ action: data?.enabled ? 'enable' : 'disable', connectorId });
+});
+
+app.api('/api/mcp/configure', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  return await executeMcpHubAction({
+    action: 'configure',
+    connectorId,
+    apiKeys: data?.apiKeys,
+    command: data?.command,
+    args: data?.args,
+    url: data?.url,
+    transport: data?.transport,
+    enable: data?.enable !== false,
+  });
+});
+
+app.api('/api/mcp/add-custom', async (data) => {
+  return await executeMcpHubAction({
+    action: 'add_custom',
+    name: data?.name,
+    connectorId: data?.connectorId,
+    category: data?.category,
+    description: data?.description,
+    command: data?.command,
+    args: data?.args,
+    url: data?.url,
+    transport: data?.transport,
+    envKeys: data?.envKeys,
+  });
+});
+
+app.api('/api/mcp/remove-custom', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  return await executeMcpHubAction({ action: 'remove_custom', connectorId });
+});
+
+app.api('/api/compatibility', async () => {
+  return await executeMcpHubAction({ action: 'compatibility' });
+}, 'GET');
+
+app.api('/api/mcp/test-connector', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  return await executeMcpHubAction({
+    action: 'test',
+    connectorId,
+    workspaceRoot: loadState().lastWorkspaceRoot || '',
+  });
+});
+
+app.api('/api/mcp/verify-all', async (data) => {
+  const res = await executeMcpHubAction({
+    action: 'verify_all',
+    selected: Array.isArray(data?.selected) ? data.selected : undefined,
+    workspaceRoot: loadState().lastWorkspaceRoot || '',
+  });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false });
+  if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
+  return { ...res, scan };
+});
+
+app.api('/api/mcp/launch-app', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant de l’application manquant.');
+  return await executeMcpHubAction({ action: 'launch_app', connectorId });
+});
+
+app.api('/api/mcp/install-runtime', async (data) => {
+  const runtime = String(data?.runtime || 'uvx').trim().toLowerCase();
+  const res = await executeMcpHubAction({ action: 'install_runtime', runtime });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: true });
+  if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
+  return { ...res, scan };
+});
+
+app.api('/api/mcp/ai-guide', async (data) => {
+  const connectorId = String(data?.connectorId || '').trim().toLowerCase();
+  if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
+  const sig = findUnifiedConnectorById(connectorId, MCP_HUB_CATALOG);
+  if (!sig) throw new ApiError(404, 'UNKNOWN_CONNECTOR', `Connecteur MCP inconnu : ${connectorId}.`);
+
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false }).catch(() => null);
+  const det = (scan?.items || []).find((x) => x.id === connectorId) || null;
+  const setup = det?.setup || humanizeMcpSetup(sig, {
+    decision: det?.decision || 'allow',
+    connectionStatus: det?.connectionStatus || '',
+    lastError: det?.lastError || null,
+    detectedPath: det?.detectedPath || null,
+    runtimes: scan?.runtimes || {},
+    hasEnvKeys: !sig.envKeys?.length,
+  });
+  const localGuide = buildLocalBeginnerGuide(sig, setup);
+
+  // Enhance with France Student 0%-quota Mistral when connected (graceful offline fallback!)
+  let aiText = null;
+  let aiModel = null;
+  try {
+    const st = loadState();
+    const cred = await resolveAuthToken(st).catch(() => ({ configured: false }));
+    if (cred?.configured) {
+      const { ids, agentMap, metaMap } = await fetchModels();
+      const exemptPool = (ids || []).filter((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null) && getModelPolicy(id, st) !== 'deny');
+      const guideModel = exemptPool[0] || 'ministral-14b-latest';
+      const osName = process.platform === 'win32' ? 'Windows' : (process.platform === 'darwin' ? 'macOS' : 'Linux');
+      const res = await streamGeneration({
+        state: st,
+        model: guideModel,
+        agentMap,
+        instructions: 'Tu es un assistant pédagogique ultra-simple. Réponds en français clair pour un débutant absolu, SANS jargon technique, en exactement 3 étapes numérotées courtes (1., 2., 3.), maximum 55 mots au total.',
+        prompt: `L'utilisateur veut activer le connecteur MCP « ${sig.name} » (${sig.description || ''}) sur ${osName}. État actuel : ${setup.badge} — ${setup.explain}.${setup.keyGuide?.url ? ` Page officielle clé : ${setup.keyGuide.url}` : ''} Donne 3 étapes ultra simples pour terminer.`,
+        chatId: undefined,
+        enableWebSearch: false,
+        enableCanvas: false,
+        enableImageGen: false,
+        reasoningEffort: 'standard',
+        syncReasoning: false,
+        timeoutMs: 22_000,
+      });
+      const cleaned = String(res?.text || '').trim();
+      if (cleaned && cleaned.length >= 20) {
+        aiText = cleaned;
+        aiModel = guideModel;
+      }
+    }
+  } catch { /* fallback seamlessly to localGuide */ }
+
+  return {
+    ok: true,
+    connectorId,
+    name: sig.name,
+    setup,
+    localGuide,
+    aiText,
+    aiModel,
+    quotaFree: true,
+    autoFixPrompt: `Configure, vérifie et fais fonctionner automatiquement le serveur MCP « ${sig.name} » (${sig.command ? `${sig.command} ${(sig.args || []).join(' ')}` : (sig.url || sig.nativeTool || sig.id)}) sur cet ordinateur (${process.platform === 'win32' ? 'Windows' : process.platform}), en expliquant simplement à l'utilisateur s'il doit juste ouvrir l'app ou coller une clé.`,
+  };
+});
+
+app.api('/api/innovations/web-preset', async (data) => {
+  const st = loadState();
+  const presetId = String(data?.presetId || 'open').trim();
+  if (!WEB_SEARCH_PRESETS[presetId]) throw new ApiError(400, 'INVALID_PRESET', 'Profil de recherche inconnu.');
+  const res = await applyWebSearchPreset(fsJson, updateUserPersonalization, st, presetId, Array.isArray(data?.customDomains) ? data.customDomains : null);
+  st.webDomainPreset = presetId;
+  saveState(st);
+  return { ...res, webDomainPreset: presetId };
+});
+
+app.api('/api/innovations/powerup-activate', async (data) => {
+  if (data?.confirm !== true) throw new ApiError(400, 'CONFIRM_REQUIRED', 'Confirme l’activation du power-up.');
+  const st = loadState();
+  const res = await activateRateLimitCredit(fsJson, st);
+  quotaCache = null;
+  await fetchQuota(true).catch(() => null);
+  return { ...res, quota: quotaCache };
+});
+
+app.api('/api/innovations/project-sync', async () => {
+  const st = loadState();
+  const ws = workspaceView(st);
+  const root = ws.workspaceRoot || st.lastWorkspaceRoot || '';
+  if (!root) throw new ApiError(400, 'WORKSPACE_REQUIRED', 'Sélectionne d’abord un dossier de projet dans le panneau.');
+  const mem = getProjectMemory(root);
+  const notesText = [
+    mem?.preprompt ? `Pré-prompt : ${mem.preprompt}` : '',
+    Array.isArray(mem?.notes) && mem.notes.length ? `Notes projet :\n- ${mem.notes.map((n) => n.text || n).join('\n- ')}` : '',
+  ].filter(Boolean).join('\n\n');
+  const activeChatId = st.directChats?.panel || '';
+  const synced = await syncWorkspaceToFsProject(fsJson, st, {
+    workspaceRoot: root,
+    chatId: activeChatId,
+    customInstructions: notesText,
+  });
+  if (synced.projectId) {
+    st.fsWorkspaceProjects = { ...(st.fsWorkspaceProjects || {}), [root]: { id: synced.projectId, name: synced.name, credentialVersion: st.credentialVersion } };
+    saveState(st);
+  }
+  return synced;
+});
+
+app.api('/api/innovations/cloud-search', async (data) => {
+  const st = loadState();
+  const action = String(data?.action || 'search').trim();
+  if (action === 'saved') {
+    return { ok: true, ...(await fetchSavedMessages(fsJson, st, Number(data?.limit) || 15)) };
+  }
+  if (action === 'toggle-save') {
+    return await toggleSavedMessage(fsJson, st, {
+      chatId: data?.chatId,
+      messageId: data?.messageId,
+      save: data?.save !== false,
+    });
+  }
+  return { ok: true, ...(await searchCloudChats(fsJson, st, data?.query || '', Number(data?.limit) || 10)) };
+});
+
+app.api('/api/innovations/fork', async (data) => {
+  const st = loadState();
+  return await forkChatFromMessage(fsJson, st, {
+    chatId: data?.chatId,
+    messageId: data?.messageId,
+    content: data?.content,
+  });
+});
+
+app.api('/api/innovations/deskdock', async (data) => {
+  const st = loadState();
+  const action = String(data?.action || 'status').trim();
+  if (['create', 'start', 'stop'].includes(action) && data?.confirm !== true) {
+    throw new ApiError(400, 'CONFIRM_REQUIRED', `Confirme l’action DeskDock (${action}).`);
+  }
+  return { ok: true, deskdock: await manageDeskDockSandbox(fsJson, st, action) };
 });
 
 // Proactive web-session refresh: renew the short-lived access token ~2 min before

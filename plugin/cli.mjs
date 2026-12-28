@@ -178,6 +178,7 @@ export function installForTargets({
   home = homedir(),
   appData = defaultAppData(),
   platform = process.platform,
+  preview = false,
 } = {}) {
   const all = getClientTargets(home, appData, platform);
   const wantedIds = Array.isArray(targets)
@@ -192,7 +193,6 @@ export function installForTargets({
   for (const target of all) {
     if (!wantedIds.includes(target.id)) continue;
     try {
-      mkdirSync(dirname(target.configPath), { recursive: true });
       const hadFile = existsSync(target.configPath);
       const prev = hadFile ? readFileSync(target.configPath, 'utf-8').replace(/^\uFEFF/, '') : '';
       if (target.format === 'json' && prev.trim()) {
@@ -202,18 +202,31 @@ export function installForTargets({
       if (targets === 'auto' && target.id === 'antigravity' && prev.trim()) {
         const existing = JSON.parse(prev).mcpServers?.['fs-atg'];
         if (existing && !JSON.stringify(existing).includes('<HOME>')) {
-          results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: true });
+          results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: true, change: 'Déjà configuré' });
           continue;
         }
-      }
-      if (hadFile && prev.trim()) {
-        copyFileSync(target.configPath, `${target.configPath}.bak`);
       }
       const next = target.format === 'toml'
         ? mergeCodexTomlConfig(prev, { serverPath })
         : mergeJsonMcpConfig(prev, { rootKey: target.rootKey, serverPath, clientId: target.id });
+      const changed = next !== prev;
+      if (preview) {
+        results.push({
+          id: target.id,
+          label: target.label,
+          configPath: target.configPath,
+          ok: true,
+          change: changed ? (hadFile ? 'Mise à jour de la configuration MCP' : 'Création du fichier MCP') : 'Déjà configuré',
+          revision: String(prev.length),
+        });
+        continue;
+      }
+      mkdirSync(dirname(target.configPath), { recursive: true });
+      if (hadFile && prev.trim()) {
+        copyFileSync(target.configPath, `${target.configPath}.bak`);
+      }
       writeFileSync(target.configPath, next, 'utf-8');
-      results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: true });
+      results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: true, change: changed ? 'Enregistré' : 'Inchangé' });
     } catch (e) {
       results.push({ id: target.id, label: target.label, configPath: target.configPath, ok: false, error: e?.message || String(e) });
     }
