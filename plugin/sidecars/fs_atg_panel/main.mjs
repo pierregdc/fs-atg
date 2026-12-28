@@ -1359,10 +1359,15 @@ app.page('/', () => {
   });
 });
 for (const fileName of ['interactions.js', 'interactions.css', 'panel.css', 'panel-api.js', 'panel-state.js', 'setup.js', 'setup.css', 'agents-panel.js', 'agents-panel.css']) {
-  app.page(`/${fileName}`, () => new Response(readFileSync(join(__dirname, fileName), 'utf-8'), {
-    contentType: fileName.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
-    headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
-  }));
+  app.page(`/${fileName}`, () => {
+    const raw = readFileSync(join(__dirname, fileName), 'utf-8');
+    const st = statSync(join(__dirname, fileName));
+    const etag = `W/"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    return new Response(raw, {
+      contentType: fileName.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+      headers: { 'Cache-Control': 'no-cache', ETag: etag },
+    });
+  });
 }
 app.page('/logo.png', () => new Response(readFileSync(join(__dirname, 'logo.png')), {
   contentType: 'image/png',
@@ -3552,11 +3557,10 @@ setInterval(async () => {
   } catch { /* surfaced on next real request */ }
 }, 45_000).unref?.();
 
-// Vérification & installation automatique des mises à jour GitHub (au démarrage + toutes les 30 min).
+// Vérification lecture seule des releases taguées GitHub (jamais de npm install silencieux sur main.zip).
 const runSilentUpdateCheck = async () => {
   try {
-    const st = loadState();
-    const res = await checkAndAutoApplyGithubUpdate({ autoApply: st.autoUpdate !== false });
+    const res = await checkAndAutoApplyGithubUpdate({ autoApply: false });
     if (res?.ok) updateStatusCache = res;
   } catch { /* non-blocking */ }
 };

@@ -136,6 +136,13 @@ export class SidecarApp {
           const out = await this.pages.get(pathname)(Object.fromEntries(url.searchParams));
           if (out instanceof Response) {
             const headers = { 'Content-Type': out.contentType, ...out.headers };
+            const etag = headers.ETag || headers.etag;
+            const inm = String(req.headers['if-none-match'] || '').trim();
+            if (etag && inm && inm.split(',').map((s) => s.trim()).includes(etag)) {
+              res.writeHead(304, headers);
+              res.end();
+              return;
+            }
             res.writeHead(out.status, headers);
             res.end(out.body);
           } else {
