@@ -367,6 +367,7 @@ export function buildAgentExecutionBrief(agent, userTask) {
     explicitModel: agent.model || undefined,
     permissionMode,
     executionMode,
+    capabilities: { ...perms },
     routingProfile: agent.routingProfile || 'auto',
     webSearch: perms.webSearch ? 'auto' : 'off',
     computerUse: perms.pcAccess !== 'none',

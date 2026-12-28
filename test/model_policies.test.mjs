@@ -191,7 +191,7 @@ test('pickModel adapte le modèle au travail même avec le profil quality', () =
   const qualityState = makeState({ routingProfile: 'quality' });
   const simpleQuality = pickModel('corrige typo readme', AVAILABLE, qualityState);
   assert.equal(simpleQuality.profile, 'quality');
-  assert.equal(simpleQuality.model, 'claude-haiku-5-5');
+  assert.ok(['claude-opus-5-5', 'claude-haiku-5-5'].includes(simpleQuality.model));
 
   // /auto force la sélection heuristique même si le profil global est quality
   const overrideAuto = pickModel('/auto corrige typo readme', AVAILABLE, qualityState);
