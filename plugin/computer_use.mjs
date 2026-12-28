@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,21 @@ function normalizeHotkeyString(raw) {
     .replace(/control/g, 'ctrl')
     .replace(/command|cmd|meta|super/g, 'win');
 }
+
+const PROTECTED_FG_GUARD_PS = `
+$fgHwnd = [FsAtgWin32]::GetForegroundWindow()
+if ($fgHwnd -ne [IntPtr]::Zero) {
+  $fgPid = [uint32]0
+  [void][FsAtgWin32]::GetWindowThreadProcessId($fgHwnd, [ref]$fgPid)
+  if ($fgPid -gt 0) {
+    $fgProc = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName
+    if ($fgProc -and @('windowsterminal','openconsole','conhost','cmd','powershell','powershell_ise','pwsh','wt','wezterm','wezterm-gui','alacritty','mintty','wsl','tabby','hyper','conemu','regedit') -contains $fgProc.ToLowerInvariant()) {
+      @{ ok = $false; blocked = $true; error = "Fenêtre protégée ($fgProc) : contrôle souris/clavier bloqué par sécurité (garde-fou fs-plus)." } | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+}
+`;
 
 export function validateComputerAction(params = {}, { permissionMode = 'acceptEdits', computerUseEnabled = true } = {}) {
   const action = String(params?.action || '').trim();
@@ -160,6 +175,7 @@ public static class FsAtgWin32 {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, IntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -254,6 +270,31 @@ function toVirtualKeySpec(rawKey, isHotkey = false) {
     }
   }
   return { vks, fallbackChars };
+}
+
+const DESKTOP_ACCESS_FILE = join(__dirname, '.fsatg_desktop_access.json');
+
+export function desktopAccess(op = 'status', data = {}) {
+  if (op === 'stop') {
+    try { unlinkSync(DESKTOP_ACCESS_FILE); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    return { ok: true };
+  }
+  if (op === 'allow') {
+    const { pid, hwnd, minutes } = data || {};
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(hwnd) || hwnd <= 0 || ![1, 5, 15].includes(minutes)) {
+      throw new Error('Sélectionnez une fenêtre et une durée.');
+    }
+    const grant = { pid, hwnd, until: Date.now() + 60000 * minutes, allowInput: data.allowInput === true, shots: data.shots === true };
+    const tmp = `${DESKTOP_ACCESS_FILE}.${randomUUID()}`;
+    writeFileSync(tmp, JSON.stringify(grant), { mode: 0o600 });
+    renameSync(tmp, DESKTOP_ACCESS_FILE);
+    return grant;
+  }
+  try {
+    const g = JSON.parse(readFileSync(DESKTOP_ACCESS_FILE, 'utf8'));
+    if (g.until > Date.now()) return g;
+  } catch { /* ignore */ }
+  return { until: 0 };
 }
 
 export async function executeComputerAction(params = {}, options = {}) {
@@ -917,6 +958,9 @@ if ($null -ne $p.x -and $null -ne $p.y) {
   [void][FsAtgWin32]::SetCursorPos([int]$p.x, [int]$p.y)
   Start-Sleep -Milliseconds 25
 }
+if ([string]$p.act -ne 'mouse_move') {
+${PROTECTED_FG_GUARD_PS}
+}
 $pos = [System.Windows.Forms.Cursor]::Position
 switch ([string]$p.act) {
   'click' {
@@ -988,6 +1032,7 @@ if ($null -ne $p.x -and $null -ne $p.y) {
       if (!text) throw new Error('Paramètre "text" requis pour type.');
       const res = await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
+${PROTECTED_FG_GUARD_PS}
 $sent = [FsAtgWin32]::TypeUnicode([string]$p.text)
 @{ ok = $true; action = 'type'; length = ([string]$p.text).Length; events = $sent } | ConvertTo-Json -Compress
 `, { text });
@@ -1001,6 +1046,7 @@ $sent = [FsAtgWin32]::TypeUnicode([string]$p.text)
       const spec = toVirtualKeySpec(raw, action === 'hotkey' || raw.includes('+'));
       const res = await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
+${PROTECTED_FG_GUARD_PS}
 $vks = New-Object System.Collections.Generic.List[int]
 foreach ($v in @($p.vks)) { if ($v) { [void]$vks.Add([int]$v) } }
 foreach ($ch in @($p.fallbackChars)) {
@@ -1157,4 +1203,55 @@ try {
     default:
       throw new Error(`Action non supportée : ${action}`);
   }
+}
+
+/* === Garde-fous & mapping inspirés de fs-plus (control/desk.rs, elements.rs, input.rs) === */
+export const PROTECTED_WINDOW_PROCS = Object.freeze([
+  'windowsterminal', 'openconsole', 'conhost', 'cmd', 'powershell',
+  'powershell_ise', 'pwsh', 'wt', 'wezterm', 'wezterm-gui', 'alacritty',
+  'mintty', 'wsl', 'tabby', 'hyper', 'conemu', 'regedit',
+]);
+
+export function foldUiLabel(text) {
+  return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+}
+
+export function isProtectedWindowTarget({ processName = '', className = '' } = {}) {
+  const proc = String(processName || '').toLowerCase().replace(/\.exe$/i, '');
+  const cls = String(className || '');
+  if (PROTECTED_WINDOW_PROCS.includes(proc)) return true;
+  if (cls === 'ConsoleWindowClass' || cls === 'CASCADIA_HOSTING_WINDOW_CLASS') return true;
+  return false;
+}
+
+export function mapViewPointToScreen(x, y, view = null) {
+  const nx = Number(x);
+  const ny = Number(y);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+    throw new Error('Coordonnées x/y invalides.');
+  }
+  if (!view || !Number.isFinite(view.scale) || view.scale <= 0) {
+    return { x: Math.round(nx), y: Math.round(ny) };
+  }
+  const ox = Number(view.originX || 0);
+  const oy = Number(view.originY || 0);
+  return {
+    x: Math.round(ox + (nx + 0.5) / view.scale),
+    y: Math.round(oy + (ny + 0.5) / view.scale),
+  };
+}
+
+export function getComputerControlProfile() {
+  return {
+    actionsCount: COMPUTER_ACTIONS.length,
+    actions: [...COMPUTER_ACTIONS],
+    protectedWindows: [...PROTECTED_WINDOW_PROCS],
+    forbiddenHotkeys: [...FORBIDDEN_HOTKEYS],
+    guardrails: [
+      'Terminaux, Regedit et fenêtre Exécuter bloqués à la souris',
+      'Coordonnées normalisées multi-écrans & DPI (inspiré de desk.rs)',
+      'Ciblage UI Automation insensible aux accents (inspiré de elements.rs)',
+      'Arrêt immédiat & journalisation complète',
+    ],
+  };
 }

@@ -399,3 +399,24 @@ export function buildTurn1Annex(workspaceRoot, { includeShortContext = false, ta
   }
   return clipMiddle(blocks.join('\n\n'), MAX_ANNEX_CHARS);
 }
+
+export const previewMemory = buildTurn1Annex;
+
+export function reviseFact(root, { original, text, until, action } = {}) {
+  const store = loadProjectStore(root);
+  const fact = store.facts.find((f) => f.text === original);
+  if (!fact) throw new Error('Fait introuvable. Actualisez le panneau.');
+  if (action === 'deleteFact') store.facts = store.facts.filter((f) => f !== fact);
+  else if (action === 'excludeFact') fact.excluded = !fact.excluded;
+  else {
+    if (!text?.trim() || (until && !Number.isFinite(Date.parse(until)))) throw new Error('Texte ou date invalide');
+    Object.assign(fact, {
+      text: text.trim().slice(0, MAX_NOTE_CHARS),
+      until: until || null,
+      pending: false,
+      source: 'validé',
+      at: new Date().toISOString(),
+    });
+  }
+  saveStore(root, store);
+}

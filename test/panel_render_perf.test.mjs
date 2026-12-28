@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const panelPath = new URL('../plugin/sidecars/fs_atg_panel/index.html', import.meta.url);
+const panelDir = new URL('../plugin/sidecars/fs_atg_panel/', import.meta.url);
+const panelPath = new URL('index.html', panelDir);
+const panelPreScripts = ['panel-state.js', 'panel-api.js'].map((name) => ({
+  name,
+  code: readFileSync(new URL(name, panelDir), 'utf8'),
+}));
 const VOID_TAGS = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
   'param', 'source', 'track', 'wbr', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse',
@@ -300,6 +306,31 @@ function createPanelHarness(html) {
       this.children = [];
       this.append(...nodes);
     }
+    insertBefore(node, ref) {
+      if (!(node instanceof MockElement)) return node;
+      if (node.parentElement) node.remove();
+      node.parentElement = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, node);
+      else this.children.push(node);
+      markWrite('insertBefore');
+      return node;
+    }
+    before(...nodes) {
+      if (!this.parentElement) return;
+      for (const n of nodes) {
+        if (n instanceof MockElement) this.parentElement.insertBefore(n, this);
+      }
+    }
+    after(...nodes) {
+      if (!this.parentElement) return;
+      const parent = this.parentElement;
+      const idx = parent.children.indexOf(this);
+      let ref = idx >= 0 ? parent.children[idx + 1] || null : null;
+      for (const n of nodes) {
+        if (n instanceof MockElement) parent.insertBefore(n, ref);
+      }
+    }
     remove() {
       if (!this.parentElement) return;
       const idx = this.parentElement.children.indexOf(this);
@@ -471,6 +502,10 @@ function createPanelHarness(html) {
     RegExp,
     Intl,
     URL,
+    URLSearchParams,
+    Headers,
+    AbortController,
+    crypto: globalThis.crypto,
     encodeURIComponent,
     decodeURIComponent,
     HTMLDetailsElement: MockDetailsElement,
@@ -510,6 +545,9 @@ function createPanelHarness(html) {
     .map((m) => m[1])
     .filter((s) => s.trim().length > 100);
   vm.createContext(sandbox);
+  for (const pre of panelPreScripts) {
+    vm.runInContext(pre.code, sandbox, { filename: `panel/${pre.name}` });
+  }
   vm.runInContext(scripts[0], sandbox, { filename: 'panel/index.html' });
   while (rafQueue.length) rafQueue.shift()();
 
@@ -648,9 +686,9 @@ test('refreshAllLiquidPills performs all layout reads strictly before any style/
   h.flushRafs();
 
   // Open a details fold and force a geometry shift so all visible pills must write styles
-  const quotaFold = h.document.querySelector('.quota-fold');
-  assert.ok(quotaFold, 'expected .quota-fold details element');
-  quotaFold.open = true;
+  const quickOptsFold = h.document.getElementById('quickOptsFold');
+  assert.ok(quickOptsFold, 'expected #quickOptsFold details element');
+  quickOptsFold.open = true;
   h.metrics.rectOffsetX = 12;
   h.resetMetrics();
   h.metrics.recordOps = true;
@@ -756,10 +794,10 @@ test('animated clicks bypass render batching, details toggle positions pills, an
   assert.equal(h.metrics.getBoundingClientRect, 2, 'animated syncLiquidPill must bypass render deferral');
 
   // Opening a <details> triggers the document toggle listener and positions its pills
-  const quotaFold = h.document.querySelector('.quota-fold');
-  quotaFold.open = true;
+  const quickOptsFold = h.document.getElementById('quickOptsFold');
+  quickOptsFold.open = true;
   h.resetMetrics();
-  h.document.dispatchEvent({ type: 'toggle', target: quotaFold });
+  h.document.dispatchEvent({ type: 'toggle', target: quickOptsFold });
   assert.ok(h.metrics.getBoundingClientRect >= 2, 'opening <details> must immediately position its liquid pills');
 
   // Toggling ui-liquid-glass updates pill tints even when geometry is unchanged

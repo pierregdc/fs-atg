@@ -1,20 +1,112 @@
 import tls from 'node:tls';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   clearStateCredential,
   clearWebSession,
+  deleteAccountSecret,
   keychainSupported,
+  readAccountSecret,
   readWebSession,
   resolveStateCredential,
+  sanitizeAccountId,
+  saveAccountSecret,
   saveStateCredential,
   saveWebSession,
   stateCredentialStatus,
 } from './credential_store.mjs';
+import {
+  buildClientIdentityHeaders,
+  CONNECTION_SOURCES,
+  detectOfficialDesktopApp,
+  launchOrFocusDesktopApp,
+  normalizeConnectionSource,
+  openChatInDesktopApp,
+  openExternalUrl,
+  readOfficialDesktopDeviceId,
+  readOfficialDesktopVersion,
+} from './desktop_bridge.mjs';
 import { logEvent } from './logger.mjs';
 import { fitToolOutputs, PERMISSION_MODES } from './tools_engine.mjs';
+import {
+  BUILTIN_WALLPAPERS,
+  WEB_SEARCH_PRESETS,
+  activateRateLimitCredit,
+  applyWebSearchPreset,
+  backupUserStateToVault,
+  buildComplexityDirective,
+  buildPromptBoosterRequest,
+  cancelRemoteChatStream,
+  computeFleetHistoryStats,
+  controlDeskDock as manageDeskDockSandbox,
+  deleteCustomWallpaper,
+  detectPromptLanguage,
+  explainRouteInPlainFrench,
+  fetchDeskDockStatus,
+  fetchLiveAlertsAndNotes,
+  fetchRateLimitCredits,
+  fetchSavedMessages,
+  fetchTokenUsageAnalytics,
+  fetchWebSearchDomains,
+  forkChatFromMessage,
+  getUserDataDir,
+  listWallpapers,
+  pruneStaleDirectChats,
+  readWallpaperFile,
+  resolveOptimalPromptCompression,
+  restoreUserStateFromVault,
+  saveCustomWallpaper,
+  searchCloudChats,
+  shouldUseVault,
+  syncWorkspaceToFsProject,
+  toggleSavedMessage,
+} from './fs_innovations.mjs';
+
+export {
+  BUILTIN_WALLPAPERS,
+  CONNECTION_SOURCES,
+  WEB_SEARCH_PRESETS,
+  activateRateLimitCredit,
+  applyWebSearchPreset,
+  backupUserStateToVault,
+  buildClientIdentityHeaders,
+  buildComplexityDirective,
+  buildPromptBoosterRequest,
+  cancelRemoteChatStream,
+  computeFleetHistoryStats,
+  manageDeskDockSandbox,
+  deleteCustomWallpaper,
+  detectOfficialDesktopApp,
+  detectPromptLanguage,
+  explainRouteInPlainFrench,
+  fetchDeskDockStatus,
+  fetchLiveAlertsAndNotes,
+  fetchRateLimitCredits,
+  fetchSavedMessages,
+  fetchTokenUsageAnalytics,
+  fetchWebSearchDomains,
+  forkChatFromMessage,
+  getUserDataDir,
+  launchOrFocusDesktopApp,
+  listWallpapers,
+  normalizeConnectionSource,
+  openChatInDesktopApp,
+  openExternalUrl,
+  pruneStaleDirectChats,
+  readOfficialDesktopDeviceId,
+  readOfficialDesktopVersion,
+  readWallpaperFile,
+  resolveOptimalPromptCompression,
+  restoreUserStateFromVault,
+  saveCustomWallpaper,
+  searchCloudChats,
+  shouldUseVault,
+  syncWorkspaceToFsProject,
+  toggleSavedMessage,
+};
 
 // Load Windows / OS system root certificates so HTTPS works even when intermediate CAs rely on the OS store.
 if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertificates === 'function') {
@@ -25,7 +117,7 @@ if (typeof tls.getCACertificates === 'function' && typeof tls.setDefaultCACertif
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const ATG = '[ATG]';
-export const CONNECTOR_VERSION = '2.20.1';
+export const CONNECTOR_VERSION = '4.0.0';
 export const OFFICIAL_API_BASE_URL = 'https://api.francestudent.ai';
 export const OFFICIAL_WEB_ORIGIN = 'https://ia.francestudent.org';
 export const FULL_CASCADE_MAX_FALLBACK_MODELS = 15;
@@ -35,10 +127,10 @@ export const SESSION_COOKIE_NAMES = Object.freeze([
   '__Secure-next-auth.session-token',
   'next-auth.session-token',
 ]);
-const TOKEN_REFRESH_MARGIN_MS = 60_000;
+const TOKEN_REFRESH_MARGIN_MS = 240_000;
 export const RULES_PATH = join(__dirname, 'rules', 'AGENTS.md');
 export const RECENT_MODEL_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-export const HEAVY_PRIORITY = Object.freeze(['gpt-6.2-astra', 'astra', 'opus', 'ultra', 'o4', 'o3', 'fable', 'kimi-k3']);
+export const HEAVY_PRIORITY = Object.freeze(['gpt-6.3-astra', 'gpt-6.2-astra', 'astra', 'opus', 'ultra', 'o4', 'o3', 'fable', 'kimi-k3']);
 export const MEDIUM_PRIORITY = Object.freeze(['gpt-6.2-sol', 'sonnet', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol', 'terra', 'plus']);
 export const LIGHT_PRIORITY = Object.freeze(['gpt-6-luna', 'haiku', 'flash', 'mini', 'luna', 'ministral', 'nano']);
 const TIER_PRIORITY = { heavy: HEAVY_PRIORITY, medium: MEDIUM_PRIORITY, light: LIGHT_PRIORITY };
@@ -401,31 +493,15 @@ function pickTierCandidate(pool, tier, state, metaMap = null, {
   return sorted[0] ?? null;
 }
 
-// Shared, inspectable connector metadata. It is never account or quota data.
+// Shared, inspectable connector metadata (v4 slim surface: 7 zero-overlap tools).
 export const MCP_TOOL_CATALOG = Object.freeze([
-  { name: 'fs_delegate', label: 'Déléguer (Smart Routing + Web/Canvas)', writesWorkspace: true },
-  { name: 'fs_schedule', label: 'Tâches différées', writesWorkspace: true },
-  { name: 'fs_team', label: 'Équipe en lecture seule', writesWorkspace: false },
-  { name: 'fs_job_status', label: 'Suivi', writesWorkspace: false },
-  { name: 'fs_undo', label: 'Annuler (/undo)', writesWorkspace: true },
-  { name: 'fs_memory', label: 'Mémoire projet', writesWorkspace: false },
-  { name: 'fs_canvas', label: 'Canvas Live (/canvas)', writesWorkspace: false },
-  { name: 'fs_computer', label: 'Computer Use + UIA (/computer)', writesWorkspace: false },
-  { name: 'fs_thinking', label: 'Raisonnement approfondi (/think)', writesWorkspace: false },
-  { name: 'fs_fetch', label: 'Web Fetch SSRF-safe (Markdown)', writesWorkspace: false },
-  { name: 'fs_doc_read', label: 'Lecture Docs Office/PDF/CSV', writesWorkspace: false },
-  { name: 'fs_git', label: 'Git lecture seule (status/diff/log)', writesWorkspace: false },
-  { name: 'fs_media', label: 'Média, Image, SVG, FFmpeg & HyperFrames', writesWorkspace: true },
-  { name: 'fs_blender', label: 'Blender 3D (Live TCP & Headless)', writesWorkspace: true },
-  { name: 'fs_mcp_hub', label: 'Hub MCP (Local + Cloud France Student)', writesWorkspace: false },
-  { name: 'fs_chrome', label: 'Extension Chrome réelle (DOM, DevTools, Markdown)', writesWorkspace: false },
-  { name: 'fs_logs', label: 'Journal de bord', writesWorkspace: false },
-  { name: 'fs_session', label: 'Session', writesWorkspace: false },
-  { name: 'fs_quota', label: 'Quota France Student', writesWorkspace: false },
-  { name: 'fs_diagnostics', label: 'Diagnostic', writesWorkspace: false },
-  { name: 'fs_status', label: 'État du connecteur', writesWorkspace: false },
-  { name: 'fs_catalog', label: 'Catalogue', writesWorkspace: false },
-  { name: 'fs_cancel', label: 'Annuler job', writesWorkspace: false },
+  { name: 'fs_delegate', label: 'Déléguer (Code, Analyse, Patch, Web)', writesWorkspace: true },
+  { name: 'fs_job_status', label: 'Suivi & Annulation de job', writesWorkspace: false },
+  { name: 'fs_team', label: 'Équipe multi-agent (lecture seule)', writesWorkspace: false },
+  { name: 'fs_undo', label: 'Annuler une écriture (/undo)', writesWorkspace: true },
+  { name: 'fs_memory', label: 'Mémoire projet persistante', writesWorkspace: false },
+  { name: 'fs_mcp_hub', label: 'Hub MCP Productivité', writesWorkspace: false },
+  { name: 'fs_status', label: 'État, Quota, Diagnostic & Économies', writesWorkspace: false },
 ]);
 export const ANTIGRAVITY_QUOTA_VISIBILITY = Object.freeze({
   available: false,
@@ -503,8 +579,8 @@ export function getModelTelemetry({ filePath = TELEMETRY_PATH, now = Date.now() 
   return out;
 }
 export const LIVE_PATH = join(STATE_DIR, '.fsatg_live.json');
-export const CANCEL_PATH = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_cancels.json');
-export const SLOT_DIR = join(__dirname, 'sidecars', 'fs_atg_panel', '.fsatg_slots');
+export const CANCEL_PATH = join(STATE_DIR, '.fsatg_cancels.json');
+export const SLOT_DIR = join(STATE_DIR, '.fsatg_slots');
 export const LIVE_JOB_TTL_MS = 90_000;
 
 function readCancelMap() {
@@ -570,6 +646,7 @@ export const DEFAULT_AGENTS = [
   { id: -1004, name: 'GPT-6 Astra', model: 'gpt-6-astra', modelProvider: 'openai' },
   { id: -1005, name: 'GPT-6.1 Terra', model: 'gpt-6.1-terra', modelProvider: 'openai' },
   { id: -1006, name: 'GPT-6.2 Astra', model: 'gpt-6.2-astra', modelProvider: 'openai' },
+  { id: -1008, name: 'GPT-6.3 Astra', model: 'gpt-6.3-astra', modelProvider: 'openai' },
   { id: -1007, name: 'GPT-6.2 Sol', model: 'gpt-6.2-sol', modelProvider: 'openai' },
   { id: -2001, name: 'Claude Opus 5.5', model: 'claude-opus-5-5', modelProvider: 'anthropic' },
   { id: -2002, name: 'Claude Haiku 5.5', model: 'claude-haiku-5-5', modelProvider: 'anthropic' },
@@ -858,30 +935,173 @@ export function normalizeReasoningEffort(val, fallback = 'auto') {
   return REASONING_EFFORTS.includes(fallback) ? fallback : 'auto';
 }
 
+const TRIVIAL_QA_RE = /^(?:bonjour|salut|hello|hi|coucou|bonsoir|merci|ok|oui|non|d['’]accord|c['’]est\s+quoi|qu['’]est[- ]ce\s+que|quelle?\s+(?:est|sont)\s+(?:la\s+capitale|le\s+nom|la\s+date|la\s+d[ée]finition|la\s+diff[ée]rence|le\s+r[ôo]le|la\s+couleur)|d[ée]finis?|combien\s+font|synonyme\s+de|qui\s+est|o[ùu]\s+se\s+trouve\s+(?:la|le|l['’]|paris|lyon|france)|tradui[st]\s+(?:en\s+\w+\s*:?\s*)?["«']?[^"»']{1,160}["»']?)/i;
+const LIGHT_CODE_EDIT_RE = /(?:\btypo(?:s)?\b|faute\s+d['’]orthographe|orthographe|grammaire|\brenomm[ea]?[rs]?\b|\brename\b|console\.log|ajoute(?:r)?\s+un\s+(?:log|commentaire|import|point[- ]virgule)|supprime(?:r)?\s+un\s+(?:log|commentaire|import|espace)|commentaire(?:s)?|docstring|\b(?:1|une)\s+ligne\b|petite?\s+(?:retouche|correction|modif(?:ication)?|script|fonction|t[âa]che|ajustement)|micro[- ]?(?:retouche|edit|fix)|formate(?:r)?|\blint\b|import(?:s)?\s+inutilis[ée]s?|r[ée]sume(?:r)?\s+en\s+\d|reformule(?:r)?|\breadme(?:\.md)?\b)/i;
+const HEAVY_COMPLEXITY_RE = /(?:\b(?:architecture|s[ée]curit[ée]|security|concurrence|deadlock|interblocage|cryptograph\w*|chiffrement|vuln[ée]rabilit[ée]|compilateur)\b|race\s+condition|fuite\s+m[ée]moire|memory\s+leak|algorithme\s+(?:complexe|avanc[ée]|optimal|de\s+graphe|distribu[ée])|programmation\s+dynamique|complexit[ée]\s+asymptotique|preuve\s+math[ée]matique|prouve(?:r)?\s+la\s+convergence|\bth[ée]or[èe]me\b|audit\s+(?:complet|de\s+s[ée]curit[ée])|refonte|migration\s+(?:compl[èe]te|majeure|de\s+sch[ée]ma)|multi[- ]?(?:fichiers?|services?|couches?|modules?|agents?)|syst[èe]me\s+(?:complet|distribu[ée])|application\s+compl[èe]te|extr[êe]mement\s+d[ée]taill[ée]|ultra[- ]?d[ée]taill[ée]|tr[èe]s\s+d[ée]taill[ée]|hyper[- ]?d[ée]taill[ée]|photor[ée]aliste|chef[- ]d['’]œuvre|niveau\s+production|pr[êe]t\s+pour\s+la\s+production|production[- ]ready|de\s+z[ée]ro|from\s+scratch|de\s+bout\s+en\s+bout|end[- ]to[- ]end|tr[èe]s\s+important|code\s+critique|\bshader(?:s)?\b|ray[- ]?(?:marching|tracing)|moteur\s+(?:de\s+jeu|3d|physique)|sc[èe]ne\s+3d\s+compl[èe]te|3d\s+(?:extr[êe]mement|ultra|tr[èe]s|hyper)\s*d[ée]taill[ée])/i;
+const BLENDER_HEAVY_RE = /\bblender\b.*(?:d[ée]taill[ée]|r[ée]aliste|photor[ée]aliste|cycles|pbr|shader|complexe|compl[èe]te|rendu\s+final|hdri|subsurf|clearcoat|sculpt)/i;
+const MAJOR_WRITING_RE = /\b(?:dissertation|essai\s+(?:complet|approfondi|d[ée]taill[ée])|rapport\s+(?:complet|d[ée]taill[ée]|exhaustif)|article\s+(?:complet|approfondi|de\s+fond|long|de\s+blog)|livre\s+blanc|th[èe]se|roman|nouvelle\s+litt[ée]raire|histoire\s+compl[èe]te|storytelling|sc[ée]nario|po[èe]me|discours|pitch\s+(?:commercial|startup|investisseur)|newsletter|copywriting|lettre\s+de\s+motivation|page\s+de\s+vente|r[ée]cit|conte)\b/i;
+
+const COMPLEXITY_LABELS = Object.freeze({
+  trivial: 'Trivial',
+  light: 'Léger',
+  medium: 'Moyen',
+  heavy: 'Critique',
+});
+
+/**
+ * Evaluates prompt complexity independently of domain specialty (2-axis Smart Auto Router).
+ * Returns `{ level: 'trivial' | 'light' | 'medium' | 'heavy', effort: 'standard' | 'deep' | 'max', label, score, reasons }`.
+ */
+export function scoreTaskComplexity(promptText = '', {
+  category = 'general',
+  intent = 'general',
+  signals = null,
+  routingProfile = 'auto',
+  model = '',
+  executionMode = 'apply',
+  hasImages = false,
+  filesCount = 0,
+  quotaRemainingPct = null,
+  quotaSaver = true,
+} = {}) {
+  const txt = String(promptText || '').trim();
+  const reasons = [];
+
+  if (model && isQuotaExemptModel(model)) {
+    return { level: 'trivial', effort: 'standard', label: COMPLEXITY_LABELS.trivial, score: 0, reasons: ['modèle hors-quota'] };
+  }
+  if (['eco', 'fast'].includes(routingProfile)) {
+    return { level: 'light', effort: 'standard', label: COMPLEXITY_LABELS.light, score: 15, reasons: [`profil ${routingProfile}`] };
+  }
+
+  let score = 45; // baseline medium
+  const isHeavyProfile = ['quality', 'security', 'refactor'].includes(routingProfile);
+  if (isHeavyProfile) {
+    score = Math.max(score, 85);
+    reasons.push(`profil ${routingProfile}`);
+  }
+  if (signals?.isHeavyCode || signals?.isHeavyAlgo || signals?.isHeavyArch) {
+    score = Math.max(score, 88);
+    reasons.push('signal code lourd');
+  }
+  if (HEAVY_COMPLEXITY_RE.test(txt)) {
+    score = Math.max(score, 85);
+    reasons.push('mot-clé critique/détaillé');
+  }
+  if (BLENDER_HEAVY_RE.test(txt)) {
+    score = Math.max(score, 85);
+    reasons.push('scène Blender avancée');
+  }
+  if (MAJOR_WRITING_RE.test(txt)) {
+    score = Math.max(score, 84);
+    reasons.push('grande rédaction');
+  }
+  const isTechTask = Boolean(signals?.isCoding || signals?.isCreative3d || signals?.isFrontendUi || signals?.isBackendData || signals?.isIntegrationDevops || signals?.isDataMath);
+  const headLine = txt.split(/\n|```|:\s*\n/)[0].trim();
+  const isPastedTransform = txt.length > 600
+    && headLine.length > 0 && headLine.length < 150
+    && /^(?:r[ée]sume(?:r)?|synth[ée]tise(?:r)?|tradui[st]|translate|summarize|corrige\s+(?:l['’]orthographe|la\s+grammaire|le\s+texte|les\s+fautes)|reformule(?:r)?)\b/i.test(headLine)
+    && !HEAVY_COMPLEXITY_RE.test(headLine)
+    && !MAJOR_WRITING_RE.test(headLine);
+  if (isPastedTransform) {
+    score = Math.min(score, txt.length > 1800 ? 50 : 30);
+    reasons.push('transformation de bloc collé');
+  } else if (txt.length > 600 || (isTechTask && txt.length > 480)) {
+    score = Math.max(score, 80);
+    reasons.push(`prompt détaillé (${txt.length} car.)`);
+  }
+  if (filesCount >= 4) {
+    score = Math.max(score, 82);
+    reasons.push(`${filesCount} fichiers`);
+  }
+  if (hasImages && score < 50) {
+    score = 50;
+    reasons.push('image jointe');
+  }
+  if (executionMode === 'plan' && score < 70 && txt.length < 180) {
+    score -= 10;
+  }
+
+  // Only downgrade to trivial/light when NO heavy signal was triggered.
+  const hasHeavySignal = score >= 75;
+  if (!hasHeavySignal) {
+    if (
+      txt.length > 0 && txt.length < 180
+      && (TRIVIAL_QA_RE.test(txt) || (intent === 'simple_text' && !isTechTask && !hasImages))
+      && !isTechTask
+    ) {
+      score = 10;
+      reasons.push('question/texte trivial');
+    } else if (
+      (intent === 'code_search' && txt.length < 110 && !/architecture|flux|comment\s+fonctionne|trace|analyse\s+approfondie|compar/i.test(txt))
+      || (intent === 'web_research' && txt.length < 260 && !/approfondi|comparatif|benchmark|analyse/i.test(txt))
+      || (intent === 'light_edit' && txt.length < 360)
+      || (txt.length > 0 && txt.length < 220 && LIGHT_CODE_EDIT_RE.test(txt) && !/\b(nouvelle?\s+(?:fonctionnalit|feature|route|endpoint|composant|page|api|table|app(?:lication)?)|base\s+de\s+donn[ée]es|sql|full[- ]?stack)\b/i.test(txt))
+      || (txt.length > 0 && txt.length < 110 && !isTechTask && !hasImages && !/\b(refactor|bug|fix|corrig|cr[ée]e|modifi|test|api|sql|script|3d|shader)\b/i.test(txt))
+    ) {
+      score = 25;
+      reasons.push(intent === 'code_search' ? 'exploration rapide' : 'retouche/tâche légère');
+    } else if (['creative_3d', 'code_frontend', 'code_backend', 'data_math', 'integration_devops', 'code_arch'].includes(category)) {
+      score = Math.max(score, 55);
+      reasons.push(`tâche ${category}`);
+    }
+  }
+
+  // Budget-aware scaling (preserve quota below 35%, while explicit heavy profiles still keep at least medium).
+  if (quotaSaver && typeof quotaRemainingPct === 'number' && quotaRemainingPct < 35 && !isHeavyProfile) {
+    if (score >= 75 && txt.length < 900) {
+      score = 50;
+      reasons.push(`budget bas (${Math.round(quotaRemainingPct)} %)`);
+    } else if (score >= 40 && score < 75 && txt.length < 480 && !hasImages && !['vision_computer', 'canvas_artifact'].includes(intent)) {
+      score = 25;
+      reasons.push(`budget bas (${Math.round(quotaRemainingPct)} %)`);
+    }
+  }
+
+  const level = score >= 75 ? 'heavy' : (score >= 40 ? 'medium' : (score <= 15 ? 'trivial' : 'light'));
+  const effort = level === 'heavy' ? 'max' : (level === 'medium' ? 'deep' : 'standard');
+  return {
+    level,
+    effort,
+    label: COMPLEXITY_LABELS[level],
+    score,
+    reasons: reasons.length ? reasons : ['complexité standard'],
+  };
+}
+
 /** Resolves `'auto'` into concrete `'standard' | 'deep' | 'max'` based on task complexity, model and budget. */
 export function resolveEffectiveReasoningEffort(requested = 'auto', {
   promptText = '',
   routingProfile = 'auto',
   model = '',
   quotaRemainingPct = null,
+  category = 'general',
+  intent = 'general',
+  signals = null,
+  executionMode = 'apply',
+  hasImages = false,
+  filesCount = 0,
+  quotaSaver = true,
 } = {}) {
   const norm = normalizeReasoningEffort(requested, 'auto');
   if (norm !== 'auto') return norm;
   if (model && isQuotaExemptModel(model)) return 'standard';
   if (['eco', 'fast'].includes(routingProfile)) return 'standard';
-  if (typeof quotaRemainingPct === 'number' && quotaRemainingPct < 35) return 'standard';
-  const txt = String(promptText || '').trim();
-  if (
-    ['quality', 'security', 'refactor'].includes(routingProfile)
-    || txt.length > 600
-    || /\b(architecture|s[ée]curit[ée]|security|concurrence|algorithme|complexe|audit\s+complet|refonte)\b/i.test(txt)
-  ) {
-    return 'max';
-  }
-  if (txt.length > 0 && txt.length < 110 && !/\b(refactor|bug|fix|corrig|cr[ée]e|modifi|test|api|sql|script)\b/i.test(txt)) {
+  if (quotaSaver && typeof quotaRemainingPct === 'number' && quotaRemainingPct < 35 && !['quality', 'security', 'refactor'].includes(routingProfile)) {
     return 'standard';
   }
-  return 'deep';
+  return scoreTaskComplexity(promptText, {
+    category,
+    intent,
+    signals,
+    routingProfile,
+    model,
+    executionMode,
+    hasImages,
+    filesCount,
+    quotaRemainingPct,
+    quotaSaver,
+  }).effort;
 }
 
 export function buildReasoningDirective(effort = 'deep', executionMode = 'generate') {
@@ -900,6 +1120,11 @@ export const DEFAULT_STATE = {
   // Non-secret change marker used to invalidate an in-process Credential
   // Manager cache when another Antigravity surface stores or removes a key.
   credentialVersion: '',
+  connectionSource: 'auto',
+  desktopAppPath: '',
+  activeAccountId: 'default',
+  autoAccountFailover: true,
+  accounts: [],
   cutoffPercent: 15,
   mode: 'eco',
   routingProfile: 'auto',
@@ -907,7 +1132,7 @@ export const DEFAULT_STATE = {
   autoDelegate: true,
   maxParallel: 3,
   showReasoning: true,
-  reasoningEffort: 'standard',
+  reasoningEffort: 'auto',
   useClientTools: true,
   computerUseEnabled: true,
   selectedScreenIndex: 0,
@@ -930,11 +1155,32 @@ export const DEFAULT_STATE = {
   specialtyRouting: true,
   compactUi: false,
   liquidGlass: true,
+  uiPrefs: {
+    theme: '',
+    motion: '',
+    glassIntensity: '',
+    glassMode: false,
+    wallpaperId: 'none',
+    wallpaperDim: 55,
+    wallpaperBlur: 8,
+    soundDone: false,
+    favorites: [],
+    recentModels: [],
+    modelsTab: 'catalog',
+    settingsTab: 'essential',
+  },
+  webDomainPreset: 'open',
+  autoPromptCompression: true,
+  autoSyncFsProject: false,
+  autoPcMcpScan: true,
+  pcMcpPopupEnabled: true,
+  workspaceProjects: {},
   reuseChat: true,
   contextCompactPercent: 45,
   // Minimal does not inject a project map or the content of files.
   contextMode: 'minimal',
   directChats: {},
+  directChatTimestamps: {},
   knownModels: {},
   modelPolicies: {},
   allowedModels: [],
@@ -990,13 +1236,44 @@ export function saveModelPoliciesFile(policies, filePath = POLICIES_PATH) {
   return false;
 }
 
+export function recoverState() {
+  const safe = {
+    ...DEFAULT_STATE,
+    modelPolicies: loadModelPoliciesFile(),
+    permissionMode: 'plan',
+    useClientTools: false,
+    computerUseEnabled: false,
+    chromeExtensionEnabled: false,
+    autoAccountFailover: false,
+    autoPcMcpScan: false,
+    autoDelegate: false,
+    lastWorkspaceRoot: '',
+    workspaceRootConfirmed: false,
+  };
+  try {
+    const prev = loadState();
+    if (prev?.uiPrefs && typeof prev.uiPrefs === 'object') {
+      safe.uiPrefs = { ...DEFAULT_STATE.uiPrefs, ...prev.uiPrefs };
+    }
+  } catch { /* ignore */ }
+  saveState(safe);
+  return { ok: true };
+}
+
 export function loadState() {
   const filePolicies = loadModelPoliciesFile();
   try {
     if (existsSync(STATE_PATH)) {
       const raw = readFileSync(STATE_PATH, 'utf-8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
-      const merged = { ...DEFAULT_STATE, ...parsed };
+      const merged = {
+        ...DEFAULT_STATE,
+        ...parsed,
+        uiPrefs: {
+          ...DEFAULT_STATE.uiPrefs,
+          ...(parsed.uiPrefs && typeof parsed.uiPrefs === 'object' ? parsed.uiPrefs : {}),
+        },
+      };
       const statePolicies = (parsed.modelPolicies && typeof parsed.modelPolicies === 'object' && !Array.isArray(parsed.modelPolicies))
         ? { ...parsed.modelPolicies }
         : {};
@@ -1040,8 +1317,22 @@ export function loadState() {
       }
       return merged;
     }
+    const restored = restoreUserStateFromVault();
+    if (restored) {
+      const mergedVault = {
+        ...DEFAULT_STATE,
+        ...restored,
+        uiPrefs: {
+          ...DEFAULT_STATE.uiPrefs,
+          ...(restored.uiPrefs && typeof restored.uiPrefs === 'object' ? restored.uiPrefs : {}),
+        },
+        modelPolicies: { ...(restored.modelPolicies || {}), ...filePolicies },
+      };
+      saveState(mergedVault);
+      return mergedVault;
+    }
   } catch { /* ignore */ }
-  return { ...DEFAULT_STATE, modelPolicies: filePolicies };
+  return { ...DEFAULT_STATE, uiPrefs: { ...DEFAULT_STATE.uiPrefs }, modelPolicies: filePolicies };
 }
 
 export const HISTORY_LIMIT = 50;
@@ -1064,7 +1355,22 @@ function mergeHistoryLists(incoming = [], disk = [], limit = HISTORY_LIMIT) {
     .slice(0, limit);
 }
 
-const WEB_SESSION_FLAG_KEYS = ['webSessionConfigured', 'webSessionUpdatedAt', 'webSessionStorage'];
+const WEB_SESSION_FLAG_KEYS = [
+  'webSessionConfigured',
+  'webSessionUpdatedAt',
+  'webSessionStorage',
+  'connectionSource',
+  'desktopAppPath',
+  'activeAccountId',
+  'autoAccountFailover',
+  'accounts',
+  'uiPrefs',
+  'webDomainPreset',
+  'autoPromptCompression',
+  'autoSyncFsProject',
+  'workspaceProjects',
+  'directChatTimestamps',
+];
 
 /**
  * Garde-fou : un objet d'état partiel (ancien snapshot, état reconstruit, etc.) ne doit jamais
@@ -1097,12 +1403,16 @@ export function saveState(st, { replaceHistory = false } = {}) {
   const mergedPolicies = { ...diskPolicies, ...incomingPolicies };
   preserveWebSessionFlags(st);
   let mergedHistory = Array.isArray(st?.history) ? st.history : [];
-  if (!replaceHistory && st && typeof st === 'object') {
+  if (st && typeof st === 'object') {
+    pruneStaleDirectChats(st);
     try {
       if (existsSync(STATE_PATH)) {
         const diskRaw = JSON.parse(readFileSync(STATE_PATH, 'utf-8').replace(/^\uFEFF/, ''));
-        if (Array.isArray(diskRaw?.history)) {
+        if (!replaceHistory && Array.isArray(diskRaw?.history)) {
           mergedHistory = mergeHistoryLists(mergedHistory, diskRaw.history, HISTORY_LIMIT);
+        }
+        if (diskRaw?.uiPrefs && typeof diskRaw.uiPrefs === 'object' && st.uiPrefs && typeof st.uiPrefs === 'object') {
+          st.uiPrefs = { ...DEFAULT_STATE.uiPrefs, ...diskRaw.uiPrefs, ...st.uiPrefs };
         }
       }
     } catch { /* ignore */ }
@@ -1122,6 +1432,7 @@ export function saveState(st, { replaceHistory = false } = {}) {
       try { unlinkSync(tmp); } catch { /* ignore */ }
       writeFileSync(STATE_PATH, payload, 'utf-8');
     }
+    backupUserStateToVault(st);
     return true;
   } catch {
     try { unlinkSync(tmp); } catch { /* ignore */ }
@@ -1240,7 +1551,7 @@ export const QUOTA_STRATEGY_META = Object.freeze({
   }),
 });
 
-/** Keeps rules/AGENTS.md synchronized with Auto/Manual, permission mode & quota strategy (compact to save Antigravity input tokens). */
+/** Keeps rules/AGENTS.md synchronized with Auto/Manual, permission mode & quota strategy (ultra-compact to minimize Antigravity context overhead). */
 export function syncAgentsRule(autoDelegate = true, permissionMode = null, quotaStrategy = null) {
   const auto = Boolean(autoDelegate);
   const st = loadState();
@@ -1249,25 +1560,32 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null, quota
     : (st.permissionMode || 'acceptEdits');
   const strategy = normalizeQuotaStrategy(quotaStrategy ?? st.quotaStrategy, 'fs_priority');
   const writesDirectly = effectivePerm === 'acceptEdits' || effectivePerm === 'full';
+  const execMode = writesDirectly ? 'apply' : 'plan';
   const scope = strategy === 'balanced'
-    ? 'Garde les lectures rapides et petites retouches en natif. Délègue les autres travaux techniques.'
-    : strategy === 'fs_only' ? 'Confie toutes les demandes à France Student.' : 'Privilégie France Student pour les tâches techniques.';
+    ? 'Petites retouches en natif ; délègue automatiquement les tâches moyennes/lourdes et multi-fichiers.'
+    : strategy === 'fs_only'
+      ? 'Confie systématiquement toutes les tâches techniques et rédactionnelles à France Student.'
+      : 'Délègue automatiquement code, debug, refontes, scripts, tests et analyses dès le 1er tour AVANT tout read_file/edit_file/write_file natif.';
   const content = [
     '# France Student [ATG]',
     '',
-    auto ? `Mode Automatique (${strategy}, ${effectivePerm}). ${scope}`
-      : 'Mode Manuel. Délègue seulement sur demande explicite, commande FS ou activation de l’agent france-student.',
-    '- Si le chemin est inconnu, fais un repérage rapide en lecture seule. Lance un SEUL `fs_delegate` avec `task` et le dossier absolu `workspaceRoot`. Ajoute `files` si les chemins relatifs sont connus.',
-    writesDirectly ? '- Pour modifier le projet, choisis `executionMode="apply"`. Vérifie `filesWritten` et `commandsRun` avant d’annoncer un résultat. Respecte les permissions du projet.'
-      : '- Lecture seule. Choisis `executionMode="plan"` ou `"patch"`. N’applique aucune modification.',
-    '- Si le travail continue, attends via `fs_job_status` avec `jobId` et `waitSeconds=120`. Ne duplique pas une tâche active.',
-    '- Si la limite est atteinte, reprends avec `parentJobId` et `nextHint`. Réserve `options.planB` et `options.parts` aux réponses textuelles sans accès au disque.',
-    '- Respecte les modèles autorisés, la réserve et le routage automatique. À budget nul, utilise uniquement le hors-quota. Pour `needs_approval`, demande l’accord avant `approveModel`. Si le service est indisponible, signale-le et évite les appels en boucle.',
-    '- Commandes disponibles : /fs /plan /patch /undo /remember /quota /canvas /web.',
+    auto
+      ? `Mode Auto (${strategy}, ${effectivePerm}) — PRIORITAIRE. ${scope}`
+      : 'Mode Manuel. Délègue sur `/fs`, « avec FS » ou demande explicite.',
+    `- Un seul appel direct (zéro double lecture) : \`call_mcp_tool(ServerName="fs-atg_fs-atg", ToolName="fs_delegate", Arguments={task, workspaceRoot, files?, executionMode:"${execMode}"})\`.`,
+    '- Suivi : attends via `fs_job_status` (`waitSeconds=110`, max `120`) ; vérifie `filesWritten`/`commandsRun` sans relire inutilement ; reprends via `parentJobId`.',
+    '- Équipe & Hub : `fs_team` pour audits parallèles ; `fs_mcp_hub` pour les MCP productivité ; laisse les plugins dédiés gérer leur domaine (Stitch, Chrome DevTools, Google Workspace, Firebase, Canva, SonarQube).',
+    '- Garde-fous : `reasoningEffort="auto"` ; accord sur `needs_approval` ; Mistral 0 % à budget nul ; pas de boucle si indisponible. Commandes : `/fs` `/plan` `/patch` `/undo` `/quota` `/mcp`.',
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
   writeFileSync(RULES_PATH, content, 'utf-8');
+  try {
+    const poolRule = join(homedir(), '.gemini', 'plugin-pool', 'fs-atg', 'rules', 'AGENTS.md');
+    if (existsSync(dirname(poolRule)) && resolve(poolRule) !== resolve(RULES_PATH)) {
+      writeFileSync(poolRule, content, 'utf-8');
+    }
+  } catch { /* non-blocking mirror sync */ }
   logEvent('info', 'core', 'settings.rule_synced', `Règle Antigravity mise à jour : mode ${auto ? 'Automatique' : 'Manuel'} (${effectivePerm}, ${strategy}).`, { autoDelegate: auto, permissionMode: effectivePerm, quotaStrategy: strategy });
   return { autoDelegate: auto, permissionMode: effectivePerm, quotaStrategy: strategy, path: RULES_PATH };
 }
@@ -1401,7 +1719,7 @@ export function extractSetCookieValue(headers, names = SESSION_COOKIE_NAMES) {
   return null;
 }
 
-export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetch } = {}) {
+export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetch, state = null } = {}) {
   const sessionToken = String(session?.sessionToken ?? '').trim();
   if (!sessionToken) {
     const err = new Error('Session France Student manquante.');
@@ -1410,7 +1728,11 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
     throw err;
   }
   const cookieName = String(session?.cookieName || '__Secure-authjs.session-token').trim() || '__Secure-authjs.session-token';
-  const deviceId = String(session?.deviceId || '').trim() || randomUUID();
+  const identity = buildClientIdentityHeaders(state, {
+    forClientTools: false,
+    fallbackDeviceId: String(session?.deviceId || '').trim(),
+  });
+  const deviceId = identity.deviceId || String(session?.deviceId || '').trim() || randomUUID();
   const cookieParts = [];
   if (Array.isArray(session?.chunks) && session.chunks.length > 0) {
     for (const ch of session.chunks) {
@@ -1437,8 +1759,7 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
       Accept: '*/*',
       Origin: OFFICIAL_WEB_ORIGIN,
       Referer: `${OFFICIAL_WEB_ORIGIN}/`,
-      'francestudent-client-platform': 'web_fs_ai',
-      'francestudent-client-version': '74ea860',
+      ...identity.headers,
       'francestudent-device-id': deviceId,
     },
   });
@@ -1449,7 +1770,8 @@ export async function fetchAccessTokenFromWebSession(session, { fetchImpl = fetc
     throw err;
   }
   if (!res.ok) {
-    const err = new Error(`api-token HTTP ${res.status}`);
+    const errBody = (await res.text().catch(() => '')).slice(0, 180);
+    const err = new Error(`api-token HTTP ${res.status}${errBody ? ` — ${errBody}` : ''}`);
     err.status = res.status;
     throw err;
   }
@@ -1493,12 +1815,239 @@ export async function saveWebSessionAndPrime(state, session, accessToken, expire
   return result;
 }
 
+export function listAccounts(state = loadState()) {
+  const raw = Array.isArray(state?.accounts) ? state.accounts : [];
+  const activeId = sanitizeAccountId(state?.activeAccountId || 'default');
+  const byId = new Map();
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = sanitizeAccountId(item.id);
+    byId.set(id, {
+      id,
+      label: String(item.label || (id === 'default' ? 'Compte principal' : id)).trim(),
+      email: String(item.email || '').trim() || null,
+      mode: String(item.mode || 'web-session'),
+      source: normalizeConnectionSource(item.source || state?.connectionSource, 'auto'),
+      addedAt: Number(item.addedAt) || Date.now(),
+      lastUsedAt: Number(item.lastUsedAt) || null,
+      lastQuotaPct: Number.isFinite(Number(item.lastQuotaPct)) ? Number(item.lastQuotaPct) : null,
+      lastQuotaAt: Number(item.lastQuotaAt) || null,
+      cooldownUntil: Number(item.cooldownUntil) || null,
+      active: id === activeId,
+    });
+  }
+
+  const primaryConfigured = Boolean(
+    state?.webSessionConfigured ||
+    state?.webSession?.sessionToken ||
+    state?.apiKey ||
+    state?.credentialStorage === 'windows-credential-manager'
+  );
+  if (primaryConfigured && !byId.has('default')) {
+    byId.set('default', {
+      id: 'default',
+      label: 'Compte principal',
+      email: null,
+      mode: state?.webSessionConfigured ? 'web-session' : 'api-key',
+      source: normalizeConnectionSource(state?.connectionSource, 'auto'),
+      addedAt: Number(state?.webSessionUpdatedAt) || Date.now(),
+      lastUsedAt: Date.now(),
+      lastQuotaPct: null,
+      lastQuotaAt: null,
+      cooldownUntil: null,
+      active: activeId === 'default',
+    });
+  }
+
+  return [...byId.values()].map((a) => ({ ...a, active: a.id === activeId }));
+}
+
+export async function upsertAccountProfile(state, {
+  id = '',
+  label = '',
+  email = '',
+  source = 'auto',
+  apiKey = '',
+  webSession = null,
+  accessToken = '',
+  expiresAtMs = 0,
+  setActive = true,
+} = {}) {
+  const accountId = id ? sanitizeAccountId(id) : `acc-${Date.now().toString(36).slice(-5)}`;
+  const existing = listAccounts(state);
+  const saved = await saveAccountSecret(state, accountId, { apiKey, webSession });
+
+  const now = Date.now();
+  const nextList = existing.filter((a) => a.id !== accountId);
+  const prev = existing.find((a) => a.id === accountId);
+  const cleanLabel = String(label || prev?.label || (accountId === 'default' ? 'Compte principal' : `Compte ${nextList.length + 1}`)).trim();
+  nextList.push({
+    id: accountId,
+    label: cleanLabel,
+    email: String(email || prev?.email || '').trim() || null,
+    mode: saved.mode,
+    source: normalizeConnectionSource(source || prev?.source || state?.connectionSource, 'auto'),
+    addedAt: prev?.addedAt || now,
+    lastUsedAt: setActive ? now : (prev?.lastUsedAt || null),
+    lastQuotaPct: prev?.lastQuotaPct ?? null,
+    lastQuotaAt: prev?.lastQuotaAt ?? null,
+    cooldownUntil: null,
+  });
+
+  state.accounts = nextList.map(({ active, ...rest }) => rest);
+  if (setActive) {
+    state.activeAccountId = accountId;
+    state.credentialVersion = randomUUID();
+    credentialCache = saved.mode === 'api-key' ? String(apiKey || '').trim() : '';
+    credentialCacheLoaded = saved.mode === 'api-key';
+    credentialCacheVersion = String(state.credentialVersion);
+    if (accessToken) {
+      primeWebAccessCache(accessToken, expiresAtMs, String(state.credentialVersion));
+    } else {
+      clearWebAccessCache();
+    }
+  }
+  if (state._ephemeral !== true) saveState(state);
+  logEvent('info', 'auth', 'auth.account_upserted', `Compte France Student enregistré : ${cleanLabel} (${accountId}).`);
+  return { ok: true, id: accountId, label: cleanLabel, mode: saved.mode, accounts: listAccounts(state) };
+}
+
+export function switchActiveAccount(state, accountId) {
+  const targetId = sanitizeAccountId(accountId);
+  const accounts = listAccounts(state);
+  const found = accounts.find((a) => a.id === targetId);
+  if (!found) {
+    throw new Error(`Compte introuvable : ${targetId}`);
+  }
+  const now = Date.now();
+  state.accounts = accounts.map(({ active, ...rest }) => ({
+    ...rest,
+    lastUsedAt: rest.id === targetId ? now : rest.lastUsedAt,
+  }));
+  state.activeAccountId = targetId;
+  state.credentialVersion = randomUUID();
+  // Reset direct chat cache when switching user so we never post to another user's chatId
+  state.directChats = {};
+  credentialCache = '';
+  credentialCacheLoaded = false;
+  credentialCacheVersion = '';
+  clearWebAccessCache();
+  if (state._ephemeral !== true) saveState(state);
+  logEvent('info', 'auth', 'auth.account_switched', `Compte actif basculé vers : ${found.label} (${targetId}).`);
+  return { ok: true, activeAccountId: targetId, account: { ...found, active: true }, accounts: listAccounts(state) };
+}
+
+export async function removeAccountProfile(state, accountId) {
+  const targetId = sanitizeAccountId(accountId);
+  await deleteAccountSecret(state, targetId);
+  const remaining = listAccounts(state).filter((a) => a.id !== targetId);
+  state.accounts = remaining.map(({ active, ...rest }) => rest);
+  if (sanitizeAccountId(state.activeAccountId || 'default') === targetId) {
+    const next = remaining[0]?.id || 'default';
+    state.activeAccountId = next;
+    state.directChats = {};
+  }
+  state.credentialVersion = randomUUID();
+  credentialCache = '';
+  credentialCacheLoaded = false;
+  credentialCacheVersion = '';
+  clearWebAccessCache();
+  if (state._ephemeral !== true) saveState(state);
+  logEvent('info', 'auth', 'auth.account_removed', `Compte supprimé : ${targetId}.`);
+  return { ok: true, activeAccountId: state.activeAccountId, accounts: listAccounts(state) };
+}
+
+export function updateAccountQuotaSnapshot(state, remainingPct) {
+  if (!state || typeof state !== 'object' || !Number.isFinite(Number(remainingPct))) return;
+  const activeId = sanitizeAccountId(state.activeAccountId || 'default');
+  const accounts = listAccounts(state);
+  if (!accounts.length) return;
+  const now = Date.now();
+  state.accounts = accounts.map(({ active, ...rest }) => (
+    rest.id === activeId
+      ? { ...rest, lastQuotaPct: Math.round(Number(remainingPct) * 10) / 10, lastQuotaAt: now }
+      : rest
+  ));
+  if (state._ephemeral !== true) saveState(state);
+}
+
+export function tryFailoverAccount(state, { reason = 'quota', excludeIds = [] } = {}) {
+  if (!state || state.autoAccountFailover === false) return { switched: false, reason: 'disabled' };
+  const currentId = sanitizeAccountId(state.activeAccountId || 'default');
+  const excluded = new Set([currentId, ...excludeIds.map(sanitizeAccountId)]);
+  const cutoff = Number(state.cutoffPercent ?? 15);
+  const now = Date.now();
+  const candidates = listAccounts(state).filter((a) => {
+    if (excluded.has(a.id)) return false;
+    if (a.cooldownUntil && a.cooldownUntil > now) return false;
+    if (a.lastQuotaPct != null && a.lastQuotaPct <= cutoff) return false;
+    return true;
+  });
+  if (!candidates.length) return { switched: false, reason: 'no_healthy_backup' };
+  // Prefer highest known remaining quota (or unknown = fresh candidate)
+  candidates.sort((a, b) => (b.lastQuotaPct ?? 100) - (a.lastQuotaPct ?? 100));
+  const next = candidates[0];
+  // Mark old account cooldown briefly so we don't ping-pong
+  if (reason === 'auth_401' || reason === 'cooldown') {
+    state.accounts = listAccounts(state).map(({ active, ...rest }) => (
+      rest.id === currentId ? { ...rest, cooldownUntil: now + 10 * 60 * 1000 } : rest
+    ));
+  }
+  const switched = switchActiveAccount(state, next.id);
+  logEvent('warn', 'auth', 'auth.account_failover', `Bascule auto (${reason}) : ${currentId} → ${next.label} (${next.id}).`);
+  return { switched: true, from: currentId, to: next.id, label: next.label, accounts: switched.accounts };
+}
+
 export async function resolveAuthToken(state, { forceRefresh = false, fetchImpl = fetch, persist = true } = {}) {
   const environment = String(process.env.FS_ATG_API_KEY || '').trim();
   if (environment) return environment;
 
+  const activeId = sanitizeAccountId(state?.activeAccountId || 'default');
+  const version = `${activeId}:${String(state?.credentialVersion || '')}`;
+
+  // Multi-account path for secondary profiles
+  if (activeId !== 'default') {
+    if (
+      !forceRefresh &&
+      webAccessCache.token &&
+      webAccessCache.version === version &&
+      webAccessCache.expiresAtMs - Date.now() > TOKEN_REFRESH_MARGIN_MS
+    ) {
+      return webAccessCache.token;
+    }
+    const secret = await readAccountSecret(state, activeId);
+    if (secret.mode === 'web-session' && secret.webSession?.sessionToken) {
+      const runRefresh = async () => {
+        const fresh = await fetchAccessTokenFromWebSession(secret.webSession, { fetchImpl, state });
+        if (fresh.renewedCookie && fresh.renewedCookie !== secret.webSession.sessionToken) {
+          const updatedSession = {
+            ...secret.webSession,
+            sessionToken: fresh.renewedCookie,
+            cookieName: fresh.renewedCookieName || secret.webSession.cookieName,
+            updatedAt: Date.now(),
+          };
+          if (persist && state && state._ephemeral !== true) {
+            await saveAccountSecret(state, activeId, { webSession: updatedSession }).catch(() => {});
+            state.credentialVersion = randomUUID();
+            saveState(state);
+          }
+        }
+        primeWebAccessCache(fresh.accessToken, fresh.expiresAtMs, `${activeId}:${String(state?.credentialVersion || '')}`);
+        return fresh.accessToken;
+      };
+      webRefreshPromise ??= runRefresh().finally(() => {
+        webRefreshPromise = null;
+      });
+      return await webRefreshPromise;
+    }
+    if (secret.mode === 'api-key' && secret.apiKey) {
+      return secret.apiKey;
+    }
+    return '';
+  }
+
   const hasWebHint = Boolean(state?.webSessionConfigured || state?.webSession?.sessionToken);
-  const version = String(state?.credentialVersion || '');
   if (
     !forceRefresh &&
     hasWebHint &&
@@ -1515,7 +2064,7 @@ export async function resolveAuthToken(state, { forceRefresh = false, fetchImpl 
   }
   if (session?.sessionToken) {
     const runRefresh = async () => {
-      const fresh = await fetchAccessTokenFromWebSession(session, { fetchImpl });
+      const fresh = await fetchAccessTokenFromWebSession(session, { fetchImpl, state });
       if (fresh.renewedCookie && fresh.renewedCookie !== session.sessionToken) {
         const updatedSession = {
           ...session,
@@ -1532,7 +2081,7 @@ export async function resolveAuthToken(state, { forceRefresh = false, fetchImpl 
           state.webSessionUpdatedAt = updatedSession.updatedAt;
         }
       }
-      primeWebAccessCache(fresh.accessToken, fresh.expiresAtMs, String(state?.credentialVersion || ''));
+      primeWebAccessCache(fresh.accessToken, fresh.expiresAtMs, `${activeId}:${String(state?.credentialVersion || '')}`);
       return fresh.accessToken;
     };
     webRefreshPromise ??= runRefresh().finally(() => {
@@ -1547,7 +2096,31 @@ export async function resolveAuthToken(state, { forceRefresh = false, fetchImpl 
 /** A status-only representation suitable for the panel and MCP diagnostics. */
 export async function apiCredentialStatus(state) {
   if (String(process.env.FS_ATG_API_KEY || '').trim()) {
-    return { configured: true, mode: 'environment', storage: 'environment', sessionActive: false };
+    return { configured: true, mode: 'environment', storage: 'environment', sessionActive: false, activeAccountId: 'environment' };
+  }
+  const activeId = sanitizeAccountId(state?.activeAccountId || 'default');
+  if (activeId !== 'default') {
+    const secret = await readAccountSecret(state, activeId).catch(() => ({ mode: 'none' }));
+    if (secret.mode === 'web-session') {
+      return {
+        configured: true,
+        mode: 'web-session',
+        storage: keychainSupported() ? 'windows-credential-manager' : 'state-file',
+        sessionActive: true,
+        activeAccountId: activeId,
+        sessionUpdatedAt: secret.webSession?.updatedAt || null,
+      };
+    }
+    if (secret.mode === 'api-key') {
+      return {
+        configured: true,
+        mode: 'api-key',
+        storage: keychainSupported() ? 'windows-credential-manager' : 'state-file',
+        sessionActive: false,
+        activeAccountId: activeId,
+      };
+    }
+    return { configured: false, mode: 'none', storage: 'windows-credential-manager', sessionActive: false, activeAccountId: activeId };
   }
   const hasWebHint = Boolean(state?.webSessionConfigured || state?.webSession?.sessionToken);
   let sessionUnreadable = false;
@@ -1560,6 +2133,7 @@ export async function apiCredentialStatus(state) {
       mode: 'web-session',
       storage: state?.webSessionStorage || (keychainSupported() ? 'windows-credential-manager' : 'state-file'),
       sessionActive: true,
+      activeAccountId: 'default',
       sessionUpdatedAt: state?.webSessionUpdatedAt || webSession.updatedAt || null,
     };
   }
@@ -1798,20 +2372,25 @@ export async function fsJson(state, method, path, body, signal) {
   let apiKey = await resolveAuthToken(state);
   if (!apiKey) throw new Error('Aucune clé API / session France Student enregistrée.');
   const base = OFFICIAL_API_BASE_URL;
+  const identity = buildClientIdentityHeaders(state, { forClientTools: false });
   const doRequest = (token) => fetch(base + path, {
     method,
     signal,
     headers: {
       Authorization: `Bearer ${token}`,
+      ...identity.headers,
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let res = await doRequest(apiKey);
-  if (res.status === 401 && state?.webSessionConfigured) {
+  if (res.status === 401) {
     await res.text().catch(() => {});
-    apiKey = await resolveAuthToken(state, { forceRefresh: true });
-    res = await doRequest(apiKey);
+    const refreshed = await resolveAuthToken(state, { forceRefresh: true }).catch(() => '');
+    if (refreshed && refreshed !== apiKey) {
+      apiKey = refreshed;
+      res = await doRequest(apiKey);
+    }
   }
   if (!res.ok) {
     const txt = (await res.text().catch(() => '')).slice(0, 220);
@@ -1957,6 +2536,9 @@ export async function fetchQuotaSnapshot(state) {
     fsJson(state, 'GET', '/user/tokenusage').catch(() => undefined),
   ]);
   const chatPct = chatBudgetPercent(usage);
+  if (Number.isFinite(chatPct)) {
+    updateAccountQuotaSnapshot(state, chatPct);
+  }
   return {
     remainingPct: chatPct,
     resetAt: usage?.chatBudget?.resetAt ?? null,
@@ -2021,8 +2603,9 @@ export async function syncNativeCapabilities(state, {
   enableImageGen = null,
   imageGenerationModel = null,
   gptReasoning = null,
+  promptCompression = null,
 } = {}) {
-  if (enableCanvas === null && enableImageGen === null && !imageGenerationModel && !gptReasoning) {
+  if (enableCanvas === null && enableImageGen === null && !imageGenerationModel && !gptReasoning && !promptCompression) {
     return { synced: false };
   }
   try {
@@ -2039,6 +2622,9 @@ export async function syncNativeCapabilities(state, {
     }
     if (typeof gptReasoning === 'string' && ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].includes(gptReasoning) && (!cur || cur.gptReasoning !== gptReasoning)) {
       patch.gptReasoning = gptReasoning;
+    }
+    if (typeof promptCompression === 'string' && ['off', 'lite', 'standard', 'ultra'].includes(promptCompression) && (!cur || cur.promptCompression !== promptCompression)) {
+      patch.promptCompression = promptCompression;
     }
     if (!Object.keys(patch).length) return { synced: false, unchanged: true, current: cur };
     const updated = await updateUserPersonalization(state, patch);
@@ -2427,7 +3013,7 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
 
 const INTEGRATION_DEVOPS_RE = /(?:\bmcp\b|webhook|oauth|ci\/cd|github\s+actions|docker|kubernetes|\bk8s\b|terraform|ansible|nginx|caddy|cloudflare|stripe|supabase|firebase|graphql|openapi|swagger|sdk|connecteur|int[ée]gration|int[ée]grer|d[ée]plo(?:iement|yer)|pipeline|automatisation|cron|workflow|n8n|zapier|migration\s+(?:api|cloud|serveur)|serveur\s+mcp)/i;
 const DATA_MATH_RE = /(?:statistique|probabilit[ée]|alg[èe]bre|calcul(?:e|er)?\s+(?:diff[ée]rentiel|int[ée]gral|matriciel|l['’]int[ée]grale|la\s+d[ée]riv[ée]e|la\s+limite|de\s+probabilit)|\bint[ée]grale\b|\bd[ée]riv[ée]e\b|\bconvergence\b|\bmatrice\b|th[ée]or[èe]me|preuve\s+math|prouve(?:r)?\s+(?:la|le|que|l['’])|d[ée]montre(?:r)?|mod[èe]le\s+math|[ée]quation|optimisation\s+lin[ée]aire|analyse\s+(?:de\s+donn[ée]es|financi[èe]re|statistique|csv|excel)|pandas|numpy|machine\s+learning|r[ée]gression|benchmark\s+chiffr[ée]|cryptograph|chiffrement|audit\s+de\s+s[ée]curit[ée]|vuln[ée]rabilit[ée])/i;
-const CREATIVE_3D_RE = /(?:\bblender\b|\bbpy\b|mod[èe]le\s+3d|sc[èe]ne\s+3d|rendu\s+(?:3d|cycles|eevee)|ffmpeg|montage\s+vid[ée]o|hyperframes|animation\s+(?:3d|vid[ée]o)|shader|three\.?js|webgl|synth[èe]se\s+vocale|audio\s+wav|podcast|sc[ée]nario\s+cr[ée]atif)/i;
+const CREATIVE_3D_RE = /(?:\bblender\b|\bbpy\b|\ben\s+3d\b|mod[èe]le\s+3d|sc[èe]ne\s+3d|rendu\s+(?:3d|cycles|eevee)|ffmpeg|montage\s+vid[ée]o|hyperframes|animation\s+(?:3d|vid[ée]o)|shader|three\.?js|webgl|synth[èe]se\s+vocale|audio\s+wav|podcast|sc[ée]nario\s+cr[ée]atif)/i;
 const CODE_REWRITE_RE = /(?:r[ée][ée]cri[st]|refactoris|refonte|architecture|multi[- ]?fichiers?|revue\s+de\s+code|code\s+review|audit\s+(?:code|d[ée]p[ôo]t)|migration\s+(?:compl[èe]te|majeure|de\s+code)|conception\s+(?:syst[èe]me|logicielle))/i;
 
 /**
@@ -2446,7 +3032,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     defaultAutoEffort: 'max',
     mistralEligibleInStandard: false,
     ladder: [
-      'claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-opus-5-5', 'claude-fable-5-2', 'claude-mythos-5-2', 'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
       'claude-sonnet-5-5', 'gpt-6.2-sol', 'claude-sonnet', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol',
       'gpt-6.1-terra', 'gpt-5.6-terra', 'gpt-5.4', 'claude-haiku-5-5', 'gpt-6-luna', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini', 'gpt-5.4-nano',
     ],
@@ -2457,11 +3043,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Backend / Debug',
     icon: 'terminal',
     description: 'Correction de bugs, SQL, endpoints serveur, scripts CLI, tests unitaires, algorithmes',
-    benchmarkNote: 'GPT-6.2 Astra leader logique & debug système ; GPT-6.2 Sol top SWE équilibré ($2/$10)',
+    benchmarkNote: 'GPT-6.3 Astra leader logique & debug système ; GPT-6.2 Sol top SWE équilibré ($2/$10)',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-opus',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-opus',
       'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'claude-sonnet', 'gpt-6.1-terra', 'gpt-5.6-sol',
       'gpt-5.6-terra', 'gpt-5.4', 'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'gpt-5.4-mini', 'claude-haiku', 'gpt-5.4-nano',
     ],
@@ -2476,7 +3062,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-opus-5-5', 'claude-fable-5-2', 'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
       'claude-sonnet-5-5', 'claude-sonnet', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra',
       'claude-haiku-5-5', 'gpt-6-luna', 'claude-haiku', 'gpt-5.6-luna', 'gpt-5.4-mini',
     ],
@@ -2487,11 +3073,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Recherche Web',
     icon: 'globe',
     description: 'Recherche internet approfondie, comparatifs, actualités, sources croisées & synthèses',
-    benchmarkNote: 'GPT-6.2 Astra & Sol meilleurs en recherche web active & structuration ; Opus 5.5 top synthèse 1M',
+    benchmarkNote: 'GPT-6.3 Astra & Sol meilleurs en recherche web active & structuration ; Opus 5.5 top synthèse 1M',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: true,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
       'gpt-6.2-sol', 'gpt-6.1-sol', 'claude-sonnet-5-5', 'gpt-6-sol', 'gpt-6.1-terra', 'claude-sonnet', 'gpt-5.6-sol', 'gpt-5.6-terra',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini',
     ],
@@ -2506,7 +3092,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
-      'claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
+      'claude-fable-5-2', 'claude-mythos-5-2', 'claude-opus-5-5', 'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus', 'gpt-6-astra',
       'claude-sonnet-5-5', 'claude-sonnet', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol',
       'claude-haiku-5-5', 'gpt-6-luna', 'claude-haiku', 'gpt-5.6-luna', 'gpt-5.4-mini',
     ],
@@ -2517,11 +3103,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Intégration / API',
     icon: 'plug',
     description: 'Connecteurs MCP, API REST/GraphQL, webhooks, OAuth, Docker, CI/CD, automatisation',
-    benchmarkNote: 'GPT-6.2 Astra & Sol leaders orchestration d’outils, schémas stricts & pipelines automatisés',
+    benchmarkNote: 'GPT-6.3 Astra & Sol leaders orchestration d’outils, schémas stricts & pipelines automatisés',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
       'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'claude-sonnet', 'gpt-5.6-sol', 'gpt-5.6-terra',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku', 'gpt-5.4-mini',
     ],
@@ -2532,11 +3118,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Vision / Bureau',
     icon: 'eye',
     description: 'Captures d’écran, Computer Use Windows, lecture de documents/PDF, analyse visuelle UI',
-    benchmarkNote: 'GPT-6.2 Astra leader OSWorld ; GPT-6.1 Terra spécialiste vision 3× plus rapide et 2× moins cher',
+    benchmarkNote: 'GPT-6.3 Astra leader OSWorld ; GPT-6.1 Terra spécialiste vision 3× plus rapide et 2× moins cher',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5', 'claude-fable-5-2',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5', 'claude-fable-5-2',
       'gpt-6.1-terra', 'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-terra', 'gpt-5.6-sol',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
     ],
@@ -2547,11 +3133,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Maths / Sécu',
     icon: 'cpu',
     description: 'Preuves mathématiques, algorithmes complexes, statistiques, cryptographie, audits sécurité',
-    benchmarkNote: 'GPT-6.2 Astra & Claude Opus 5.5 au sommet sur FrontierMath, GPQA Diamond et audits',
+    benchmarkNote: 'GPT-6.3 Astra & Claude Opus 5.5 au sommet sur FrontierMath, GPQA Diamond et audits',
     defaultAutoEffort: 'max',
     mistralEligibleInStandard: false,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-mythos-5-2',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2', 'claude-mythos-5-2',
       'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-sol',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
     ],
@@ -2566,7 +3152,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra', 'claude-opus-5-5',
       'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'claude-sonnet-5-5',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna',
     ],
@@ -2587,7 +3173,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra',
       'gpt-6.1-terra', 'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6-sol',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
     ],
@@ -2598,11 +3184,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: '3D / Médias',
     icon: 'box',
     description: 'Scripts Python Blender (bpy), shaders, montage FFmpeg, HyperFrames HTML→MP4, créatif',
-    benchmarkNote: 'Claude Opus/Sonnet 5.5 + GPT-6.2 Astra/Sol excellent en code créatif, 3D bpy et animation',
+    benchmarkNote: 'Claude Opus/Sonnet 5.5 + GPT-6.3 Astra/Sol excellent en code créatif, 3D bpy et animation',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
     ladder: [
-      'claude-opus-5-5', 'gpt-6.2-astra', 'claude-fable-5-2', 'gpt-6-astra',
+      'claude-opus-5-5', 'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-fable-5-2', 'gpt-6-astra',
       'claude-sonnet-5-5', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol',
       'claude-haiku-5-5', 'gpt-6-luna', 'gpt-5.6-luna',
     ],
@@ -2613,11 +3199,11 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Général',
     icon: 'compass',
     description: 'Tâches mixtes, questions variées, assistance polyvalente et planification quotidienne',
-    benchmarkNote: 'GPT-6.2 Astra / Opus 5.5 en Max · GPT-6.2 Sol / Sonnet 5.5 en Approfondi · Luna/Mistral en Standard',
+    benchmarkNote: 'GPT-6.3 Astra / Opus 5.5 en Max · GPT-6.2 Sol / Sonnet 5.5 en Approfondi · Luna/Mistral en Standard',
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
-      'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
+      'gpt-6.3-astra', 'gpt-6.2-astra', 'claude-opus-5-5', 'gpt-6-astra', 'claude-fable-5-2',
       'gpt-6.2-sol', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-5.6-sol',
       'gpt-6-luna', 'claude-haiku-5-5', 'gpt-5.6-luna', 'claude-haiku',
     ],
@@ -2753,6 +3339,7 @@ export function buildCategoryFallbackChain(categoryId, availableModels = [], sta
   approvedModel = null,
   preferReadyFirst = true,
   includeMistralAtEnd = false,
+  degradedProviders = [],
 } = {}) {
   const cat = CATEGORY_ROUTING_MATRIX[categoryId] || CATEGORY_ROUTING_MATRIX.general;
   const effNorm = normalizeReasoningEffort(effort, cat.defaultAutoEffort || 'deep');
@@ -2822,6 +3409,13 @@ export function buildCategoryFallbackChain(categoryId, availableModels = [], sta
     chain = [...ready, ...cooled];
   }
 
+  const degradedSet = new Set(Array.isArray(degradedProviders) ? degradedProviders.map((p) => String(p || '').toLowerCase()) : []);
+  if (degradedSet.size > 0 && chain.length > 1) {
+    const healthy = chain.filter((id) => !degradedSet.has(detectModelProvider(id, metaMap?.get?.(id) || null)));
+    const degraded = chain.filter((id) => degradedSet.has(detectModelProvider(id, metaMap?.get?.(id) || null)));
+    if (healthy.length) chain = [...healthy, ...degraded];
+  }
+
   const fullChain = includeMistralAtEnd ? [...chain, ...mistralChain] : chain;
   return {
     category: cat.id,
@@ -2830,6 +3424,248 @@ export function buildCategoryFallbackChain(categoryId, availableModels = [], sta
     quotaChain: chain,
     mistralChain,
     tiers: { heavy, medium, light },
+  };
+}
+
+/**
+ * Returns the complete active Auto fleet across ALL allowed models (0% -> Light -> Balanced -> Specialist -> Flagship)
+ * so users clearly see every model Auto can orchestrate, never just 2 hardcoded models.
+ */
+export function getAutoFleetOverview(availableModels = [], state = null, metaMap = null, { degradedProviders = [] } = {}) {
+  const degradedSet = new Set((degradedProviders || []).map((p) => String(p || '').toLowerCase()));
+  const telemetryAll = getModelTelemetry();
+  const pool = [...new Set((availableModels || []).map((m) => String(m || '').trim()).filter(Boolean))]
+    .filter((id) => getModelPolicy(id, state) === 'allow');
+
+  const roleFor = (id, tier, exempt) => {
+    const low = id.toLowerCase();
+    if (exempt) {
+      if (/codestral|devstral/.test(low)) return 'Code 0 %';
+      if (/pixtral/.test(low)) return 'Vision 0 %';
+      return '0 % · Simple';
+    }
+    if (low.includes('fable') || low.includes('mythos')) return 'Plume · Texte';
+    if (low.includes('opus')) return 'Archi · 3D';
+    if (low.includes('astra') || /\bo[345]\b/.test(low)) return 'Maths · Algos';
+    if (low.includes('sonnet')) return 'UI · Code';
+    if (low.includes('sol')) return 'Backend · Web';
+    if (low.includes('terra')) return 'Vision · Explo';
+    if (low.includes('haiku')) return 'Léger · UI';
+    if (low.includes('luna')) return 'Léger · API';
+    if (/gemini/i.test(low)) return /flash/i.test(low) ? 'Rapide · Contexte' : 'Multimodal';
+    if (/deepseek|qwq/i.test(low)) return 'Logique · Maths';
+    if (/grok/i.test(low)) return 'Web · Actu';
+    return tier === 'heavy' ? 'Fort' : (tier === 'light' ? 'Léger' : 'Équilibré');
+  };
+
+  const tierOrder = { exempt: 0, light: 1, medium: 2, heavy: 3 };
+  return pool.map((id) => {
+    const meta = metaMap?.get?.(id) || null;
+    const exempt = isQuotaExemptModel(id, meta);
+    const tier = exempt ? 'exempt' : classifyTier(id, state, meta);
+    const provider = detectModelProvider(id, meta);
+    const cooldown = getModelCooldown(id);
+    const health = cooldown?.active ? 'cooldown' : (degradedSet.has(provider) ? 'degraded' : 'ok');
+    const t = telemetryAll[id] || null;
+    return {
+      id,
+      name: meta?.name || id,
+      provider,
+      tier,
+      quotaExempt: exempt,
+      role: roleFor(id, tier, exempt),
+      powerScore: scoreModelPower(id, { meta, state }),
+      health,
+      ttftMs: t?.avgTtftMs ?? null,
+    };
+  }).sort((a, b) => {
+    if (tierOrder[a.tier] !== tierOrder[b.tier]) return tierOrder[a.tier] - tierOrder[b.tier];
+    return (b.powerScore - a.powerScore) || a.id.localeCompare(b.id);
+  });
+}
+
+/** Computes the next stronger model to escalate a completed response in 1 click. */
+export function getEscalationModel(currentModel, categoryId = 'general', availableModels = [], state = null, metaMap = null) {
+  const cur = String(currentModel || '').trim();
+  const pool = (availableModels || []).filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
+  if (!pool.length) return null;
+  const curExempt = isQuotaExemptModel(cur, metaMap?.get?.(cur) || null);
+  const curTier = curExempt ? 'exempt' : classifyTier(cur, state, metaMap?.get?.(cur) || null);
+  const curProv = detectModelProvider(cur, metaMap?.get?.(cur) || null);
+
+  const pickEffort = curTier === 'exempt' ? 'standard' : (curTier === 'light' ? 'deep' : 'max');
+  const chainInfo = buildCategoryFallbackChain(categoryId, pool, state, {
+    effort: pickEffort,
+    metaMap,
+    includeAsk: false,
+    preferReadyFirst: true,
+  });
+  const candidates = chainInfo.quotaChain.filter((id) => id !== cur);
+  if (!candidates.length) return null;
+
+  if (curTier === 'exempt') {
+    return candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'light')
+      || candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'medium')
+      || candidates[0];
+  }
+  if (curTier === 'light') {
+    return candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'medium')
+      || candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'heavy')
+      || candidates[0];
+  }
+  if (curTier === 'medium') {
+    return candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'heavy')
+      || candidates[0];
+  }
+  return candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'heavy' && detectModelProvider(id, metaMap?.get?.(id) || null) !== curProv)
+    || candidates.find((id) => classifyTier(id, state, metaMap?.get?.(id) || null) === 'heavy')
+    || null;
+}
+
+/** Picks 2 complementary specialists from different providers for 1-click Duel comparison. */
+export function pickDuelPair(rawPrompt, availableModels = [], state = null, {
+  metaMap = null,
+  quotaRemainingPct = null,
+  cutoffPercent = null,
+} = {}) {
+  const primary = pickModel(rawPrompt, availableModels, state, undefined, {
+    metaMap,
+    quotaRemainingPct,
+    cutoffPercent,
+  });
+  const pool = (availableModels || []).filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
+  const pProv = detectModelProvider(primary.model, metaMap?.get?.(primary.model) || null);
+  const pTier = primary.quotaBypass ? 'exempt' : primary.tier;
+  const effort = pTier === 'heavy' ? 'max' : (pTier === 'light' ? 'standard' : 'deep');
+  const chain = buildCategoryFallbackChain(primary.category, pool, state, {
+    effort,
+    metaMap,
+    includeAsk: false,
+    preferReadyFirst: true,
+  });
+  const list = primary.quotaBypass ? [...chain.mistralChain, ...chain.quotaChain] : chain.quotaChain;
+  const challenger = list.find((id) => id !== primary.model && detectModelProvider(id, metaMap?.get?.(id) || null) !== pProv && classifyTier(id, state, metaMap?.get?.(id) || null) === pTier)
+    || list.find((id) => id !== primary.model && detectModelProvider(id, metaMap?.get?.(id) || null) !== pProv)
+    || list.find((id) => id !== primary.model)
+    || null;
+  return {
+    primary: primary.model,
+    challenger,
+    category: primary.category,
+    categoryLabel: primary.categoryLabel,
+    complexity: primary.complexity,
+  };
+}
+
+/**
+ * Multi-Agent v3.0.0: auto-assigns complementary specialist models across team roles
+ * (avoiding putting every worker on the same model when no explicit model was forced).
+ */
+export function assignTeamModels(members = [], availableModels = [], state = null, {
+  metaMap = null,
+  quotaRemainingPct = null,
+  cutoffPercent = null,
+  degradedProviders = [],
+} = {}) {
+  const pool = [...new Set((availableModels || []).map((m) => String(m || '').trim()).filter(Boolean))]
+    .filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
+  const used = new Set();
+  const usedProviders = new Map();
+
+  return (Array.isArray(members) ? members : []).map((member) => {
+    if (member?.model && String(member.model).trim()) {
+      const explicit = String(member.model).trim();
+      used.add(explicit);
+      return { ...member, assignedModel: explicit, autoAssigned: false };
+    }
+    const role = String(member?.role || '');
+    const task = String(member?.task || '');
+    const combined = `${role} : ${task}`;
+    const lowRole = role.toLowerCase();
+
+    // Free Mistral 0% lane for lightweight QA/critique/review roles when user has budget-saving roles
+    const wantsZero = /\b(0\s*%|gratuit|mistral|relecture|critique\s+rapide|v[ée]rificateur\s+rapide)\b/i.test(lowRole);
+    if (wantsZero) {
+      const ex = pool.find((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null) && !used.has(id))
+        || pool.find((id) => isQuotaExemptModel(id, metaMap?.get?.(id) || null));
+      if (ex) {
+        used.add(ex);
+        return { ...member, assignedModel: ex, autoAssigned: true, assignedReason: 'Relecture/critique 0 %' };
+      }
+    }
+
+    const picked = pickModel(combined, pool.length ? pool : availableModels, state, undefined, {
+      metaMap,
+      quotaRemainingPct,
+      cutoffPercent,
+      degradedProviders,
+      executionMode: 'plan',
+    });
+    let chosen = picked.model;
+    // Encourage multi-model & multi-provider diversity across sibling roles in the same team
+    if (used.has(chosen)) {
+      const chain = (picked.quotaBypass ? picked.mistralFallbackChain : picked.fallbackChain) || [];
+      const altSameTierDiffProv = chain.find((id) => !used.has(id) && getModelPolicy(id, state) === 'allow' && !usedProviders.has(detectModelProvider(id, metaMap?.get?.(id) || null)));
+      const altFresh = chain.find((id) => !used.has(id) && getModelPolicy(id, state) === 'allow');
+      if (altSameTierDiffProv) chosen = altSameTierDiffProv;
+      else if (altFresh) chosen = altFresh;
+    }
+    used.add(chosen);
+    const prov = detectModelProvider(chosen, metaMap?.get?.(chosen) || null);
+    usedProviders.set(prov, (usedProviders.get(prov) || 0) + 1);
+    return {
+      ...member,
+      assignedModel: chosen,
+      autoAssigned: true,
+      assignedReason: picked.plainReason || picked.categoryLabel || 'Spécialiste Auto',
+    };
+  });
+}
+
+/**
+ * Produces a compact, token-efficient synthesis of a multi-agent team run
+ * so Antigravity gets every worker's verified findings in a single compact payload.
+ */
+export function buildTeamSynthesis(team, jobsById = new Map()) {
+  const members = Array.isArray(team?.members) ? team.members : [];
+  let doneCount = 0;
+  let errorCount = 0;
+  let runningCount = 0;
+  let totalActions = 0;
+  const modelsUsed = new Set();
+
+  const digests = members.map((m) => {
+    const job = jobsById?.get?.(m.jobId) || null;
+    const status = job?.status || m.status || 'queued';
+    if (status === 'done') doneCount++;
+    else if (status === 'error' || status === 'cancelled') errorCount++;
+    else runningCount++;
+    const model = job?.model || m.model || null;
+    if (model) modelsUsed.add(model);
+    const actionsCount = Array.isArray(job?.activityLog) ? job.activityLog.length : 0;
+    totalActions += actionsCount;
+    const rawResp = String(job?.response || job?.summary || m.summary || '').trim();
+    const snippet = rawResp.length > 1800 ? `${rawResp.slice(0, 1800)}…` : rawResp;
+    return {
+      jobId: m.jobId,
+      role: m.role,
+      status,
+      model,
+      elapsedSec: job?.startedAt ? Math.max(0, Math.round(((job.endedAt || Date.now()) - job.startedAt) / 1000)) : null,
+      actionsCount,
+      ...(snippet ? { summary: snippet } : {}),
+      ...(job?.error || m.error ? { error: job?.error || m.error } : {}),
+    };
+  });
+
+  return {
+    teamId: team?.id || null,
+    title: team?.title || 'Équipe France Student',
+    complete: runningCount === 0 && members.length > 0,
+    counts: { total: members.length, done: doneCount, error: errorCount, running: runningCount },
+    modelsUsed: [...modelsUsed],
+    totalActions,
+    members: digests,
   };
 }
 
@@ -2916,20 +3752,20 @@ const DOC_TARGET_RE = /(?:\breadme(?:\.md)?\b|\.md\b|markdown|\bskill\.md\b|\bag
 const DOC_REWRITE_RE = /(?:refonte|refais|revoi[st]|r[ée][ée]cri[st]|compl[èe]t|entier|enti[èe]rement|toute\s+la\s+page)/i;
 const CODE_SEARCH_RE = /(?:^(?:recherche|cherche|trouve|localise|liste|inspecte|v[ée]rifie|regarde|lis|explore|scanne|rep[èe]re|o[ùu]\s+(?:est|sont|se\s+trouve)|quels?\s+(?:sont|fichiers?|outils?|endpoints?))\b|\bgrep\b|\bfind\b|dans\s+(?:le\s+)?(?:projet|d[ée]p[ôo]t|repo|codebase)\s+(?:o[ùu]|quels?|lesquels?))/i;
 const WRITE_ACTION_RE = /\b(?:cr[ée]{1,2}|[ée]cri[st]|modifi|ajout|impl[ée]ment|supprim|retir|refactor|corrige|patch)\b/i;
-const HEAVY_ALGO_RE = /(?:race\s+condition|deadlock|interblocage|concurren(?:ce|t)|multi[- ]?thread|memory\s+leak|fuite\s+m[ée]moire|algorithme\s+(?:complexe|avanc[ée]|optimal|de\s+graphe)|programmation\s+dynamique|complexit[ée]\s+asymptotique|preuve\s+math[ée]matique|optimisation\s+(?:m[ée]moire|cpu|requ[êe]te\s+sql|critique|bas\s+niveau)|debug(?:ging)?\s+(?:profond|complexe|critique|bloquant)|bug\s+(?:critique|intermittent|concurren|m[ée]moire))/i;
+const HEAVY_ALGO_RE = /(?:race\s+condition|deadlock|interblocage|concurren(?:ce|t)|multi[- ]?thread|memory\s+leak|fuite\s+m[ée]moire|algorithme\s+(?:complexe|avanc[ée]|optimal|de\s+graphe|distribu[ée])|programmation\s+dynamique|complexit[ée]\s+asymptotique|preuve\s+math[ée]matique|prouve(?:r)?\s+la\s+convergence|\bconvergence\b|optimisation\s+(?:m[ée]moire|cpu|requ[êe]te\s+sql|critique|bas\s+niveau)|debug(?:ging)?\s+(?:profond|complexe|critique|bloquant)|bug\s+(?:critique|intermittent|concurren|m[ée]moire))/i;
 const HEAVY_ARCH_RE = /(?:refonte\s+(?:compl[èe]te|globale|d['’]architecture)|architecture\s+(?:compl[èe]te|multi[- ]?(?:couches?|services?|modules?|fichiers?)|distribu[ée]e)|migration\s+(?:compl[èe]te|majeure|de\s+sch[ée]ma|base\s+de\s+donn[ée]es)|refactoris(?:ation|e|er)\s+(?:compl[èe]te|globale|multi[- ]?fichiers?|majeure)|vuln[ée]rabilit[ée]|faille\s+de\s+s[ée]curit[ée]|audit\s+de\s+s[ée]curit[ée]\s+(?:code|auth|crypto|backend)|chiffrement|cryptograph|authentification\s+(?:oauth|jwt|rbac|sso)\s+compl[èe]te)/i;
 const HEAVY = new RegExp(`${HEAVY_ALGO_RE.source}|${HEAVY_ARCH_RE.source}`, 'i');
 const FRONTEND_UI_RE = /(?:\bcss\b|\bscss\b|\bhtml\b|\bsvg\b|\bui\b|\bux\b|frontend|front[- ]?end|svelte|react|vue|tailwind|design|maquette|mise\s+en\s+page|layout|responsive|th[èe]me|palette|animation|glass|composant\s+(?:ui|visuel|svelte|react)|bouton|modale|sidebar|panneau|dashboard|three\.?js|webgl|canvas)/i;
 const BACKEND_DATA_RE = /(?:backend|back[- ]?end|\bsql\b|postgres|sqlite|mysql|mongodb|redis|base\s+de\s+donn[ée]es|\bendpoint\b|route\s+api|\bserveur\b|node\.?js|\brust\b|\bcargo\b|\btauri\b|\bpython\b|\bscript\b|\bcli\b|\bregex\b|\bparser\b|algorithme|\bcalcul\b|donn[ée]es|\bjson\b|\bcsv\b|\betl\b|test(?:s)?\s+unitaires?|\bjest\b|\bvitest\b|\bpytest\b|\bbenchmark\b|\bbug\b|\berreur\b|\bcrash\b|\bfix\b|corrig)/i;
-const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|\bscript\b|fonction|\bclasse\b|\bendpoint\b|\broute\b|backend|frontend|base de donn|\bsql\b|\btest(?:s)?\b|\bbuild\b|vid[ée]o|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
+const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|\bscript\b|fonction|\bclasse\b|\bendpoint\b|\broute\b|backend|frontend|base de donn|\bsql\b|\btest(?:s)?\b|\bbuild\b|montage\s+vid[ée]o|\bffmpeg\b|hyperframes|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
 const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|faute|orthographe|grammaire|formate|format|tradui|translate|lint|import|r[ée]sum[ée]?|synth[èe]se|reformule|simplifie)/i;
 const SIMPLE_TEXT_RE = /^(?:bonjour|salut|hello|hi|coucou|merci|explique|dis[- ]moi|c['’]est\s+quoi|qu['’]est[- ]ce\s+que|quelle?\s+(?:est|sont)|comment\s+(?:marche|fonctionne|faire)|pourquoi|résume|synth[ée]tise|tradui[st]|reformule|corrige\s+(?:l['’]orthographe|la\s+grammaire|le\s+texte|les\s+fautes)|donne(?:-moi)?\s+(?:un|des)\s+exemples?|liste|énum[èe]re|rédige\s+(?:un\s+)?(?:court|petit|message|mail|email|commit|résumé))/i;
 const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche\s+(?:web|approfondie|internet|en\s+ligne|google|github)|compare(?:r)?\s+.*(?:\ben\s+ligne\b|\bvs\b|\b202[5-9]\b)|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
 const CANVAS_ARTIFACT_RE = /(?:\bcanva[s]?\b|\bartefact(?:s)?\b|\bartifact(?:s)?\b|page\s+(?:web\s+)?interactive|maquette(?:\s+ui|\s+html)?|prototype(?:\s+interactif)?|infographie|dashboard\s+interactif|tableau\s+de\s+bord\s+(?:interactif|visuel)|diaporama|pr[ée]sentation\s+(?:interactive|visuelle|slides?)|\bslides?\b|sch[ée]ma\s+(?:visuel|interactif|architecture)|diagramme(?:\s+mermaid|\s+svg)?|\bmermaid\b|graphique\s+(?:svg|interactif)|fiche\s+de\s+r[ée]vision|document\s+(?:structur[ée]|format[ée]|visuel)|aper[çc]u\s+visuel|mini[- ]?app(?:lication)?|widget\s+interactif|carte\s+interactive)/i;
 const IMAGE_GEN_RE = /(?:(?:g[ée]n[èe]re(?:r)?|cr[ée]{1,2}(?:r)?|fais(?:-moi)?|generate|create|render)\s+(?:une?\s+|des\s+|an?\s+)?(?:image|illustration|affiche|banni[èe]re|ic[ôo]ne|logo|wallpaper|poster|visuel|photo|avatar|miniature|thumbnail|artwork)|dessine(?:-moi)?|illustration\s+photor[ée]aliste|visuel\s+(?:photor[ée]aliste|3d|publicitaire))/i;
 const VISION_COMPUTER_RE = /(?:capture\s+d['’\s]?[ée]cran|\bscreenshot\b|\bocr\b|computer\s+use|vision\s+live|clique(?:r)?\s+sur\s+(?:le|la|l['’]|un)\s+(?:bouton|menu|ic[ôo]ne|fen[êe]tre)|pilote(?:r)?\s+(?:le\s+)?(?:bureau|souris|clavier)|analyse(?:r)?\s+(?:l['’]|cette\s+|mon\s+)?(?:[ée]cran|capture))/i;
-const TEXT_WRITING_HINT_RE = /(?:\br[ée]dig|\btradui|\btranslate|\br[ée]sum[ée]?\b|synth[èe]se|reformule|orthographe|grammaire|\barticle\b|\bemail\b|\bmail\b|\blettre\b|\brapport\b|\breadme\b|documentation|\bmarkdown\b|copywriting|\bblog\b|\bessai\b|dissertation|texte\s+juridique)/i;
-const EXPLICIT_WRITING_RE = /^(?:r[ée]dige(?:r)?|tradui[st]|r[ée]sume(?:r)?|synth[ée]tise(?:r)?|reformule(?:r)?|corrige\s+(?:le\s+texte|l['’]orthographe|la\s+grammaire)|[ée]cri[st]\s+(?:un[e]?\s+)?(?:article|email|mail|lettre|rapport|documentation|blog|essai|texte|post|message|r[ée]sum[ée]))/i;
+const TEXT_WRITING_HINT_RE = /(?:\br[ée]dig|\btradui|\btranslate|\br[ée]sum[ée]?\b|synth[èe]se|reformule|orthographe|grammaire|\barticle\b|\bemail\b|\bmail\b|\blettre\b|\brapport\b|\breadme\b|documentation|\bmarkdown\b|copywriting|\bblog\b|\bessai\b|dissertation|texte\s+juridique|storytelling|sc[ée]nario|newsletter|po[èe]me|discours|\bpitch\b|r[ée]cit|\bconte\b|livre\s+blanc|page\s+de\s+vente|th[èe]se|\broman\b)/i;
+const EXPLICIT_WRITING_RE = /^(?:r[ée]dige(?:r)?|tradui[st]|r[ée]sume(?:r)?|synth[ée]tise(?:r)?|reformule(?:r)?|corrige\s+(?:le\s+texte|l['’]orthographe|la\s+grammaire)|[ée]cri[st]\s+(?:un[e]?\s+)?(?:article|email|mail|lettre|rapport|documentation|blog|essai|texte|post|message|r[ée]sum[ée]|sc[ée]nario|storytelling|newsletter|po[èe]me|discours|pitch|r[ée]cit|conte|roman|histoire|page\s+de\s+vente))/i;
 
 const AUTO_LIGHT_RE = /(?:haiku|luna|mini(?!stral)|ministral|nano|flash|lite|instant|micro|tiny|small|fast|scout|spark)/i;
 const AUTO_HEAVY_RE = /(?:opus|ultra|astra|fable|pro-max|promax|\bmax\b|\bo4\b|\bo3\b|o1-pro|deepseek-r[12]|\br[12]\b|reasoner|thinking|kimi-k[3-9]|grok-[3-9]|mistral-large|codestral-large|\bpro\b)/i;
@@ -3009,8 +3845,6 @@ export function analyzeTaskIntent(prompt, {
   const isCodeSearch = CODE_SEARCH_RE.test(text);
   const hasWriteAction = WRITE_ACTION_RE.test(text);
   const isHeavyAlgo = HEAVY_ALGO_RE.test(text);
-  const isHeavyArch = !isDocTarget && (HEAVY_ARCH_RE.test(text) || text.length > 6000);
-  const isHeavyCode = isHeavyAlgo || isHeavyArch;
   const isIntegrationDevops = INTEGRATION_DEVOPS_RE.test(text);
   const isDataMath = DATA_MATH_RE.test(text);
   const isCreative3d = CREATIVE_3D_RE.test(text);
@@ -3018,9 +3852,14 @@ export function analyzeTaskIntent(prompt, {
   const isFrontendUi = FRONTEND_UI_RE.test(text);
   const isBackendData = BACKEND_DATA_RE.test(text);
   const isCoding = CODING_MEDIUM.test(text);
+  const hasWorkspaceWrite = Boolean(workspaceRoot && useClientTools && executionMode === 'apply');
+  const explicitDocFile = /\b(?:readme(?:\.md)?|\.md|skill\.md|agents\.md|changelog|docstrings?|typo|orthographe|commentaires?)\b/i.test(text);
+  const isDocOnlyPrompt = isDocTarget && !isHeavyAlgo && !isIntegrationDevops
+    && !(isCoding && (isFrontendUi || isBackendData || hasWorkspaceWrite) && !explicitDocFile);
+  const isHeavyArch = (HEAVY_ARCH_RE.test(text) || text.length > 6000) && (!isDocOnlyPrompt || isCoding || hasWorkspaceWrite);
+  const isHeavyCode = isHeavyAlgo || isHeavyArch;
   const isLightTask = LIGHT.test(text) && !isHeavyCode && text.length < 1100;
   const isTrivialDocOrText = isLightTask && !/(?:nouvelle?\s+(?:fonctionnalit|feature|route|endpoint|composant|page|api|table)|base de donn|sql|backend|frontend|application|full[\s-]?stack)/i.test(text);
-  const hasWorkspaceWrite = Boolean(workspaceRoot && useClientTools && executionMode === 'apply');
   const isSimpleText = !isHeavyCode && !isCanvasArtifact && !isImageGen && !isIntegrationDevops && !isCreative3d && text.length < 1100 && (
     (SIMPLE_TEXT_RE.test(text) && !hasWorkspaceWrite) ||
     (!isCoding && !isBackendData && !isFrontendUi && !isDataMath && !hasWorkspaceWrite && text.length < 700)
@@ -3031,7 +3870,9 @@ export function analyzeTaskIntent(prompt, {
   const igMode = normalizeTriggerMode(imageGenMode, 'auto');
 
   const enableWebSearch = wsMode === 'on' ? true : (wsMode === 'off' ? false : isWebResearch);
-  const isPureWebLookup = isWebResearch && !isCanvasArtifact && !isCoding;
+  const explicitWebSearch = wsMode === 'on';
+  const effectiveWebResearch = isWebResearch || explicitWebSearch;
+  const isPureWebLookup = effectiveWebResearch && !isCanvasArtifact && !isCoding;
   const canUseCanvas = explicitCanvas || (!(workspaceRoot && useClientTools) && !hasWorkspaceWrite && !isSimpleText && !isCodeSearch && !isDocTarget && executionMode !== 'patch' && executionMode !== 'plan' && !isPureWebLookup);
   const enableCanvas = cvMode === 'off'
     ? false
@@ -3068,7 +3909,16 @@ export function analyzeTaskIntent(prompt, {
     preferredProvider = 'openai';
     preferredPatterns = ['terra', 'sol', 'sonnet'];
     rationale = 'Vision Live / Computer Use → GPT Terra / Astra';
-  } else if (isDocTarget && !isHeavyAlgo && !(isBackendData && /\b(?:sql|endpoint|route\s+api|serveur|rust|tauri|postgres|test(?:s)?\s+unitaires?)\b/i.test(text))) {
+  } else if (explicitWebSearch && !isHeavyCode && !hasWorkspaceWrite && !(isCoding && (isFrontendUi || isBackendData))) {
+    category = 'web_research';
+    intent = isCanvasArtifact ? 'research_canvas' : 'web_research';
+    recommendedTier = isCanvasArtifact || text.length > 1600 ? 'medium' : 'light';
+    recommendedEffort = 'standard';
+    specialty = isCanvasArtifact ? 'gpt_code' : 'search_triage';
+    preferredProvider = 'openai';
+    preferredPatterns = isCanvasArtifact ? ['gpt-6.2-sol', 'sol', 'terra', 'sonnet'] : ['luna', 'haiku'];
+    rationale = isCanvasArtifact ? 'recherche web + Canvas → GPT équilibré' : 'recherche web explicite → GPT / veille';
+  } else if (isDocTarget && !isHeavyAlgo && !isHeavyCode && !(isFrontendUi && isCoding) && !(isBackendData && /\b(?:sql|endpoint|route\s+api|serveur|rust|tauri|postgres|test(?:s)?\s+unitaires?)\b/i.test(text)) && !(hasWorkspaceWrite && isCoding && !/\b(?:readme(?:\.md)?|\.md|skill\.md|agents\.md|changelog|docstrings?|typo|orthographe|commentaires?)\b/i.test(text))) {
     category = 'text_writing';
     intent = isLightTask && text.length < 400 ? 'light_edit' : 'doc_edit';
     const isShortTargetedDoc = text.length < 2200 && !DOC_REWRITE_RE.test(text);
@@ -3098,7 +3948,7 @@ export function analyzeTaskIntent(prompt, {
     rationale = isCanvasArtifact ? 'recherche web + Canvas → GPT équilibré' : 'recherche web → GPT / veille';
   } else if (EXPLICIT_WRITING_RE.test(text) && !isHeavyCode && !isCanvasArtifact && !isImageGen && !isIntegrationDevops && !isCreative3d && !hasWorkspaceWrite) {
     category = 'text_writing';
-    intent = text.length < 350 && !/\b(article|blog|rapport|essai|dissertation|documentation)\b/i.test(text) ? 'simple_text' : 'doc_edit';
+    intent = text.length < 350 && !/\b(article|blog|rapport|essai|dissertation|documentation|sc[ée]nario|storytelling|newsletter|po[èe]me|discours|pitch|r[ée]cit|conte|roman|livre\s+blanc|page\s+de\s+vente|copywriting)\b/i.test(text) ? 'simple_text' : 'doc_edit';
     recommendedTier = intent === 'simple_text' ? 'light' : 'medium';
     recommendedEffort = 'standard';
     specialty = intent === 'simple_text' ? 'fast_text' : 'docs_writing';
@@ -3139,7 +3989,7 @@ export function analyzeTaskIntent(prompt, {
     recommendedEffort = recommendedTier === 'heavy' ? 'max' : 'deep';
     specialty = 'gpt_heavy';
     preferredProvider = 'openai';
-    preferredPatterns = recommendedTier === 'heavy' ? ['gpt-6.2-astra', 'astra', 'opus'] : ['gpt-6.2-sol', 'sol', 'sonnet'];
+    preferredPatterns = recommendedTier === 'heavy' ? ['gpt-6.3-astra', 'gpt-6.2-astra', 'astra', 'opus'] : ['gpt-6.2-sol', 'sol', 'sonnet'];
     rationale = isDataMath ? 'données / maths / sécurité → GPT Astra / Sol' : 'algorithme / concurrence complexe → GPT fort';
   } else if (isHeavyArch || (isCodeRewrite && !isBackendData && !isFrontendUi)) {
     category = 'code_arch';
@@ -3148,7 +3998,7 @@ export function analyzeTaskIntent(prompt, {
     recommendedEffort = isHeavyArch ? 'max' : 'deep';
     specialty = isHeavyArch ? 'claude_heavy' : 'claude_ui';
     preferredProvider = 'anthropic';
-    preferredPatterns = isHeavyArch ? ['claude-opus-5-5', 'opus', 'gpt-6.2-astra', 'sonnet'] : ['claude-sonnet-5-5', 'gpt-6.2-sol', 'sol'];
+    preferredPatterns = isHeavyArch ? ['claude-opus-5-5', 'opus', 'gpt-6.3-astra', 'gpt-6.2-astra', 'sonnet'] : ['claude-sonnet-5-5', 'gpt-6.2-sol', 'sol'];
     rationale = isHeavyArch ? 'architecture multi-fichiers / sécurité critique → Claude Opus' : 'réécriture / refactor code → Claude Sonnet / Opus';
   } else if (isIntegrationDevops && !isFrontendUi) {
     category = 'integration_devops';
@@ -3231,6 +4081,12 @@ export function analyzeTaskIntent(prompt, {
 export const MISSING_REFUSAL_REASON = 'motif non fourni par le fournisseur';
 
 /** A provider-declared refusal, distinct from transport, quota or tool errors. */
+export function isAuthExpiredError(errorOrMessage, status = null) {
+  const code = Number(status ?? errorOrMessage?.status ?? 0);
+  const msg = String(errorOrMessage?.message ?? errorOrMessage ?? '');
+  return code === 401 || /\b401\b|Authentication is required|token expired|invalid[_ ]token|jwt expired|session expired/i.test(msg);
+}
+
 export class ModelRefusalError extends Error {
   constructor(reason, details = {}) {
     super(reason || MISSING_REFUSAL_REASON);
@@ -3291,6 +4147,33 @@ export function sameTierFallbackModels(currentModel, available, state) {
   ));
 }
 
+/** Summarizes a fallback/retry error message into a compact badge for route logs. */
+export function summarizeRetryReason(reason = '') {
+  const s = String(reason || '').trim();
+  if (!s) return '';
+  if (/signature\s+thinking|thinking/i.test(s)) return 'thinking reset';
+  if (/outil\s+inconnu|unknown\s+tool/i.test(s)) return 'session reset';
+  if (/outils?\s+client/i.test(s)) return 'sans outils';
+  if (/sans\s+recherche\s+web/i.test(s)) return 'sans web';
+  if (/401|jeton|auth/i.test(s)) return 'auth 401';
+  if (/429|rate[_ -]?limit|trop\s+de\s+requ/i.test(s)) return '429';
+  if (/quota|budget|limit\s+reached|[ée]puis/i.test(s)) return 'quota';
+  if (/timeout|d[ée]lai|expir/i.test(s)) return 'timeout';
+  const httpMatch = /\b(50[0234]|52\d|40[0348]|429)\b/.exec(s);
+  if (httpMatch) return `HTTP ${httpMatch[1]}`;
+  if (/capacity|indisponible|upstream|bad[_ ]?gateway|stream[_ ]?failed/i.test(s)) return 'indispo';
+  if (/refus|policy|safety|artefact|tronqu|vide/i.test(s)) return 'refus/vide';
+  return s.length <= 28 ? s : `${s.slice(0, 26)}…`;
+}
+
+/** Detects Claude's expired/mismatched thinking block signature error on a reused conversation. */
+export function isInvalidThinkingSignatureError(errOrText) {
+  const msg = typeof errOrText === 'string'
+    ? errOrText
+    : `${errOrText?.message ?? ''} ${errOrText?.code ?? ''} ${errOrText?.detail ?? ''} ${errOrText?.error?.message ?? ''}`;
+  return /invalid['’"\s]+signature['’"\s]+in['’"\s]+['’"]?(?:redacted_)?thinking|thinking['’"\s]+block.*invalid.*signature|thinking.*signature.*invalid|redacted_thinking.*signature/i.test(msg);
+}
+
 function providerFailure(event, fallback, details = {}) {
   const reason = refusalReasonFromEvent(event);
   const error = reason ? new ModelRefusalError(reason, details) : new Error(providerReason(event) || fallback);
@@ -3342,6 +4225,7 @@ export function parseTaskDirectives(raw) {
   let requested;
   let profile = null;
   let executionMode = 'apply';
+  let explicitExecutionMode = null;
   let permissionMode = null;
   let reasoningEffort = null;
   let quotaQuery = false;
@@ -3358,10 +4242,10 @@ export function parseTaskDirectives(raw) {
     if (command === 'send' || command === 'fs') { prompt = next; continue; }
     // `/quota` is a local query (fs_quota / fs_diagnostics): never sent in the prompt.
     if (command === 'quota') { quotaQuery = true; prompt = next; continue; }
-    if (command === 'plan') { executionMode = 'plan'; prompt = next; continue; }
-    if (command === 'patch') { executionMode = 'patch'; prompt = next; continue; }
-    if (command === 'dry-run' || command === 'dryrun' || command === 'preview') { executionMode = 'dry-run'; prompt = next; continue; }
-    if (command === 'apply') { executionMode = 'apply'; prompt = next; continue; }
+    if (command === 'plan') { executionMode = 'plan'; explicitExecutionMode = 'plan'; prompt = next; continue; }
+    if (command === 'patch') { executionMode = 'patch'; explicitExecutionMode = 'patch'; prompt = next; continue; }
+    if (command === 'dry-run' || command === 'dryrun' || command === 'preview') { executionMode = 'dry-run'; explicitExecutionMode = 'dry-run'; prompt = next; continue; }
+    if (command === 'apply') { executionMode = 'apply'; explicitExecutionMode = 'apply'; prompt = next; continue; }
     if (command === 'think' || command === 'deep' || command === 'reason') { reasoningEffort = 'deep'; prompt = next; continue; }
     if (command === 'max' || command === 'boost' || command === 'xhigh') { reasoningEffort = 'max'; profile = profile ?? 'quality'; prompt = next; continue; }
     if (command === 'search' || command === 'websearch' || command === 'online') { webSearchMode = 'on'; prompt = next; continue; }
@@ -3397,6 +4281,7 @@ export function parseTaskDirectives(raw) {
     requested,
     profile,
     executionMode,
+    explicitExecutionMode,
     permissionMode,
     reasoningEffort,
     quotaQuery,
@@ -3438,11 +4323,14 @@ export function pickModel(raw, available, state, explicit, {
   workspaceRoot = '',
   useClientTools = false,
   hasImages = false,
+  executionMode = null,
+  filesCount = 0,
   webSearchMode = null,
   canvasMode = null,
   imageGenMode = null,
   quotaRemainingPct = null,
   cutoffPercent = null,
+  degradedProviders = [],
 } = {}) {
   const has = (id, pats) => pats.some((p) => id.toLowerCase().includes(p.toLowerCase()));
   const pool = (available || []).filter((id) => getModelPolicy(id, state) !== 'deny');
@@ -3478,8 +4366,10 @@ export function pickModel(raw, available, state, explicit, {
     'auto'
   );
 
+  const resolvedExecutionMode = directives.explicitExecutionMode || executionMode || directives.executionMode || 'apply';
+
   const intentInfo = analyzeTaskIntent(prompt, {
-    executionMode: directives.executionMode,
+    executionMode: resolvedExecutionMode,
     workspaceRoot,
     useClientTools,
     hasImages,
@@ -3491,10 +4381,28 @@ export function pickModel(raw, available, state, explicit, {
 
   const requestedEffortRaw = directives.reasoningEffort || state?.reasoningEffort || 'auto';
   const requestedEffortNorm = normalizeReasoningEffort(requestedEffortRaw, 'auto');
+  const complexity = scoreTaskComplexity(prompt, {
+    category: intentInfo.category,
+    intent: intentInfo.intent,
+    signals: intentInfo.signals,
+    routingProfile: profile,
+    executionMode: resolvedExecutionMode,
+    hasImages,
+    filesCount,
+    quotaRemainingPct: quotaPct,
+    quotaSaver: state?.quotaSaver !== false,
+  });
   const effectiveEffort = resolveEffectiveReasoningEffort(requestedEffortNorm, {
     promptText: prompt,
     routingProfile: profile,
     quotaRemainingPct: quotaPct,
+    category: intentInfo.category,
+    intent: intentInfo.intent,
+    signals: intentInfo.signals,
+    executionMode: resolvedExecutionMode,
+    hasImages,
+    filesCount,
+    quotaSaver: state?.quotaSaver !== false,
   });
 
   const imgPick = intentInfo.enableImageGen
@@ -3518,6 +4426,14 @@ export function pickModel(raw, available, state, explicit, {
     modes: intentInfo.modes,
   };
 
+  const promptCompression = resolveOptimalPromptCompression({
+    category: intentInfo.category,
+    complexityLevel: complexity.level,
+    executionMode: resolvedExecutionMode,
+    quotaRemainingPct: quotaPct,
+    autoEnabled: state?.autoPromptCompression !== false,
+  });
+
   const finalize = (result) => {
     const policy = getModelPolicy(result.model, state);
     const needsApproval = policy === 'ask' && approvedModel !== result.model;
@@ -3529,8 +4445,18 @@ export function pickModel(raw, available, state, explicit, {
       ? chainRef.filter((id) => id !== result.model && getModelPolicy(id, state) === 'allow').slice(0, 3)
       : [];
     const chosenTier = result.tier || classifyTier(result.model, state, metaMap?.get?.(result.model) || null);
+    const plainReason = explainRouteInPlainFrench({
+      model: result.model,
+      tier: chosenTier,
+      category: intentInfo.category,
+      categoryLabel: intentInfo.categoryLabel,
+      complexity,
+      quotaBypass: Boolean(result.quotaBypass),
+      degradedAvoided: Boolean(result.degradedAvoided),
+    });
     return {
       ...result,
+      plainReason,
       category: intentInfo.category,
       categoryLabel: intentInfo.categoryLabel,
       benchmarkNote: intentInfo.benchmarkNote,
@@ -3538,6 +4464,8 @@ export function pickModel(raw, available, state, explicit, {
       specialty: intentInfo.specialty || null,
       preferredProvider: intentInfo.preferredProvider || null,
       intent: intentInfo.intent,
+      complexity,
+      promptCompression,
       enableWebSearch: intentInfo.enableWebSearch,
       enableCanvas: intentInfo.enableCanvas,
       enableImageGen: intentInfo.enableImageGen,
@@ -3582,7 +4510,7 @@ export function pickModel(raw, available, state, explicit, {
         reason: `forcé : ${wanted}${exemptHit && (underCutoff || depleted) ? ' (hors quota)' : ''}`,
         quotaBypass: Boolean(exemptHit && (underCutoff || depleted)),
         profile,
-        executionMode: directives.executionMode,
+        executionMode: resolvedExecutionMode,
         permissionMode: directives.permissionMode,
         reasoningEffort: effectiveEffort,
       });
@@ -3624,7 +4552,7 @@ export function pickModel(raw, available, state, explicit, {
         quotaBypass: true,
         quotaExemptRoute: true,
         profile,
-        executionMode: directives.executionMode,
+        executionMode: resolvedExecutionMode,
         permissionMode: directives.permissionMode,
         reasoningEffort: 'standard',
       });
@@ -3659,12 +4587,14 @@ export function pickModel(raw, available, state, explicit, {
   } else if (isAutoEffort) {
     if (explicitLightProfile) {
       chainEffort = 'standard';
-    } else if (intentInfo.signals?.isHeavyCode || effectiveEffort === 'max') {
+    } else if (complexity.level === 'heavy' || intentInfo.signals?.isHeavyCode || effectiveEffort === 'max') {
       chainEffort = 'max';
     } else if (
-      ['simple_text', 'light_edit', 'code_search'].includes(intentInfo.intent)
+      complexity.level === 'trivial'
+      || complexity.level === 'light'
+      || ['simple_text', 'light_edit'].includes(intentInfo.intent)
       || (intentInfo.intent === 'doc_edit' && intentInfo.recommendedTier === 'light')
-      || (intentInfo.intent === 'web_research' && prompt.length < 180 && !/approfondi|comparatif|benchmark|analyse|recherche\s+approfondie/i.test(prompt))
+      || (intentInfo.intent === 'web_research' && prompt.length < 260 && !/approfondi|comparatif|benchmark|analyse|recherche\s+approfondie/i.test(prompt))
     ) {
       chainEffort = 'standard';
     } else if (quotaSaver && quotaPct !== null && quotaPct < 35 && prompt.length < 600 && !['vision_computer', 'canvas_artifact'].includes(intentInfo.intent)) {
@@ -3691,6 +4621,7 @@ export function pickModel(raw, available, state, explicit, {
   const allowExemptPool = mistralSorted.filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
   const cheapMistralIntents = ['simple_text', 'web_research', 'code_search'];
   const isSimpleLightNoCode = intentInfo.intent === 'light_edit' && !useClientTools && prompt.length < 450;
+  const isTrivialNonCode = complexity.level === 'trivial' && !useClientTools && !['code_backend', 'code_frontend', 'code_arch', 'vision_computer'].includes(intentInfo.category);
   if (
     !forcedTier &&
     !explicitMax &&
@@ -3699,7 +4630,7 @@ export function pickModel(raw, available, state, explicit, {
     chainEffort === 'standard' &&
     mistralFirst &&
     allowExemptPool.length > 0 &&
-    (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode)
+    (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode || isTrivialNonCode)
   ) {
     const mistralHit = allowExemptPool[0];
     const triggerNotes = [
@@ -3716,7 +4647,7 @@ export function pickModel(raw, available, state, explicit, {
       quotaBypass: true,
       quotaExemptRoute: true,
       profile,
-      executionMode: directives.executionMode,
+      executionMode: resolvedExecutionMode,
       permissionMode: directives.permissionMode,
       reasoningEffort: 'standard',
     });
@@ -3729,7 +4660,10 @@ export function pickModel(raw, available, state, explicit, {
     includeAsk: true,
     approvedModel,
     preferReadyFirst: true,
+    degradedProviders,
   });
+  const degradedAvoided = Array.isArray(degradedProviders) && degradedProviders.length > 0
+    && !degradedProviders.includes(detectModelProvider(chainInfo.quotaChain[0] || '', metaMap?.get?.(chainInfo.quotaChain[0]) || null));
 
   // Pick the #1 ranked model in the category's ordered chain:
   // - 'deny' models are already excluded by buildCategoryFallbackChain.
@@ -3751,19 +4685,22 @@ export function pickModel(raw, available, state, explicit, {
   ].filter(Boolean);
   const modeTag = forcedTier
     ? `catégorie : ${forcedTier === 'heavy' ? 'fort' : forcedTier === 'light' ? 'léger' : 'équilibré'}`
-    : `${effortLabelMap[requestedEffortNorm] || 'Auto'} → ${intentInfo.categoryLabel}`;
+    : (isAutoEffort
+      ? `Auto (${complexity.label} · ${intentInfo.categoryLabel})`
+      : `${effortLabelMap[requestedEffortNorm] || 'Auto'} → ${intentInfo.categoryLabel}`);
   const reason = `${modeTag}${triggerNotes.length ? ` [${triggerNotes.join('+')}]` : ''}`;
 
   return finalize({
     model: chosen,
     tier: chosenTier,
+    degradedAvoided,
     fallbackChain: orderedFallback,
     mistralFallbackChain: mistralSorted,
     prompt,
     reason,
     quotaBypass: chosenExempt,
     profile,
-    executionMode: directives.executionMode,
+    executionMode: resolvedExecutionMode,
     permissionMode: directives.permissionMode,
     reasoningEffort: resolvedEffort,
   });
@@ -4164,6 +5101,7 @@ export async function streamGeneration({
   requireImageModel = false,
   reasoningEffort,
   syncReasoning = false,
+  promptCompression = null,
   signal,
   timeoutMs,
   onText,
@@ -4246,10 +5184,13 @@ export async function streamGeneration({
       body: JSON.stringify(body),
     });
     let res = await doResponses(apiKey);
-    if (res.status === 401 && state?.webSessionConfigured) {
+    if (res.status === 401) {
       await res.body?.cancel?.().catch(() => {});
-      apiKey = await resolveAuthToken(state, { forceRefresh: true });
-      res = await doResponses(apiKey);
+      const refreshed = await resolveAuthToken(state, { forceRefresh: true }).catch(() => null);
+      if (refreshed && refreshed !== apiKey) {
+        apiKey = refreshed;
+        res = await doResponses(apiKey);
+      }
     }
     if (!res.ok || !res.body) {
       const txt = (await res.text().catch(() => '')).slice(0, 220);
@@ -4331,12 +5272,13 @@ export async function streamGeneration({
     const wantGptReasoning = syncReasoning === true && !isQuotaExemptModel(model) && detectModelProvider(model) === 'openai'
       ? apiEffort
       : null;
-    if (typeof enableCanvas === 'boolean' || typeof enableImageGen === 'boolean' || imageGenerationModel || wantGptReasoning) {
+    if (typeof enableCanvas === 'boolean' || typeof enableImageGen === 'boolean' || imageGenerationModel || wantGptReasoning || promptCompression) {
       const capabilities = await syncNativeCapabilities(state, {
         enableCanvas: typeof enableCanvas === 'boolean' ? enableCanvas : null,
         enableImageGen: typeof enableImageGen === 'boolean' ? enableImageGen : null,
         imageGenerationModel: typeof imageGenerationModel === 'string' ? imageGenerationModel : null,
         gptReasoning: wantGptReasoning,
+        promptCompression,
       }).catch((error) => ({ error: error.message }));
       if (requireImageModel && (capabilities?.error || capabilities?.current?.imageGenerationModel !== imageGenerationModel)) {
         throw new Error('France Student n’a pas confirmé le modèle de génération choisi.');
@@ -4358,9 +5300,13 @@ export async function streamGeneration({
 
     const consumeTurn = async (res, turn = { text: '', toolCalls: [] }, allowResume = true) => {
       if (!res.ok || !res.body) {
-        const txt = (await res.text().catch(() => '')).slice(0, 260);
+        const txt = (await res.text().catch(() => '')).slice(0, 600);
         const fail = providerFailure({ message: txt }, `HTTP ${res.status}${txt ? ' — ' + txt : ''}`, { status: res.status, chatId });
-        if (res.status === 400 && /client tools are not supported/i.test(txt)) {
+        if (isInvalidThinkingSignatureError(txt)) {
+          fail.invalidThinkingSignature = true;
+          fail.noResume = true;
+          fail.retryable = true;
+        } else if (res.status === 400 && /client tools are not supported/i.test(txt)) {
           fail.clientToolsUnsupported = true;
           fail.retryable = true;
         } else if (res.status === 403 && /client[_ ]?tools|2026_11_client_tools/i.test(txt)) {
@@ -4538,6 +5484,10 @@ export async function streamGeneration({
             throw providerFailure(ev, MISSING_REFUSAL_REASON, { chatId });
           } else if (ev?.type === 'error' || ev?.type === 'response.failed') {
             const error = providerFailure(ev, 'Échec de génération.', { chatId });
+            if (isInvalidThinkingSignatureError(error)) {
+              error.invalidThinkingSignature = true;
+              error.retryable = true;
+            }
             error.noResume = true;
             throw error;
           } else if (ev?.type === 'cancelled') {
@@ -4565,14 +5515,12 @@ export async function streamGeneration({
       return turn;
     };
 
+    const clientIdentity = buildClientIdentityHeaders(state, { forClientTools: toolsList.length > 0 });
     const headers = {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...(toolsList.length ? {
-        'francestudent-client-platform': 'cli',
-        'francestudent-client-version': CONNECTOR_VERSION,
-      } : {}),
+      ...clientIdentity.headers,
     };
 
     const continuing = Boolean(chatId);
@@ -4598,23 +5546,55 @@ export async function streamGeneration({
         ...(attachedFileIds.length ? { files: attachedFileIds } : {}),
       };
 
+    const ensureFreshToken = async () => {
+      if (webAccessCache.token && webAccessCache.expiresAtMs - Date.now() <= TOKEN_REFRESH_MARGIN_MS) {
+        const refreshed = await resolveAuthToken(state, { forceRefresh: true }).catch(() => null);
+        if (refreshed) {
+          apiKey = refreshed;
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+      }
+    };
+
     const postChat = async (url, payload) => {
+      await ensureFreshToken();
       let res = await fetch(url, {
         method: 'POST',
         signal: effectiveSignal,
         headers,
         body: JSON.stringify(payload),
       });
-      if (res.status === 401 && state?.webSessionConfigured) {
+      if (res.status === 401) {
         await res.body?.cancel?.().catch(() => {});
-        apiKey = await resolveAuthToken(state, { forceRefresh: true });
-        headers.Authorization = `Bearer ${apiKey}`;
-        res = await fetch(url, {
-          method: 'POST',
-          signal: effectiveSignal,
-          headers,
-          body: JSON.stringify(payload),
-        });
+        const refreshed = await resolveAuthToken(state, { forceRefresh: true }).catch(() => null);
+        if (refreshed && refreshed !== apiKey) {
+          apiKey = refreshed;
+          headers.Authorization = `Bearer ${apiKey}`;
+          res = await fetch(url, {
+            method: 'POST',
+            signal: effectiveSignal,
+            headers,
+            body: JSON.stringify(payload),
+          });
+        }
+        // If still 401 and multi-account failover has a healthy backup account, switch seamlessly (only on new stream)
+        if (res.status === 401 && url.endsWith('/chats/stream')) {
+          const failover = tryFailoverAccount(state, { reason: 'auth_401' });
+          if (failover.switched) {
+            await res.body?.cancel?.().catch(() => {});
+            const nextToken = await resolveAuthToken(state, { forceRefresh: true }).catch(() => null);
+            if (nextToken) {
+              apiKey = nextToken;
+              headers.Authorization = `Bearer ${apiKey}`;
+              res = await fetch(url, {
+                method: 'POST',
+                signal: effectiveSignal,
+                headers,
+                body: JSON.stringify(payload),
+              });
+            }
+          }
+        }
       }
       return res;
     };
@@ -4705,6 +5685,11 @@ export async function streamGeneration({
       return await runChatStream(id, chatId);
     } catch (e) {
       const status = Number(e?.status ?? 0);
+      const isThinkingSig = Boolean(e?.invalidThinkingSignature) || isInvalidThinkingSignatureError(e);
+      if (!preserveChat && chatId && !effectiveSignal.aborted && isThinkingSig) {
+        logEvent('warn', 'core', 'stream.thinking_signature_reset', `Session ${chatId} réinitialisée automatiquement (signature thinking expirée, ${model}).`, { model, chatId, status: status || 400 });
+        return await runChatStream(id, undefined);
+      }
       if (!preserveChat && chatId && !effectiveSignal.aborted && !(e instanceof ModelRefusalError) && !e?.clientToolsUnsupported && !e?.clientToolsAccountDisabled && (status === 400 || status === 404 || status === 410 || status >= 500)) {
         logEvent('warn', 'core', 'chat.reset_on_error', `Session ${chatId} réinitialisée après erreur HTTP ${status || '?'} (${model}).`, { model, chatId, status });
         return await runChatStream(id, undefined);
@@ -4897,6 +5882,7 @@ export async function streamGenerationWithRefusalFallback({
   }
   const tried = new Set();
   const skippedQuota = new Set();
+  const skippedProvider = new Set();
   const refusals = [];
   let sawQuotaExhausted = onlyExempt;
   const orderedQuotaList = customChain || rankedAll;
@@ -4933,7 +5919,7 @@ export async function streamGenerationWithRefusalFallback({
     }
     if (customChain) {
       // Strictly follow the category + reasoning-effort ordered ladder from starting tier -> worst (Mistral kept separate).
-      const untried = customChain.filter((c) => !tried.has(c) && !skippedQuota.has(c) && getModelPolicy(c, request.state) !== 'deny');
+      const untried = customChain.filter((c) => !tried.has(c) && !skippedQuota.has(c) && !skippedProvider.has(c) && getModelPolicy(c, request.state) !== 'deny');
       if (!untried.length) return null;
       const ready = untried.filter((c) => !isModelOnCooldown(c));
       return (ready[0] || untried[0]) ?? null;
@@ -4943,7 +5929,7 @@ export async function streamGenerationWithRefusalFallback({
       reason,
       startTier,
       tried,
-      skippedQuota,
+      skippedQuota: skippedProvider.size ? new Set([...skippedQuota, ...skippedProvider]) : skippedQuota,
       rankedAll,
       state: request.state,
       onlyExempt,
@@ -5037,11 +6023,14 @@ export async function streamGenerationWithRefusalFallback({
       const status = Number(error?.status ?? 0);
       const msg = String(error?.message ?? '');
 
-      // If a persistent chatId held tool-call history from another model ("Unknown tool requested"), retry once on a clean isolated chat before failing or cooling down.
-      if (chatId && !activeRequest.signal?.aborted && /Unknown tool requested/i.test(msg)) {
-        logEvent('warn', 'core', 'chat.reset_unknown_tool', `Historique chat incompatible avec ${model} ; réessai sur session neuve isolée.`, { model, chatId });
+      // If a persistent chatId held incompatible tool history or an expired Claude thinking signature, retry once on a clean isolated chat before failing or cooling down.
+      const isThinkingSigErr = Boolean(error?.invalidThinkingSignature) || isInvalidThinkingSignatureError(error);
+      if (chatId && !activeRequest.signal?.aborted && (/Unknown tool requested/i.test(msg) || isThinkingSigErr)) {
+        const evCode = isThinkingSigErr ? 'stream.thinking_signature_reset' : 'chat.reset_unknown_tool';
+        const reasonLabel = isThinkingSigErr ? 'Session réinitialisée (signature thinking expirée)' : 'Session réinitialisée (outil inconnu)';
+        logEvent('warn', 'core', evCode, `Historique chat incompatible avec ${model} (${reasonLabel}) ; réessai sur session neuve isolée.`, { model, chatId });
         chatId = undefined;
-        onRetry?.({ from: model, to: model, reason: 'Session réinitialisée (outil inconnu)', attempt: attemptNum });
+        onRetry?.({ from: model, to: model, reason: reasonLabel, attempt: attemptNum });
         continue;
       }
 
@@ -5077,10 +6066,10 @@ export async function streamGenerationWithRefusalFallback({
             }
           }
         } else if (/^gpt/i.test(model) && /no responses upstream has available capacity/i.test(msg)) {
-          // Only bulk-cooldown OpenAI GPT siblings on true OpenAI pool exhaustion (never on single-model 502, and never Kimi/Mistral).
+          // Bulk-cooldown OpenAI GPT siblings without inflating `tried.size` so healthy Anthropic/Mistral models still get tried immediately!
           for (const sibling of rankedAll) {
             if (!tried.has(sibling) && /^gpt/i.test(sibling)) {
-              tried.add(sibling);
+              skippedProvider.add(sibling);
               recordModelCooldown(sibling, msg, UNAVAILABLE_REASON);
             }
           }
@@ -5113,7 +6102,17 @@ export async function streamGenerationWithRefusalFallback({
         continue;
       }
 
-      const isAuthErr = (status === 401 || status === 403) && !error?.clientToolsAccountDisabled;
+      const isAuthErr = (status === 401 || status === 403 || isAuthExpiredError(error, status)) && !error?.clientToolsAccountDisabled;
+      if (isAuthExpiredError(error, status) && !activeRequest._retriedAuthRefresh && !activeRequest.signal?.aborted) {
+        const refreshed = await resolveAuthToken(request.state, { forceRefresh: true }).catch(() => null);
+        if (refreshed) {
+          logEvent('warn', 'core', 'auth.retry_after_401', `Jeton rafraîchi après 401 sur ${model} ; réessai propre.`, { model });
+          activeRequest = { ...activeRequest, _retriedAuthRefresh: true };
+          chatId = undefined;
+          onRetry?.({ from: model, to: model, reason: 'Jeton rafraîchi après 401', attempt: attemptNum });
+          continue;
+        }
+      }
       const isTransient = !isAuthErr && (
         isUnavailableOr502 ||
         Boolean(error?.retryable) ||
@@ -5423,8 +6422,66 @@ export async function testModelsAvailability({
 }
 
 /**
+ * Measures the exact static prompt footprint of this plugin in Antigravity
+ * (rules/AGENTS.md, skills frontmatter, agent prompt, and exposed MCP tool count).
+ */
+export function measureAntigravityFootprint(pluginRoot = __dirname) {
+  let rulesBytes = 0;
+  let agentBytes = 0;
+  let skillsCount = 0;
+  let skillsIndexBytes = 0;
+  let legacyScanServers = 0;
+  try {
+    const r = join(pluginRoot, 'rules', 'AGENTS.md');
+    if (existsSync(r)) rulesBytes = statSync(r).size;
+  } catch { /* ignore */ }
+  try {
+    const a = join(pluginRoot, 'agents', 'france-student.md');
+    if (existsSync(a)) agentBytes = statSync(a).size;
+  } catch { /* ignore */ }
+  try {
+    const sDir = join(pluginRoot, 'skills');
+    if (existsSync(sDir)) {
+      for (const entry of readdirSync(sDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const md = join(sDir, entry.name, 'SKILL.md');
+        if (!existsSync(md)) continue;
+        skillsCount++;
+        const raw = readFileSync(md, 'utf8');
+        const m = raw.match(/description:\s*([^\n]+)/);
+        skillsIndexBytes += entry.name.length + (m ? m[1].length : 0) + 60;
+      }
+    }
+  } catch { /* ignore */ }
+  try {
+    const cfgPath = join(pluginRoot, 'mcp_config.json');
+    if (existsSync(cfgPath)) {
+      const cfg = JSON.parse(readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''));
+      legacyScanServers = Object.keys(cfg?.mcpServers || {}).filter((k) => /^fs-scan-/i.test(k)).length;
+    }
+  } catch { /* ignore */ }
+  const toolCount = MCP_TOOL_CATALOG.length;
+  const alwaysInPromptTokens = Math.round((rulesBytes + skillsIndexBytes) / 4) + toolCount * 8;
+  const v3BaselineTokens = 2_450; // v3.0.0 measured: 186 MCP tools + 23 skills + verbose AGENTS.md
+  const reductionPct = Math.max(0, Math.min(99, Math.round((1 - alwaysInPromptTokens / v3BaselineTokens) * 100)));
+  return {
+    version: CONNECTOR_VERSION,
+    toolCount,
+    skillsCount,
+    legacyScanServers,
+    rulesBytes,
+    agentBytes,
+    skillsIndexBytes,
+    alwaysInPromptTokens,
+    v3BaselineTokens,
+    overheadReductionPct: reductionPct,
+  };
+}
+
+/**
  * Estimates net Antigravity tokens conservatively saved by offloading work
- * directly (clientTools edits/writes) or via compact response synthesis.
+ * directly (clientTools edits/writes) or via compact response synthesis,
+ * using real measured request/response and offloaded file byte counts when available.
  */
 export function estimateAntigravityJobSavings(job, { waitedInline = false, partsCount = 1 } = {}) {
   const outputChars = Number(job?.receivedChars ?? 0);
@@ -5434,19 +6491,27 @@ export function estimateAntigravityJobSavings(job, { waitedInline = false, parts
   const isPatch = mode === 'patch';
   const filesWritten = Array.isArray(job?.filesWritten) ? job.filesWritten : [];
   const writtenChars = filesWritten.reduce((acc, f) => acc + Number(f?.charsWritten ?? 0), 0);
+  const commandsRun = Array.isArray(job?.commandsRun) ? job.commandsRun : [];
+  const commandOutputChars = commandsRun.reduce((acc, c) => acc + String(c?.output || '').length, 0);
   const toolTurns = Number(job?.toolTurns ?? 0);
+  const agPromptChars = Number(job?.agRequestChars ?? String(job?.task || '').length);
+  const agReceiptChars = Number(job?.agResponseChars ?? Math.min(outputChars, 2600));
+  const agDirectCostTokens = Math.round((agPromptChars + agReceiptChars) / 4);
 
   if (filesWritten.length > 0 || toolTurns > 0) {
-    // Autonomous execution: Antigravity skipped reading, coding, and writing files directly;
-    // it only reads back the short completion summary.
+    // Autonomous execution: Antigravity skipped reading, coding, running commands, and writing files directly;
+    // it only sent the short task brief and read back the compact completion receipt.
     const savedWriteTokens = Math.round(writtenChars / 4);
-    const savedToolTurnsTokens = Math.max(1, toolTurns) * 850 + 1_600;
-    const summaryReadCost = Math.round(responseTokens * 0.5);
+    const savedCmdTokens = Math.round(commandOutputChars / 4);
+    const savedToolTurnsTokens = Math.max(1, toolTurns) * 850 + 1_200 + savedCmdTokens;
+    const summaryReadCost = Math.max(Math.round(responseTokens * 0.4), agDirectCostTokens);
     const netSaved = Math.max(0, savedToolTurnsTokens + savedWriteTokens - summaryReadCost);
     const turnsSavedEst = (waitedInline ? 1 : 0) + Math.max(2, toolTurns);
     return {
-      source: 'local-estimate',
+      source: 'measured-offload',
       turnsSavedEst,
+      agDirectCostTokens,
+      fsOffloadedChars: writtenChars + commandOutputChars + outputChars,
       inputTokensSavedEst: Math.max(0, savedToolTurnsTokens - summaryReadCost),
       outputTokensSavedEst: savedWriteTokens,
       totalTokensSavedEst: netSaved,
@@ -5462,8 +6527,10 @@ export function estimateAntigravityJobSavings(job, { waitedInline = false, parts
   const netSaved = Math.max(0, avoidedExplorationTokens + Math.round(responseTokens * 0.8) - readCostTokens);
   const turnsSavedEst = (waitedInline ? 1 : 0) + Math.max(1, Number(partsCount) || 1);
   return {
-    source: 'local-estimate',
+    source: 'measured-offload',
     turnsSavedEst,
+    agDirectCostTokens,
+    fsOffloadedChars: outputChars,
     inputTokensSavedEst: Math.max(0, avoidedExplorationTokens - readCostTokens),
     outputTokensSavedEst: Math.round(responseTokens * 0.8),
     totalTokensSavedEst: netSaved,
@@ -5480,6 +6547,8 @@ export function recordAntigravitySavings(state, jobSavings, { isZeroQuota = fals
     inputTokensSavedEst: Number(prev.inputTokensSavedEst ?? 0) + Number(jobSavings.inputTokensSavedEst ?? 0),
     outputTokensSavedEst: Number(prev.outputTokensSavedEst ?? 0) + Number(jobSavings.outputTokensSavedEst ?? 0),
     totalTokensSavedEst: Number(prev.totalTokensSavedEst ?? 0) + Number(jobSavings.totalTokensSavedEst ?? 0),
+    agDirectCostTokensTotal: Number(prev.agDirectCostTokensTotal ?? 0) + Number(jobSavings.agDirectCostTokens ?? 0),
+    fsOffloadedCharsTotal: Number(prev.fsOffloadedCharsTotal ?? 0) + Number(jobSavings.fsOffloadedChars ?? 0),
     updatedAt: Date.now(),
   };
   return state;

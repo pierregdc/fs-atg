@@ -30,7 +30,7 @@ const {
 const ALL_POOL = DEFAULT_AGENTS.map((a) => a.model);
 
 test('v2.20.0 Ultra répartit Fable (rédaction), Opus (code/UI), Astra (maths/API/web) et Sunburst (images 4K)', () => {
-  assert.equal(CONNECTOR_VERSION, '2.20.1');
+  assert.equal(CONNECTOR_VERSION, '4.0.0');
   const ultraState = { ...DEFAULT_STATE, reasoningEffort: 'max', routingProfile: 'quality' };
 
   // 1. Rédaction & synthèse -> Claude Fable 5.2
@@ -46,9 +46,9 @@ test('v2.20.0 Ultra répartit Fable (rédaction), Opus (code/UI), Astra (maths/A
 
   // 3. Backend / Maths / Recherche Web -> GPT-6.2 Astra
   const rMath = pickModel('Calcule l intégrale et prouve la convergence de cette série', ALL_POOL, ultraState, undefined, { quotaRemainingPct: 85 });
-  assert.equal(rMath.model, 'gpt-6.2-astra');
+  assert.equal(rMath.model, 'gpt-6.3-astra');
   const rApi = pickModel('Corrige le bug SQL dans l endpoint /api/users', ALL_POOL, ultraState, undefined, { quotaRemainingPct: 85 });
-  assert.equal(rApi.model, 'gpt-6.2-astra');
+  assert.equal(rApi.model, 'gpt-6.3-astra');
 
   // 4. Images IA -> GPT Image 2.6 Sunburst
   const rImg = pickModel('Génère une affiche minimaliste 4K de Paris', ALL_POOL, ultraState, undefined, { quotaRemainingPct: 85 });
@@ -99,17 +99,15 @@ test('v2.20.0 mode Personnalisé (preferredModel) force le modèle choisi et bas
   assert.equal(rDepleted.model, 'ministral-14b-latest');
   assert.equal(rDepleted.quotaBypass, true);
 
-  // Vérification structure UI v2.20 (emblème FS, géométrie sub-pixel --p-ratio, tiroir Personnalisé)
+  // Vérification structure UI v3 restaurée (emblème FS, tiroir Personnalisé, badge v4.0.0)
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
-  assert.match(html, /id="powerFsIco"/);
-  assert.match(html, /id="powerTeamRow"/);
-  assert.match(html, /id="powerCustomWrap"/);
-  assert.match(html, /id="pcustTextList"/);
-  assert.match(html, /id="pcustImgList"/);
-  assert.match(html, /power-knob-rail/);
-  assert.match(html, /power-fill-grad/);
-  assert.match(html, /power-card\.is-auto/);
-  assert.match(html, /translate3d\(calc\(var\(--p-ratio/);
+  const css = readFileSync(new URL('../sidecars/fs_atg_panel/panel.css', import.meta.url), 'utf-8');
+  assert.match(html, /id="heroVerBadge">v4\.0\.0</);
+  assert.match(html, /id="tab-dash"/);
+  assert.match(html, /id="tab-models"/);
+  assert.match(html, /id="tab-mcp"/);
+  assert.match(html, /id="tab-settings"/);
+  assert.match(css, /--fs-accent/);
 
   // Auto choisit seul entre Léger (0%), Standard (doc/texte), Élevé (backend/UI) et Ultra (architecture/complexe)
   const autoFreeState = { ...DEFAULT_STATE, reasoningEffort: 'auto', routingProfile: 'auto' };
@@ -117,8 +115,6 @@ test('v2.20.0 mode Personnalisé (preferredModel) force le modèle choisi et bas
   assert.equal(pickModel('Corrige une typo dans README.md', ALL_POOL, { ...autoFreeState, mistralFirstForSimple: false }, undefined, { quotaRemainingPct: 80 }).tier, 'light');
   assert.equal(pickModel('Corrige le bug SQL dans endpoint API', ALL_POOL, autoFreeState, undefined, { quotaRemainingPct: 80 }).tier, 'medium');
   assert.equal(pickModel('Refonte complète d architecture multi-fichiers et sécurité', ALL_POOL, autoFreeState, undefined, { quotaRemainingPct: 80 }).tier, 'heavy');
-  assert.match(html, /v2\.20\.1/);
-  assert.doesNotMatch(html, /radial-gradient/i);
 });
 
 test('la réserve protège aussi le seuil exact en Ultra et avec un modèle préféré', () => {

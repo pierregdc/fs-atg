@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, isAbsolute, resolve } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { logEvent } from './logger.mjs';
 
@@ -226,6 +226,24 @@ print(json.dumps({"ok": False}))`;
 }
 
 /** Reads Markdown/text/CSV/HTML/Office (.docx/.pptx/.xlsx) or PDF into clean Markdown without external deps. */
+const sensitiveDocument = /(^|\/)(?:\.env.*|\.ssh|\.aws|\.git|\.npmrc|\.fsatg.*|id_(rsa|ed25519)|(?:.*[._-])?(credentials?|secrets?|tokens?)(?:[._-].*)?|.*\.(key|pem|pfx|p12))(?:\/|$)/i;
+
+export function approvedDocument(path, approved) {
+  if (!isAbsolute(path) || approved !== path || !/\.(?:docx|pptx|xlsx|pdf|csv|tsv|md|txt)$/i.test(path)) {
+    throw new Error('Autorisation explicite requise pour ce document.');
+  }
+  const raw = path.replaceAll('\\', '/');
+  if ((!/^[a-z]:\//i.test(raw) && process.platform === 'win32') || raw.startsWith('//') || raw.slice(2).includes(':') || /(?:^|\/)\./.test(raw) || sensitiveDocument.test(raw) || /(?:^|\/)(?:AppData|Windows|ProgramData|node_modules|\.git|\.codex|\.gemini|secrets?|passwords?|mots.de.passe)(?:[._ /-]|$)/i.test(raw)) {
+    throw new Error('Document sensible ou chemin exclu.');
+  }
+  const abs = resolve(path);
+  const actual = realpathSync.native(abs);
+  if (actual !== abs || !lstatSync(abs).isFile()) {
+    throw new Error('Lien ou chemin indirect non admis.');
+  }
+  return { workspaceRoot: dirname(abs), path: basename(abs) };
+}
+
 export async function executeDocRead({
   path,
   workspaceRoot = '',
