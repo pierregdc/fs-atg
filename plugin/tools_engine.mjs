@@ -223,8 +223,26 @@ export function isWriteRequested(permissionMode, executionMode, useClientTools =
   return useClientTools !== false && !READ_ONLY_EXECUTION_MODES.has(executionMode) && perm !== 'plan';
 }
 
-/** Returns fixed tool array for the active permission & execution mode. */
-export function toolsForPermissionMode(permissionMode = 'acceptEdits', executionMode = 'generate') {
+/** Returns tool names filtered by permission mode and optional granular agent capabilities. */
+export function toolsForPermissionMode(permissionMode = 'acceptEdits', executionMode = 'generate', capabilities = null) {
+  if (capabilities && typeof capabilities === 'object') {
+    const out = new Set();
+    if (capabilities.readFiles !== false) {
+      for (const t of READ_TOOLS) out.add(t);
+    }
+    const allowWrite = capabilities.writeFiles === true && !READ_ONLY_EXECUTION_MODES.has(executionMode) && permissionMode !== 'plan';
+    const allowShell = capabilities.runCommands === true && !READ_ONLY_EXECUTION_MODES.has(executionMode) && permissionMode !== 'plan';
+    if (allowWrite) {
+      for (const t of EDIT_TOOLS) out.add(t);
+    }
+    if (allowShell) {
+      for (const t of FULL_TOOLS) {
+        if (t === 'edit_file' || t === 'write_file') continue;
+        out.add(t);
+      }
+    }
+    return [...out];
+  }
   if (READ_ONLY_EXECUTION_MODES.has(executionMode) || permissionMode === 'plan') {
     return READ_TOOLS;
   }
@@ -833,12 +851,12 @@ function matchGlobSimple(relPath, pattern) {
 }
 
 /** Creates an isolated, permission-enforced workspace tool runner for one delegation job. */
-export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', jobId = null, onMutation, onCommand, onChecklist }) {
+export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', capabilities = null, jobId = null, onMutation, onCommand, onChecklist }) {
   const freshness = new FreshnessTracker();
   const mutations = new Map();
   const commandsRun = [];
   const todoItems = [];
-  const allowedTools = new Set(toolsForPermissionMode(permissionMode));
+  const allowedTools = new Set(toolsForPermissionMode(permissionMode, 'generate', capabilities));
 
   async function runMatchingPostHooks(toolName, relPath) {
     if (permissionMode !== 'full') return '';

@@ -152,12 +152,12 @@
   letter-spacing: -0.025em;
   margin: 0;
   text-wrap: balance;
-  outline: none;
 }
 
-.gs-title:focus,
 .gs-title:focus-visible {
-  outline: none !important;
+  outline: 2px solid var(--fs-accent-hover, #5294FF);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 .gs-intro,

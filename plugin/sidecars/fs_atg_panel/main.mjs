@@ -925,7 +925,7 @@ async function runJob(job) {
       job.executionMode !== 'patch' &&
       !route.enableCanvas
     );
-    const clientTools = useTools ? toolsForPermissionMode(job.permissionMode, job.executionMode) : [];
+    const clientTools = useTools ? toolsForPermissionMode(job.permissionMode, job.executionMode, job.capabilities || null) : [];
     job.quotaEstimate = estimateFsQuotaAfter({
       model: route.model,
       remainingPct: q?.remainingPct ?? null,
@@ -943,6 +943,7 @@ async function runJob(job) {
       ? createWorkspaceToolRunner({
         workspaceRoot: wsRoot,
         permissionMode: job.permissionMode,
+        capabilities: job.capabilities || null,
         jobId: job.id,
         onMutation: (list) => { recordActivity(job, 'Fichier modifié'); job.filesWritten = list; job.activityPhase = 'file_done'; },
         onCommand: (list) => { recordActivity(job, 'Fin de commande · code ' + (list.at(-1)?.exitCode ?? 'inconnu')); job.commandsRun = list; job.activityPhase = 'command_done'; },
@@ -2086,9 +2087,11 @@ app.api('/api/computer', async (data) => {
   if (params.action === 'screenshot' && params.screenIndex === undefined && !params.deviceName && !params.region && !params.windowTitle) {
     params.screenIndex = Number(state.selectedScreenIndex ?? 0) || 0;
   }
+  const activeGrant = desktopAccess();
   return await executeComputerAction(params, {
     permissionMode: state.permissionMode || 'acceptEdits',
     computerUseEnabled: state.computerUseEnabled !== false,
+    enforceGrant: Boolean(activeGrant?.until || data?.enforceGrant === true),
   });
 });
 
@@ -2108,7 +2111,7 @@ app.api('/api/agents', async (data) => {
   if (op === 'list') {
     const st = loadState();
     const cachedIds = Array.isArray(modelCache?.ids) ? modelCache.ids : [];
-    const cred = apiCredentialStatus(st);
+    const cred = await apiCredentialStatus(st);
     const hasLiveConn = Boolean(st.hasKey || cred?.configured || cred?.hasKey || cachedIds.length > 0);
     return {
       ok: true,
@@ -2161,6 +2164,7 @@ app.api('/api/agents', async (data) => {
       explicitModel: brief.explicitModel,
       executionMode: brief.executionMode,
       permissionMode: brief.permissionMode,
+      capabilities: brief.capabilities,
       reasoningEffort: st.reasoningEffort || 'deep',
       routingProfile: brief.routingProfile,
       webSearchMode: brief.webSearch,

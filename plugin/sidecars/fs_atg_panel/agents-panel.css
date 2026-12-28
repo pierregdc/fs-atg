@@ -67,9 +67,10 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--fs-muted);
-  font-size: 9.8px;
+  font-size: 10.5px;
   font-weight: 500;
-  padding: 3px 8px;
+  min-height: 24px;
+  padding: 3px 9px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
@@ -256,9 +257,10 @@
   border: 1px solid var(--fs-line-soft);
   background: var(--fs-recessed);
   color: var(--fs-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 550;
-  padding: 4px 8.5px;
+  min-height: 26px;
+  padding: 4px 9px;
   border-radius: 7px;
   cursor: pointer;
   white-space: nowrap;
@@ -347,10 +349,10 @@ body::after {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 76px;
+  height: 54px;
   pointer-events: none;
-  z-index: 100;
-  background: linear-gradient(to top, var(--fs-bg-bottom, #060a14) 38%, transparent 100%);
+  z-index: 90;
+  background: linear-gradient(to top, var(--fs-bg-bottom, #060a14) 24%, transparent 100%);
 }
 
 /* Mobile compact action row */
@@ -453,9 +455,11 @@ dialog.ag-modal::backdrop { background: rgba(5, 8, 16, 0.72); backdrop-filter: b
   font-size: 11.8px;
 }
 .ag-field textarea { resize: vertical; line-height: 1.45; min-height: 78px; }
-.ag-field input:focus, .ag-field select:focus, .ag-field textarea:focus {
-  outline: none;
-  border-color: var(--fs-accent-hover);
+.ag-field input:focus-visible, .ag-field select:focus-visible, .ag-field textarea:focus-visible,
+.ag-link-btn:focus-visible, .ag-add-btn:focus-visible, .ag-modal-tabs button:focus-visible,
+.ag-gallery button:focus-visible, .fs-always-seg button:focus-visible {
+  outline: 2px solid var(--fs-accent-hover, #5294FF);
+  outline-offset: 2px;
 }
 .ag-icon-row {
   display: flex;

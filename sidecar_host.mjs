@@ -30,6 +30,8 @@ const SESSION_TOKEN = (() => {
 function extractRequestToken(req) {
   const custom = req.headers['x-fsatg-token'];
   if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  const sidecar = req.headers['x-sidecar-token'];
+  if (typeof sidecar === 'string' && sidecar.trim()) return sidecar.trim();
   const auth = req.headers.authorization;
   if (typeof auth === 'string') {
     const m = /^Bearer\\s+(.+)$/i.exec(auth.trim());
