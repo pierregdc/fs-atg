@@ -40,12 +40,13 @@ const PROTECTED_TOP_ENTRIES = new Set([
   'mcp_config.json',
   'node_modules',
   '.git',
+  'wallpapers',
 ]);
 
 function isProtectedEntry(name) {
   if (!name) return true;
   if (PROTECTED_TOP_ENTRIES.has(name)) return true;
-  if (/^(?:\.fsatg|\.env|mcp_config\.json(?:\.|$))/i.test(name)) return true;
+  if (/^(?:\.fsatg|wallpapers|\.env|mcp_config\.json(?:\.|$))/i.test(name)) return true;
   return false;
 }
 

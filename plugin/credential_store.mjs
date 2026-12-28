@@ -190,10 +190,10 @@ export async function saveStateCredential(state, value, {
 } = {}) {
   const secret = String(value || '').trim();
   if (!secret) throw new Error('La clé est vide.');
-  if (!keychainSupported()) {
+  if (!keychainSupported() || state?._ephemeral === true) {
     state.apiKey = secret;
-    state.credentialStorage = 'state-file';
-    return { storage: 'state-file' };
+    state.credentialStorage = state?._ephemeral ? 'memory' : 'state-file';
+    return { storage: state.credentialStorage };
   }
   const stored = await write(secret);
   if (!stored?.available) throw new Error('Le trousseau Windows est indisponible : la clé existante est conservée.');
@@ -209,7 +209,7 @@ export async function saveStateCredential(state, value, {
 export async function clearStateCredential(state, {
   remove = deleteCredential,
 } = {}) {
-  if (keychainSupported()) {
+  if (keychainSupported() && state?._ephemeral !== true) {
     const removed = await remove();
     if (!removed?.available) throw new Error('Le trousseau Windows est indisponible : la clé existante est conservée.');
   }
@@ -367,7 +367,7 @@ export async function saveWebSession(state, session) {
 }
 
 export async function clearWebSession(state) {
-  if (keychainSupported()) {
+  if (keychainSupported() && state?._ephemeral !== true) {
     await deleteChunkedCredential(SESSION_CREDENTIAL_TARGET);
   }
   if (state && typeof state === 'object') {
@@ -377,5 +377,111 @@ export async function clearWebSession(state) {
     state.webSessionConfigured = false;
     delete state.webSessionStorage;
     delete state.webSessionUpdatedAt;
+  }
+}
+
+export function sanitizeAccountId(accountId) {
+  const clean = String(accountId || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return clean || 'default';
+}
+
+export function accountApiTarget(accountId) {
+  const id = sanitizeAccountId(accountId);
+  return id === 'default' ? CREDENTIAL_TARGET : `FranceStudent.ATG.Account.${id}.ApiKey.v1`;
+}
+
+export function accountSessionTarget(accountId) {
+  const id = sanitizeAccountId(accountId);
+  return id === 'default' ? SESSION_CREDENTIAL_TARGET : `FranceStudent.ATG.Account.${id}.WebSession.v1`;
+}
+
+export async function readAccountSecret(state, accountId) {
+  const id = sanitizeAccountId(accountId);
+  if (id === 'default') {
+    const webSession = await readWebSession(state).catch(() => null);
+    if (webSession?.sessionToken) return { mode: 'web-session', webSession, apiKey: '' };
+    const api = await resolveStateCredential(state).catch(() => ({ value: '' }));
+    return { mode: api?.value ? 'api-key' : 'none', webSession: null, apiKey: String(api?.value || '') };
+  }
+
+  if (!keychainSupported() || state?._ephemeral === true) {
+    const bag = state?._ephemeralAccountSecrets?.[id] || null;
+    if (bag?.webSession?.sessionToken) return { mode: 'web-session', webSession: normalizeWebSession(bag.webSession), apiKey: '' };
+    if (bag?.apiKey) return { mode: 'api-key', webSession: null, apiKey: String(bag.apiKey) };
+    return { mode: 'none', webSession: null, apiKey: '' };
+  }
+
+  try {
+    const sess = await readChunkedCredential(accountSessionTarget(id));
+    if (sess?.available && sess.value) {
+      const parsed = normalizeWebSession(JSON.parse(sess.value));
+      if (parsed?.sessionToken) return { mode: 'web-session', webSession: parsed, apiKey: '' };
+    }
+  } catch { /* ignore */ }
+
+  try {
+    const keyRes = await readCredential(accountApiTarget(id));
+    if (keyRes?.available && keyRes.value) {
+      return { mode: 'api-key', webSession: null, apiKey: String(keyRes.value) };
+    }
+  } catch { /* ignore */ }
+
+  return { mode: 'none', webSession: null, apiKey: '' };
+}
+
+export async function saveAccountSecret(state, accountId, { apiKey = '', webSession = null } = {}) {
+  const id = sanitizeAccountId(accountId);
+  const normSession = webSession ? normalizeWebSession(webSession) : null;
+  const cleanKey = String(apiKey || '').trim();
+  if (!normSession && !cleanKey) throw new Error('Aucun secret valide à enregistrer pour ce compte.');
+
+  if (id === 'default') {
+    if (normSession) {
+      const res = await saveWebSession(state, normSession);
+      await clearStateCredential(state).catch(() => {});
+      return { ...res, mode: 'web-session' };
+    }
+    const res = await saveStateCredential(state, cleanKey);
+    await clearWebSession(state).catch(() => {});
+    return { ...res, mode: 'api-key' };
+  }
+
+  if (!keychainSupported() || state?._ephemeral === true) {
+    if (!state._ephemeralAccountSecrets || typeof state._ephemeralAccountSecrets !== 'object') {
+      state._ephemeralAccountSecrets = {};
+    }
+    state._ephemeralAccountSecrets[id] = normSession
+      ? { webSession: normSession, apiKey: '' }
+      : { webSession: null, apiKey: cleanKey };
+    return { storage: state?._ephemeral ? 'memory' : 'state-file', mode: normSession ? 'web-session' : 'api-key' };
+  }
+
+  if (normSession) {
+    const serialized = JSON.stringify(normSession);
+    const stored = await writeChunkedCredential(serialized, accountSessionTarget(id));
+    if (!stored?.available) throw new Error('Trousseau OS indisponible pour ce compte.');
+    await deleteCredential(accountApiTarget(id)).catch(() => {});
+    return { storage: 'windows-credential-manager', mode: 'web-session' };
+  }
+
+  const stored = await writeCredential(cleanKey, accountApiTarget(id));
+  if (!stored?.available) throw new Error('Trousseau OS indisponible pour ce compte.');
+  await deleteChunkedCredential(accountSessionTarget(id)).catch(() => {});
+  return { storage: 'windows-credential-manager', mode: 'api-key' };
+}
+
+export async function deleteAccountSecret(state, accountId) {
+  const id = sanitizeAccountId(accountId);
+  if (id === 'default') {
+    await clearStateCredential(state).catch(() => {});
+    await clearWebSession(state).catch(() => {});
+    return;
+  }
+  if (state?._ephemeralAccountSecrets && Object.prototype.hasOwnProperty.call(state._ephemeralAccountSecrets, id)) {
+    delete state._ephemeralAccountSecrets[id];
+  }
+  if (keychainSupported() && state?._ephemeral !== true) {
+    await deleteChunkedCredential(accountSessionTarget(id)).catch(() => {});
+    await deleteCredential(accountApiTarget(id)).catch(() => {});
   }
 }

@@ -1,10 +1,21 @@
 // Shared by the Node, Windows and Unix installers, before npm install.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const source = dirname(fileURLToPath(import.meta.url));
-const protectedEntry = /^(?:node_modules$|\.git$|tests$|\.fsatg|\.env|mcp_config\.json(?:\.|$))/i;
+const protectedEntry = /^(?:node_modules$|\.git$|tests$|\.fsatg|\.env|mcp_config\.json(?:\.|$)|mcp_registry_snapshot\.json$)/i;
+
+// Skills removed in v4.0.0 to eliminate prompt bloat & overlap with Antigravity built-ins/plugins.
+export const OBSOLETE_SKILLS = Object.freeze([
+  'francestudent', 'fs-send', 'fs-plan', 'fs-dry-run',
+  'fs-eco', 'fs-fast', 'fs-quality', 'fs-security', 'fs-refactor',
+  'fs-medium', 'fs-fable', 'fs-gpt', 'fs-new', 'fs-compact',
+  'fs-diagnostics', 'fs-apply', 'fs-undo',
+  'arena', 'blender', 'browse', 'canvas', 'chrome', 'computer',
+  'data', 'doc', 'eco', 'max', 'remember', 'research', 'think',
+  'vision', 'voice', 'watch', 'web',
+]);
 
 function assertPlain(path) {
   if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`Lien refusé : ${path}`);
@@ -19,15 +30,31 @@ function configuration(target) {
   if (typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers) || Array.isArray(config)) {
     throw new Error('Configuration MCP invalide. Fichier conservé.');
   }
-  const current = config.mcpServers['fs-atg'];
-  const script = join(target, 'mcp_server.mjs').replaceAll('\\', '/');
-  if (current) {
-    if (!Array.isArray(current.args) || !current.args.some(arg => String(arg).includes('<HOME>'))) return;
-    current.args = current.args.map(arg => String(arg).includes('<HOME>') ? script : arg);
-  } else {
-    config.mcpServers['fs-atg'] = { command: 'node', args: [script], env: { FS_ATG_IDE: 'antigravity' } };
+
+  // Purge legacy fs-scan-* entries (Discord, Roblox, Docker, K8s...) that bloated Antigravity's tool schemas.
+  for (const key of Object.keys(config.mcpServers)) {
+    if (/^fs-scan-/i.test(key)) {
+      delete config.mcpServers[key];
+    }
   }
-  return () => writeFileSync(path, JSON.stringify(config, null, 2) + '\n');
+
+  // Portable Antigravity plugin config using ${PLUGIN_ROOT} (works for every user on Windows/macOS/Linux).
+  const prevEnv = (config.mcpServers['fs-atg'] && typeof config.mcpServers['fs-atg'].env === 'object')
+    ? config.mcpServers['fs-atg'].env
+    : {};
+  config.mcpServers['fs-atg'] = {
+    command: 'node',
+    args: ['${PLUGIN_ROOT}/mcp_server.mjs'],
+    env: {
+      ...prevEnv,
+      FS_ATG_IDE: 'antigravity',
+    },
+  };
+
+  return () => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  };
 }
 
 export function installFiles(destination, from = source) {
@@ -49,8 +76,16 @@ export function installFiles(destination, from = source) {
     }
   }
   list();
-  for (const name of ['plugin.json', 'package.json', 'mcp_server.mjs', 'tools_engine.mjs', 'fs_core.mjs', 'deferred_work.mjs',
-    'sidecars/fs_atg_panel/main.mjs', 'sidecars/fs_atg_panel/account-panel.js', 'sidecars/fs_atg_panel/index.html']) {
+  for (const name of [
+    'plugin.json', 'package.json', 'hooks.json', 'hooks/auto_delegate_hook.mjs',
+    'mcp_server.mjs', 'tools_engine.mjs',
+    'fs_core.mjs', 'mcp_hub.mjs', 'deferred_work.mjs', 'agents_store.mjs',
+    'sidecars/fs_atg_panel/main.mjs', 'sidecars/fs_atg_panel/index.html',
+    'sidecars/fs_atg_panel/panel.css', 'sidecars/fs_atg_panel/panel-api.js',
+    'sidecars/fs_atg_panel/setup.css', 'sidecars/fs_atg_panel/setup.js',
+    'sidecars/fs_atg_panel/agents-panel.js', 'sidecars/fs_atg_panel/agents-panel.css',
+    'sidecars/fs_atg_panel/interactions.js', 'sidecars/fs_atg_panel/project_actions.mjs',
+  ]) {
     if (!files.includes(join(name))) throw new Error(`Source incomplète : ${name}`);
   }
   if (rel) {
@@ -62,6 +97,24 @@ export function installFiles(destination, from = source) {
       if (existsSync(dst) && expected.equals(readFileSync(dst))) continue;
       copyFileSync(src, dst);
       if (!expected.equals(readFileSync(dst))) throw new Error(`Copie incomplète : ${name}`);
+    }
+    // Remove obsolete bloated skills and legacy 296KB registry snapshot on upgrade.
+    const installedSkillRoot = resolve(target, 'skills');
+    for (const name of OBSOLETE_SKILLS) {
+      const candidate = resolve(installedSkillRoot, name);
+      if (candidate.startsWith(`${installedSkillRoot}${sep}`) && existsSync(candidate)) {
+        rmSync(candidate, { recursive: true, force: true });
+      }
+    }
+    const legacySnapshot = resolve(target, 'mcp_registry_snapshot.json');
+    if (existsSync(legacySnapshot)) {
+      rmSync(legacySnapshot, { force: true });
+    }
+    for (const stalePanelFile of ['app.css', 'app.js']) {
+      const stalePath = resolve(target, 'sidecars', 'fs_atg_panel', stalePanelFile);
+      if (existsSync(stalePath)) {
+        rmSync(stalePath, { force: true });
+      }
     }
   }
   saveConfig?.();

@@ -56,7 +56,7 @@ test('v2.10.0 le mode de raisonnement (max / deep / standard / auto) a un impact
   const rWebStd = pickModel(webPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'standard' }, undefined, { quotaRemainingPct: 85 });
   const rWebStdNoMistral = pickModel(webPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'standard', mistralFirstForSimple: false }, undefined, { quotaRemainingPct: 85 });
   assert.equal(rWebMax.category, 'web_research');
-  assert.equal(rWebMax.model, 'gpt-6.2-astra');
+  assert.equal(rWebMax.model, 'gpt-6.3-astra');
   assert.equal(rWebDeep.model, 'gpt-6.2-sol');
   assert.equal(rWebStd.model, 'ministral-14b-latest');
   assert.equal(rWebStd.quotaBypass, true);
@@ -64,7 +64,7 @@ test('v2.10.0 le mode de raisonnement (max / deep / standard / auto) a un impact
 
   // 3. Backend / Debug : GPT-6.2 Astra en Max, GPT-6.2 Sol en Approfondi, Luna en Standard Eco
   const backendPrompt = 'Corrige le bug SQL dans l endpoint /api/users';
-  assert.equal(pickModel(backendPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-astra');
+  assert.equal(pickModel(backendPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.3-astra');
   assert.equal(pickModel(backendPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'deep' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-sol');
 
   // 4. Frontend UI : Claude Opus en Max, Sonnet en Approfondi et Auto (jamais déclassé en Mistral sur une vraie UI)
@@ -80,17 +80,17 @@ test('v2.10.0 le mode de raisonnement (max / deep / standard / auto) a un impact
   // 5. Intégration / DevOps, Vision / Computer Use, Maths / Sécurité, 3D Blender, Exploration code
   const devopsPrompt = 'Configure le pipeline CI/CD GitHub Actions avec Docker et webhook Stripe';
   assert.equal(pickModel(devopsPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).category, 'integration_devops');
-  assert.equal(pickModel(devopsPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-astra');
+  assert.equal(pickModel(devopsPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.3-astra');
   assert.equal(pickModel(devopsPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'deep' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-sol');
 
   const visionPrompt = 'Analyse cette capture d écran et clique sur le bouton Paramètres';
   assert.equal(pickModel(visionPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).category, 'vision_computer');
-  assert.equal(pickModel(visionPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-astra');
+  assert.equal(pickModel(visionPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.3-astra');
   assert.equal(pickModel(visionPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'deep' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.1-terra');
 
   const mathPrompt = 'Fais une preuve mathématique et une analyse statistique des percentiles P95';
   assert.equal(pickModel(mathPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).category, 'data_math');
-  assert.equal(pickModel(mathPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-astra');
+  assert.equal(pickModel(mathPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'max' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.3-astra');
   assert.equal(pickModel(mathPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'deep' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6.2-sol');
   assert.equal(pickModel(mathPrompt, ALL_POOL, { ...DEFAULT_STATE, reasoningEffort: 'standard' }, undefined, { quotaRemainingPct: 85 }).model, 'gpt-6-luna');
 
@@ -362,15 +362,11 @@ test('v2.10.0 matrice récapitulative, versions synchronisées et refonte UI san
   const pluginJson = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf-8'));
   assert.equal(CONNECTOR_VERSION, pkg.version);
   assert.equal(pluginJson.version, pkg.version);
-  assert.match(pkg.version, /^2\.(1[0-9]|[2-9]\d)\.\d+$/);
+  assert.match(pkg.version, /^(?:2\.(?:1[0-9]|[2-9]\d)|[3-9]\.\d+)\.\d+$/);
 
-  // Refonte UI : nouveaux contrôles présents, ARIA cohérente et absence de dégradés néon « IA »
+  // Panneau v4 avec visuel v3 restauré : contrôles présents et ARIA cohérente
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
   for (const id of [
-    'routingPreviewStrip',
-    'routingPreviewGrid',
-    'openMatrixQuickBtn',
-    'imageGenSeg',
     'modelsSubSeg',
     'subtab-models-catalog',
     'subtab-models-matrix',
@@ -383,7 +379,6 @@ test('v2.10.0 matrice récapitulative, versions synchronisées et refonte UI san
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `élément #${id} présent dans le panneau`);
   }
-  assert.doesNotMatch(html, /radial-gradient/i, 'aucun halo radial-gradient néon « IA »');
   assert.doesNotMatch(html, /#AF52DE|#5E5CE6|rgba\(\s*94\s*,\s*92\s*,\s*230/i, 'aucune teinte violette néon IA dans le thème');
 });
 

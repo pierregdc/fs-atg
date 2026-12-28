@@ -1,14 +1,12 @@
 {
   "name": "fs-atg",
   "displayName": "France Student [ATG]",
-  "description": "France Student pour Antigravity. Délégation, suivi des tâches, modèles texte et image, quotas et connecteurs MCP.",
-  "version": "2.20.1",
+  "description": "France Student pour Antigravity : délégation de tâches techniques pour économiser vos tokens, suivi clair et hub MCP productivité.",
+  "version": "4.0.0",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
-    "Utilise /fs pour déléguer cette modification à France Student",
-    "Utilise /plan pour analyser la tâche sans modifier de fichier",
-    "Utilise /patch pour proposer un diff à valider",
-    "Utilise /web pour faire une recherche avec sources",
-    "Utilise /quota pour vérifier le budget France Student"
+    "Utilise /fs pour déléguer cette tâche à France Student",
+    "Utilise /plan pour analyser sans modifier de fichier",
+    "Utilise /mcp pour activer ou tester un connecteur productivité"
   ]
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const panelPath = new URL('../plugin/sidecars/fs_atg_panel/index.html', import.meta.url);
+const panelPath = new URL('../plugin/sidecars/fs_atg_panel/panel.css', import.meta.url);
 const EXPECTED_THEMES = ['fs', 'slate', 'night', 'black', 'gray', 'red', 'green', 'yellow'];
 
 function parseHex(hex) {
@@ -61,7 +61,7 @@ function extractVars(block) {
 
 function parseThemeTokens(html) {
   const rootMatch = html.match(/:root\s*\{([^}]+)\}/);
-  assert.ok(rootMatch, 'bloc :root introuvable dans index.html');
+  assert.ok(rootMatch, 'bloc :root introuvable dans panel.css');
   const rootVars = extractVars(rootMatch[1]);
 
   const themes = { fs: { ...rootVars } };
@@ -70,7 +70,7 @@ function parseThemeTokens(html) {
   }
 
   const glassMatch = html.match(/body\.ui-liquid-glass,\s*body\[data-theme\]\.ui-liquid-glass\s*\{([^}]+)\}/);
-  assert.ok(glassMatch, 'bloc Liquid Glass introuvable dans index.html');
+  assert.ok(glassMatch, 'bloc Liquid Glass introuvable dans panel.css');
   const glassVars = extractVars(glassMatch[1]);
 
   return { themes, glassVars };
@@ -205,7 +205,7 @@ test('sélecteurs CSS : tokens sémantiques appliqués et repli forced-colors pr
   const html = await readFile(panelPath, 'utf8');
 
   assert.match(html, /\.link-btn\s*\{[^}]*color:\s*var\(--fs-accent-text\)/);
-  assert.match(html, /select,\s*input\[type="text"\],\s*input\[type="password"\],\s*input\[type="number"\],\s*textarea\s*\{[^}]*border:\s*1px solid var\(--fs-border-interactive\)/);
+  assert.match(html, /select,\s*input\[type="text"\](?:,\s*input\[type="[^"]+"\])*,\s*textarea\s*\{[^}]*border:\s*1px solid var\(--fs-border-interactive\)/);
   assert.match(html, /input:focus,\s*select:focus,\s*textarea:focus\s*\{[^}]*var\(--fs-focus-ring\)/);
   assert.match(html, /\.power-track:focus-visible\s*\{[^}]*var\(--fs-focus-ring\)/);
   assert.match(html, /\.gauge-wrap:focus-visible\s+\.gauge\s*\{[^}]*var\(--fs-focus-ring\)/);

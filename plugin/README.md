@@ -1,4 +1,4 @@
-# France Student [ATG] (`fs-atg` v2.20.1)
+# France Student [ATG] (`fs-atg` v3.0.0)
 
 Orchestrateur **France Student** complet pour **Antigravity** (Serveur MCP + Sidecar HTML/Node.js avec **8 thèmes** dont **Full Black**, **Mode Liquid Glass** translucide, **curseur de puissance GPU**, **onglet MCP dédié**, **Auto-Updater GitHub** et **Computer Use autonome**).
 
@@ -13,7 +13,32 @@ Il délègue l’exploration, la planification, l’édition atomique de code (`
 
 ---
 
-## Nouveautés / Mises à jour — Changelog v2.20.1
+## Nouveautés / Mises à jour — Changelog v3.0.0
+
+- **Vraies actions IA vérifiées (zéro fausse étape)** : suppression définitive du plan synthétique factice ; chaque tâche affiche uniquement les actions réellement exécutées par l’IA (routage, fichiers lus + lignes/cache, recherches + correspondances, diffs `+N −M`, commandes + code de sortie/durée ms, recherche Web + sources, Canvas, replis automatiques et bilan final).
+- **Double gain Délégation (FS + Antigravity) & fiabilité cascade** : digestion compacte automatique des jobs ayant déjà écrit sur disque (économie massive de tokens Antigravity), cache LRU 5 min / 160 entrées sur les lectures, et correction du faux cooldown `IA non dispo` lors d’une saturation OpenAI (`no responses upstream has available capacity` bascule désormais en 1 saut sur Claude sans bloquer).
+- **Boost Multi-Agent (`fs_team` v3 + lanceur 1-clic)** : jusqu’à **6 spécialistes** en parallèle, auto-spécialisation de modèles complémentaires par rôle (`assignTeamModels`), attente groupée `waitSeconds` + synthèse consolidée en 1 seul appel (`action: "synthesize"` / `buildTeamSynthesis`), et 3 équipes prêtes à l’emploi dans le panneau (*Audit Complet 3 IA*, *Code + UI + Test 3 IA*, *Recherche + Critique 0 %*).
+- **Refonte UI claire & sans badges Bêta** : guides de repère sur chaque onglet pour ne jamais se perdre, animations GPU 60 fps maîtrisées (avec chiffres tabulaires), retrait des badges `Bêta` après validation poussée (tests unitaires + 3 modèles différents sur 3 tâches réelles), intégration App Desktop enrichie (détection version, cache process 12s, ouverture directe) et timer inactif à 0 réveil CPU.
+
+---
+
+## Historique — Changelog v2.22.0
+
+- **Mode Auto « Flotte Complète » (tous les modèles, plus seulement Astra/Sonnet)** : affichage et orchestration en direct de toute la flotte active (`Ministral 0 %`, `Haiku 5.5`, `Luna 6`, `Terra 6.1`, `Sol 6.2`, `Sonnet 5.5`, `Fable 5.2`, `Opus 5.5`, `Astra 6.3` et futurs modèles), avec évitement automatique des fournisseurs en incident (`/public/alerts`) et explication en français clair à chaque décision.
+- **Boîte rapide + Prompt Booster 0 % + Duel 2 IA sur Accueil** : tape ta demande avec prévisualisation X-Ray en direct (modèle + coût estimé avant d’envoyer), améliore ton brouillon gratuitement via Mistral (`0 %` quota) avec **Booster (0 %)**, ou lance un **Duel 2 IA** parallèle entre deux fournisseurs complémentaires.
+- **Actions 1-clic sur chaque compte rendu & Palette `Ctrl+K`** : escalade **`⬆ Plus fort`** vers le palier supérieur, **`✓ Relecture 0 %`** gratuite, **`📋 Copier les sources`**, barre visuelle de répartition de la flotte et recherche globale instantanée.
+
+---
+
+## Historique — Changelog v2.21.0
+
+- **Fonds d’écran persistants & Coffre-fort externe (`~/.gemini/fs-atg-userdata`)** : 6 fonds intégrés + import d’images personnalisées (PNG/JPG/WebP/GIF/AVIF) avec réglage d’assombrissement et de flou, sauvegardés hors du dossier plugin pour survivre aux mises à jour d’Antigravity, aux réinstallations et aux changements de port.
+- **Routeur Auto 2 axes (complexité × spécialité) & auto-compression serveur** : sélection adaptative de `Ministral 0 %` / `Luna` / `Haiku` (trivial/léger) à `Sonnet 5.5` / `Sol 6.2` / `Terra 6.1` (moyen) jusqu’à `Opus 5.5` / `Astra 6.3` / `Fable 5.2` (critique/détaillé), garde-fou sur les textes collés, et pilotage automatique de `promptCompression`.
+- **Studio X-Ray, Presets Recherche Web Anti-Slop, Analytics 30j & Vrai Stop Serveur** : simulateur X-Ray local 0 % quota, filtres officiels `/user/web-search-domains` (*Docs Dev*, *Sciences*, *Anti-Slop*), sparkline 7j/30j `/user/tokenusage`, badge Power-Ups, alertes live, recherche Cloud `/chats/search`, liaison Projet FS, Relecture 0 % Mistral et annulation serveur instantanée (`/chats/{id}/stream/cancel`).
+
+---
+
+## Historique — Changelog v2.20.1
 
 - **8 thèmes & vrai Mode Glass** : **Bleu FS**, **Ardoise**, **Minuit**, **Full Black** (OLED), **Gris**, **Rouge**, **Vert** et **Jaune**, avec harmonisation complète des boutons, pilules, focus et anneaux d'accent ; le **Mode Glass** garde le fond du thème actif et floute/réfracte les cartes et le dock flottant.
 - **Refonte UI complète & fluide** : interface sombre épurée en **4 onglets** (**Accueil**, **Modèles**, **MCP**, **Réglages**), suppression des doublons et transitions GPU 60 fps.
