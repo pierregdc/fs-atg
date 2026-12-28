@@ -1,10 +1,11 @@
 /**
  * Auto-Updater GitHub pour France Student [ATG]
- * Vérifie automatiquement les mises à jour sur pierregdc/fs-atg (branche main)
- * sans subir le rate-limit GitHub API (source primaire raw.githubusercontent.com + cache-buster)
- * et peut les installer automatiquement en arrière-plan sans jamais écraser :
+ * Vérifie les mises à jour via les releases taguées GitHub sur pierregdc/fs-atg
+ * (avec vérification SHA-256 quand une somme de contrôle est publiée) et refuse
+ * le téléchargement mutable main.zip ainsi que tout npm install automatique non sollicité.
+ * Préserve toujours :
  * - mcp_config.json (chemins spécifiques au PC de l'utilisateur)
- * - node_modules/ (sauf réinstallation npm si package.json change)
+ * - node_modules/ (sauf réinstallation explicite avec allowNpmInstall: true)
  * - .fsatg_* (état local, clés/sessions, politiques de modèles, mémoire, undo, logs)
  */
 import {
@@ -20,6 +21,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { syncAgentsRule } from './fs_core.mjs';
@@ -86,9 +88,8 @@ export function compareSemver(a, b) {
 }
 
 /**
- * Vérifie sur GitHub si une version ou un commit plus récent est disponible sur main.
- * Utilise raw.githubusercontent.com (sans rate-limit, avec cache-buster) en source primaire
- * et api.github.com en enrichissement (non bloquant si rate-limité).
+ * Vérifie sur GitHub si une release taguée plus récente est disponible (releases/latest)
+ * et récupère l'empreinte SHA-256 éventuelle publiée en asset de release.
  */
 export async function checkForGithubUpdate({ fetchImpl = fetch, force = false, pluginDir = __dirname, metaFile = UPDATE_META_FILE } = {}) {
   const localVersion = readLocalPluginVersion(pluginDir);
@@ -103,68 +104,79 @@ export async function checkForGithubUpdate({ fetchImpl = fetch, force = false, p
   const ua = `FranceStudent-ATG/${localVersion}`;
 
   try {
-    const pkgUrl = `https://raw.githubusercontent.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/${GITHUB_BRANCH}/plugin/package.json?t=${now}`;
-    const commitUrl = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/commits/${GITHUB_BRANCH}`;
-
-    const [pkgRes, commitRes] = await Promise.all([
-      fetchImpl(pkgUrl, {
-        headers: { 'User-Agent': ua, 'Cache-Control': 'no-cache' },
-        signal: controller.signal,
-      }).catch(() => null),
-      fetchImpl(commitUrl, {
-        headers: { 'User-Agent': ua, Accept: 'application/vnd.github+json' },
-        signal: controller.signal,
-      }).catch(() => null),
-    ]);
+    const releaseUrl = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases/latest`;
+    const relRes = await fetchImpl(releaseUrl, {
+      headers: { 'User-Agent': ua, Accept: 'application/vnd.github+json' },
+      signal: controller.signal,
+    }).catch(() => null);
 
     let remoteVersion = null;
-    if (pkgRes && pkgRes.ok) {
-      try {
-        const remotePkg = await pkgRes.json();
-        if (remotePkg?.version) remoteVersion = String(remotePkg.version).trim();
-      } catch { /* ignore */ }
-    }
-
-    let remoteSha = '';
+    let releaseTag = null;
+    let releaseZipUrl = null;
+    let expectedSha256 = null;
     let commitMessage = '';
     let commitDate = null;
-    if (commitRes && commitRes.ok) {
-      try {
-        const commitData = await commitRes.json();
-        remoteSha = String(commitData?.sha || '').trim();
-        commitMessage = String(commitData?.commit?.message || '').split('\n')[0].trim();
-        commitDate = commitData?.commit?.committer?.date || commitData?.commit?.author?.date || null;
-      } catch { /* ignore */ }
+    let htmlUrl = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/releases`;
+
+    if (relRes && relRes.ok) {
+      const rel = await relRes.json().catch(() => null);
+      if (rel?.tag_name && /^v?\d+\.\d+\.\d+/i.test(rel.tag_name)) {
+        releaseTag = String(rel.tag_name).trim();
+        remoteVersion = releaseTag.replace(/^v/i, '');
+        commitMessage = String(rel.name || rel.tag_name).trim();
+        commitDate = rel.published_at || null;
+        htmlUrl = rel.html_url || htmlUrl;
+        releaseZipUrl = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/archive/refs/tags/${encodeURIComponent(releaseTag)}.zip`;
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const sumAsset = assets.find((a) => /sha256|checksum/i.test(String(a?.name || '')) && /^https:\/\/github\.com\//i.test(String(a?.browser_download_url || '')));
+        if (sumAsset) {
+          const sumRes = await fetchImpl(sumAsset.browser_download_url, { headers: { 'User-Agent': ua }, signal: controller.signal }).catch(() => null);
+          if (sumRes?.ok) {
+            const sumText = await sumRes.text().catch(() => '');
+            const m = sumText.match(/\b([a-f0-9]{64})\b/i);
+            if (m) expectedSha256 = m[1].toLowerCase();
+          }
+        }
+      }
     }
 
-    if (!remoteVersion && !remoteSha) {
-      const code = commitRes?.status || pkgRes?.status || 'réseau';
-      throw new Error(`Impossible de joindre GitHub (${code})`);
+    if (!remoteVersion) {
+      const code = relRes?.status || 'aucune release taguée';
+      const fallbackResult = {
+        ok: true,
+        repo: `${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`,
+        branch: GITHUB_BRANCH,
+        localVersion,
+        remoteVersion: localVersion,
+        releaseTag: null,
+        updateAvailable: false,
+        note: `Vérification basée sur les releases taguées (${code}).`,
+        releaseUrl: htmlUrl,
+        checkedAt: now,
+      };
+      writeUpdateMeta({ ...meta, lastCheckedAt: now, lastResult: fallbackResult }, metaFile);
+      return fallbackResult;
     }
 
-    const effectiveRemoteVersion = remoteVersion || localVersion;
-    const shortSha = remoteSha ? remoteSha.slice(0, 7) : null;
-    const versionNewer = compareSemver(effectiveRemoteVersion, localVersion) > 0;
-    const shaChanged = Boolean(remoteSha && meta.installedSha && remoteSha !== meta.installedSha);
-    const updateAvailable = versionNewer || (shaChanged && !!remoteVersion && compareSemver(remoteVersion, localVersion) === 0);
-
+    const versionNewer = compareSemver(remoteVersion, localVersion) > 0;
     const result = {
       ok: true,
       repo: `${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`,
       branch: GITHUB_BRANCH,
       localVersion,
-      remoteVersion: effectiveRemoteVersion,
-      installedSha: meta.installedSha ? String(meta.installedSha).slice(0, 7) : null,
-      remoteSha: shortSha,
-      fullRemoteSha: remoteSha || null,
+      remoteVersion,
+      releaseTag,
+      releaseZipUrl,
+      expectedSha256,
+      installedSha: meta.installedSha ? String(meta.installedSha) : null,
+      remoteSha: releaseTag,
       commitMessage,
       commitDate,
-      updateAvailable,
-      releaseUrl: `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/commits/${GITHUB_BRANCH}`,
+      updateAvailable: versionNewer,
+      releaseUrl: htmlUrl,
       checkedAt: now,
     };
 
-    // IMPORTANT : ne jamais écraser meta.installedSha lors d'un simple check (sinon on masque les commits suivants).
     writeUpdateMeta({
       ...meta,
       lastCheckedAt: now,
@@ -203,14 +215,25 @@ function copyTreeFiltered(srcDir, dstDir) {
 }
 
 /**
- * Télécharge l'archive ZIP de la branche main sur GitHub, met à jour les fichiers
- * du plugin France Student [ATG] en préservant mcp_config.json, node_modules et .fsatg_*.
+ * Télécharge l'archive ZIP d'une release taguée GitHub (refuse main.zip), vérifie
+ * l'empreinte SHA-256 si présente/fournie, et met à jour les fichiers du plugin
+ * France Student [ATG] en préservant mcp_config.json, node_modules et .fsatg_*.
  */
-export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirname, metaFile = UPDATE_META_FILE } = {}) {
+export async function applyGithubUpdate({
+  fetchImpl = fetch,
+  pluginDir = __dirname,
+  metaFile = UPDATE_META_FILE,
+  expectedSha256 = null,
+  allowNpmInstall = false,
+} = {}) {
   if (updateInFlight) return await updateInFlight;
   updateInFlight = (async () => {
     const check = await checkForGithubUpdate({ fetchImpl, force: true, pluginDir, metaFile });
-    const zipUrl = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/archive/refs/heads/${GITHUB_BRANCH}.zip?t=${Date.now()}`;
+    if (!check?.ok || !check?.releaseZipUrl || !check?.releaseTag) {
+      throw new Error('Aucune release taguée vérifiable disponible sur GitHub (refus du téléchargement mutable main.zip).');
+    }
+    const zipUrl = check.releaseZipUrl;
+    const requiredHash = String(expectedSha256 || check.expectedSha256 || '').trim().toLowerCase() || null;
     const tempBase = join(tmpdir(), `fs-atg-update-${Date.now()}`);
     const zipPath = join(tempBase, 'update.zip');
     const extractDir = join(tempBase, 'extracted');
@@ -223,6 +246,10 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
       if (!res.ok) throw new Error(`Téléchargement GitHub échoué : HTTP ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length < 1024) throw new Error('Archive ZIP GitHub invalide ou vide.');
+      const actualSha256 = createHash('sha256').update(buf).digest('hex');
+      if (requiredHash && actualSha256 !== requiredHash) {
+        throw new Error(`Empreinte SHA-256 invalide (attendu ${requiredHash.slice(0, 12)}…, reçu ${actualSha256.slice(0, 12)}…).`);
+      }
       writeFileSync(zipPath, buf);
 
       mkdirSync(extractDir, { recursive: true });
@@ -271,7 +298,7 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
       const filesUpdated = copyTreeFiltered(sourcePluginDir, pluginDir);
 
       let npmInstalled = false;
-      if (depsChanged || !existsSync(join(pluginDir, 'node_modules'))) {
+      if (allowNpmInstall && (depsChanged || !existsSync(join(pluginDir, 'node_modules')))) {
         const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
         await execFileAsync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
           cwd: pluginDir,
@@ -292,22 +319,24 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
         autoApplied: false,
         localVersion: newVersion,
         remoteVersion: check.remoteVersion || newVersion,
-        installedSha: check.fullRemoteSha ? check.fullRemoteSha.slice(0, 7) : null,
-        remoteSha: check.remoteSha || null,
+        installedSha: check.releaseTag || null,
+        remoteSha: check.releaseTag || null,
+        archiveSha256: actualSha256,
         commitMessage: check.commitMessage || '',
         filesUpdated,
         npmInstalled,
+        npmInstallRequired: depsChanged && !npmInstalled,
         restartRecommended: true,
         updateAvailable: false,
         checkedAt: now,
       };
       writeUpdateMeta({
         ...meta,
-        installedSha: check.fullRemoteSha || meta.installedSha || null,
+        installedSha: check.releaseTag || meta.installedSha || null,
         lastCheckedAt: now,
         lastResult: finalResult,
       }, metaFile);
-      logEvent('info', 'updater', 'update.applied', `Plugin mis à jour vers v${newVersion} (${filesUpdated} fichiers, commit ${check.remoteSha || 'main'}).`);
+      logEvent('info', 'updater', 'update.applied', `Plugin mis à jour vers v${newVersion} (${filesUpdated} fichiers, tag ${check.releaseTag}, sha256=${actualSha256.slice(0, 12)}).`);
       return finalResult;
     } finally {
       try { rmSync(tempBase, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -323,15 +352,15 @@ export async function applyGithubUpdate({ fetchImpl = fetch, pluginDir = __dirna
  * télécharge et installe automatiquement la mise à jour en arrière-plan.
  */
 export async function checkAndAutoApplyGithubUpdate({
-  autoApply = true,
+  autoApply = false,
   fetchImpl = fetch,
   pluginDir = __dirname,
   metaFile = UPDATE_META_FILE,
 } = {}) {
   const check = await checkForGithubUpdate({ fetchImpl, force: true, pluginDir, metaFile });
-  if (autoApply && check.ok && check.updateAvailable) {
-    logEvent('info', 'updater', 'update.auto_start', `Mise à jour GitHub détectée (v${check.localVersion} → v${check.remoteVersion}) : installation automatique…`);
-    const applied = await applyGithubUpdate({ fetchImpl, pluginDir, metaFile });
+  if (autoApply && check.ok && check.updateAvailable && check.expectedSha256) {
+    logEvent('info', 'updater', 'update.auto_start', `Release taguée vérifiable détectée (${check.releaseTag}) : mise à jour…`);
+    const applied = await applyGithubUpdate({ fetchImpl, pluginDir, metaFile, expectedSha256: check.expectedSha256, allowNpmInstall: false });
     return { ...applied, autoApplied: true };
   }
   return check;

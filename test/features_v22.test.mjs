@@ -33,7 +33,6 @@ import {
   MCP_HUB_CATALOG,
   MCP_HUB_CATEGORIES,
   executeMcpHubAction,
-  executeRobloxBridge,
 } from '../plugin/mcp_hub.mjs';
 import {
   executeArenaAction,
@@ -121,11 +120,12 @@ test('v2.2.1 : timeout outils locaux fixé à 240 s', () => {
   assert.equal(DEFAULT_TOOLS_STREAM_TIMEOUT_MS, 240_000);
 });
 
-test('le catalogue MCP inclut les outils de projet et de coordination', () => {
+test('le catalogue MCP expose la surface minimale v4 (7 outils)', () => {
   const names = MCP_TOOL_CATALOG.map((t) => t.name);
+  assert.equal(names.length, 7);
   for (const expected of [
-    'fs_computer', 'fs_chrome', 'fs_git', 'fs_mcp_hub', 'fs_team',
-    'fs_fetch', 'fs_canvas', 'fs_doc_read', 'fs_media', 'fs_schedule',
+    'fs_delegate', 'fs_job_status', 'fs_team',
+    'fs_undo', 'fs_memory', 'fs_mcp_hub', 'fs_status',
   ]) {
     assert.ok(names.includes(expected), `Outil manquant : ${expected}`);
   }
@@ -172,34 +172,40 @@ test('v2.3.0 : executeSystemAction overview retourne les métriques CPU/RAM/OS',
   assert.ok(res.memory.totalMb > 0);
 });
 
-test('v2.4.0 / v2.6.0 : Hub MCP contient 68+ connecteurs (6 catégories, stdio/HTTP/SSE, IDE auto-detect, Blender & Roblox)', async (t) => {
-  assert.ok(MCP_HUB_CATALOG.length >= 60, `Attendu >= 60 connecteurs, reçu ${MCP_HUB_CATALOG.length}`);
-  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 6);
+test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/SSE, IDE auto-detect)', async (t) => {
+  assert.ok(MCP_HUB_CATALOG.length >= 14 && MCP_HUB_CATALOG.length <= 22, `Attendu 14..22 connecteurs productivité, reçu ${MCP_HUB_CATALOG.length}`);
+  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 4);
   const ids = MCP_HUB_CATALOG.map((c) => c.id);
-  for (const mustHave of [
-    'blender', 'roblox', 'unity', 'unreal', 'godot', 'figma', 'aseprite', 'minecraft', 'obs-studio', 'canva',
-    'firecrawl', 'exa', 'tavily', 'perplexity', 'playwright', 'context7',
-    'sequential-thinking', 'memory', 'qdrant', 'neo4j', 'duckdb',
-    'postgres', 'sqlite', 'docker', 'github', 'stripe', 'home-assistant', 'n8n', 'obsidian', 'discord',
-  ]) {
-    assert.ok(ids.includes(mustHave), `Connecteur manquant : ${mustHave}`);
+  for (const mustHave of ['git', 'fetch', 'documents', 'sqlite', 'context7', 'sequential-thinking', 'github', 'postgres']) {
+    assert.ok(ids.includes(mustHave), `Connecteur productivité manquant : ${mustHave}`);
+  }
+  for (const purged of ['roblox', 'discord', 'minecraft']) {
+    assert.ok(!ids.includes(purged), `Connecteur retiré encore présent : ${purged}`);
   }
 
   const dir = await mkdtemp(join(tmpdir(), 'fs-atg-hub-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configFilePath = join(dir, 'mcp_hub.json');
 
-  const games = await executeMcpHubAction({ action: 'list', category: '3d-games', configFilePath });
-  assert.equal(games.ok, true);
-  assert.ok(games.count >= 12);
+  const code = await executeMcpHubAction({ action: 'list', category: 'code', configFilePath });
+  assert.equal(code.ok, true);
+  assert.ok(code.count >= 4);
 
-  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'unity', configFilePath });
+  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'github', configFilePath });
   assert.equal(en1.enabled, true);
-  assert.equal(en1.enabledCount, 9);
+  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 7);
 
-  // Configuration d'un serveur MCP Streamable HTTP personnalisé
+  // Ajout d'un serveur MCP Streamable HTTP personnalisé + garde-fous anti-SSRF et anti-shell
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Meta', url: 'http://169.254.169.254/latest', configFilePath }),
+    /privée|métadonnées/i
+  );
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Shell', command: 'powershell.exe', configFilePath }),
+    /shell refusé/i
+  );
   const httpCfg = await executeMcpHubAction({
-    action: 'configure',
+    action: 'add_custom',
     connectorId: 'custom-remote',
     name: 'Remote HTTP MCP',
     transport: 'http',
@@ -207,26 +213,28 @@ test('v2.4.0 / v2.6.0 : Hub MCP contient 68+ connecteurs (6 catégories, stdio/H
     configFilePath,
   });
   assert.equal(httpCfg.ok, true);
-  assert.equal(httpCfg.transport, 'http');
+  assert.equal(httpCfg.connector.bridgeType, 'http');
 
   const exported = await executeMcpHubAction({ action: 'export_config', configFilePath });
-  assert.equal(exported.count, 10);
-  assert.ok(exported.mcpServers.blender);
-  assert.ok(exported.mcpServers.roblox);
-  assert.ok(exported.mcpServers.unity);
-  assert.equal(exported.mcpServers['custom-remote'].url, 'https://mcp.example.com/v1');
+  // export_config n'exporte que les serveurs externes (non natifs) : context7, sequential-thinking, github, custom-remote
+  assert.equal(exported.count, 4);
+  assert.ok(exported.config.mcpServers.github);
+  assert.ok(exported.config.mcpServers.context7);
+  assert.ok(exported.config.mcpServers['sequential-thinking']);
+  assert.equal(exported.config.mcpServers['custom-remote'].url, 'https://mcp.example.com/v1');
 
-  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'unity', configFilePath });
+  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'github', configFilePath });
   assert.equal(dis1.enabled, false);
-  assert.equal(dis1.enabledCount, 9);
+  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 7);
+
+  const rm1 = await executeMcpHubAction({ action: 'remove_custom', connectorId: 'custom-remote', configFilePath });
+  assert.equal(rm1.ok, true);
+  assert.equal(rm1.removed, true);
+  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 6);
 
   const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir, configFilePath });
   assert.equal(localScan.ok, true);
   assert.ok(localScan.sourcesScanned >= 7);
-
-  const rojo = await executeRobloxBridge({ action: 'scaffold_rojo', workspaceRoot: dir }, { configFilePath });
-  assert.equal(rojo.ok, true);
-  assert.equal(rojo.filesCreated.length, 2);
 });
 
 test('v2.5.0 : Suite IA Classique (fs_data, fs_canvas, fs_vision, fs_arena, fs_doc, fs_voice, fs_schedule)', async (t) => {
@@ -387,34 +395,34 @@ test('v2.6.0 : routage intelligent & déclencheurs natifs Web Search / Canvas / 
   const models = ['claude-opus-5-5', 'gpt-6.2-astra', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6-luna'];
   const st = { ...DEFAULT_STATE, routingProfile: 'quality', smartRouting: true, modelPolicies: {}, blockedModels: [], allowedModels: [] };
 
-  // 1. Recherche web pure -> modèle léger suffit + enableWebSearch: true !
+  // 1. Recherche web pure avec profil quality -> modèle web performant + enableWebSearch: true !
   const webRoute = pickModel('cherche sur internet les actualités IA 2026', models, st);
-  assert.equal(webRoute.model, 'gpt-6-luna');
+  assert.equal(webRoute.model, 'gpt-6.2-astra');
   assert.equal(webRoute.intent, 'web_research');
   assert.equal(webRoute.enableWebSearch, true);
   assert.equal(webRoute.enableCanvas, false);
 
-  // 2. Canvas / artefact interactif -> modèle équilibré + enableCanvas: true !
+  // 2. Canvas / artefact interactif -> modèle haut de gamme (profil quality) + enableCanvas: true !
   const canvasRoute = pickModel('crée un canvas interactif pour un tableau de bord ventes', models, st);
-  assert.equal(canvasRoute.model, 'claude-sonnet-5-5');
+  assert.equal(canvasRoute.model, 'claude-opus-5-5');
   assert.equal(canvasRoute.intent, 'canvas_artifact');
   assert.equal(canvasRoute.enableCanvas, true);
 
-  // 3. Refactoring architecture lourde avec écriture disque (clientTools) -> modèle de code + Canvas off !
+  // 3. Refactoring architecture lourde avec écriture disque (clientTools) -> modèle puissant + Canvas off !
   const heavyDiskRoute = pickModel('refactorise l architecture sécurité multi-fichiers du backend', models, st, undefined, {
     workspaceRoot: 'C:/tmp/proj',
     useClientTools: true,
   });
-  assert.equal(heavyDiskRoute.model, 'claude-sonnet-5-5');
+  assert.equal(heavyDiskRoute.model, 'gpt-6.2-astra');
   assert.equal(heavyDiskRoute.enableCanvas, false);
 
   // 3b. Code simple dans le panneau (sans écriture disque) -> Canvas réservé aux demandes de document.
   const simpleCodeRoute = pickModel('écris une fonction fibonacci en JS', models, st);
   assert.equal(simpleCodeRoute.enableCanvas, false);
 
-  // 4. Génération d'image -> modèle léger + enableImageGen: true !
+  // 4. Génération d'image -> enableImageGen: true (modèle disponible le plus adapté)
   const imgRoute = pickModel('génère une image photoréaliste d un astronome', models, st);
-  assert.equal(imgRoute.model, 'gpt-6-luna');
+  assert.equal(imgRoute.model, 'gpt-6.2-astra');
   assert.equal(imgRoute.enableImageGen, true);
 
   // 5. Directives slash explicites (/search, /canvas, /noweb, /nocanvas, /max)

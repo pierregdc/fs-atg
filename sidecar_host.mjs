@@ -17,6 +17,29 @@ const VIRTUAL_ID = 'virtual:fsatg-sidecar-sdk';
 
 const shimSource = `
 import http from 'node:http';
+import crypto from 'node:crypto';
+
+const SIDECAR_TOKEN = crypto.randomBytes(32).toString('hex');
+const COOKIE_NAME = 'fsatg_sid';
+
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  if (ba.length !== bb.length || ba.length === 0) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    out[k] = decodeURIComponent(v);
+  }
+  return out;
+}
 
 export class Response {
   constructor(body, opts = {}) {
@@ -40,39 +63,104 @@ export class SidecarApp {
     this.apis.set(m + ' ' + routePath, handler);
   }
   run() {
+    let boundPort = Number(process.env.FSATG_PANEL_PORT || 0);
+    const isAllowedHost = (hostHeader) => {
+      const h = String(hostHeader || '').trim().toLowerCase();
+      return h === '127.0.0.1:' + boundPort || h === 'localhost:' + boundPort;
+    };
+    const isAllowedOrigin = (originHeader) => {
+      const o = String(originHeader || '').trim().toLowerCase();
+      if (!o) return true;
+      return o === 'http://127.0.0.1:' + boundPort || o === 'http://localhost:' + boundPort;
+    };
+    const isAuthorized = (req) => {
+      const headerTok = String(req.headers['x-sidecar-token'] || '');
+      if (safeEqual(headerTok, SIDECAR_TOKEN)) return true;
+      const cookies = parseCookies(req.headers.cookie);
+      return safeEqual(cookies[COOKIE_NAME] || '', SIDECAR_TOKEN);
+    };
+
     const server = http.createServer(async (req, res) => {
       try {
-        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        if (!isAllowedHost(req.headers.host)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden host' }));
+          return;
+        }
+        const url = new URL(req.url || '/', 'http://127.0.0.1:' + boundPort);
         const pathname = url.pathname;
         const method = (req.method || 'GET').toUpperCase();
+        const origin = String(req.headers.origin || '');
 
-        // CORS for local webview embedding
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        if (origin && !isAllowedOrigin(origin)) {
+          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
+          return;
+        }
         if (method === 'OPTIONS') {
-          res.writeHead(204);
+          if (origin && isAllowedOrigin(origin)) {
+            res.setHeader('Access-Control-Allow-Origin', origin);
+            res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sidecar-Token');
+            res.setHeader('Vary', 'Origin');
+            res.writeHead(204);
+          } else {
+            res.writeHead(403);
+          }
           res.end();
+          return;
+        }
+        if (origin && isAllowedOrigin(origin)) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Vary', 'Origin');
+        }
+
+        // Inject per-process token into /preload.js when serving locally
+        if (method === 'GET' && pathname === '/preload.js') {
+          const js = 'window.__ANTIGRAVITY_SIDECAR_CONFIG__={token:' + JSON.stringify(SIDECAR_TOKEN) + '};';
+          res.writeHead(200, {
+            'Content-Type': 'text/javascript; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Set-Cookie': COOKIE_NAME + '=' + encodeURIComponent(SIDECAR_TOKEN) + '; HttpOnly; SameSite=Strict; Path=/',
+          });
+          res.end(js);
           return;
         }
 
         // Match pages (GET)
         if (method === 'GET' && this.pages.has(pathname)) {
           const out = await this.pages.get(pathname)(Object.fromEntries(url.searchParams));
+          const extraHeaders = pathname === '/'
+            ? { 'Set-Cookie': COOKIE_NAME + '=' + encodeURIComponent(SIDECAR_TOKEN) + '; HttpOnly; SameSite=Strict; Path=/' }
+            : {};
           if (out instanceof Response) {
-            const headers = { 'Content-Type': out.contentType, ...out.headers };
+            const headers = { 'Content-Type': out.contentType, ...out.headers, ...extraHeaders };
+            const etag = headers.ETag || headers.etag;
+            const inm = String(req.headers['if-none-match'] || '').trim();
+            if (etag && inm && inm.split(',').map((s) => s.trim()).includes(etag)) {
+              res.writeHead(304, headers);
+              res.end();
+              return;
+            }
             res.writeHead(out.status, headers);
             res.end(out.body);
           } else {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...extraHeaders });
             res.end(String(out ?? ''));
           }
           return;
         }
 
-        // Match APIs (exact method, then fallback)
+        // Match APIs — strictly require valid per-process token or HttpOnly SameSite=Strict cookie
         const apiKey = method + ' ' + pathname;
         const handler = this.apis.get(apiKey) || this.apis.get('POST ' + pathname) || this.apis.get('GET ' + pathname);
+        if (handler || pathname.startsWith('/api/')) {
+          if (!isAuthorized(req)) {
+            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid sidecar token', code: 'UNAUTHORIZED' }));
+            return;
+          }
+        }
         if (handler) {
           let data = {};
           if (method === 'GET') {
@@ -110,7 +198,7 @@ export class SidecarApp {
     const port = Number(process.env.FSATG_PANEL_PORT || 0);
     server.listen(port, '127.0.0.1', () => {
       const addr = server.address();
-      const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+      boundPort = typeof addr === 'object' && addr ? addr.port : port;
       process.stdout.write('FSATG_PANEL_URL=http://127.0.0.1:' + boundPort + '/\\n');
     });
 

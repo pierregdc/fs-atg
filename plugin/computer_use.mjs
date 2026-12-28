@@ -48,20 +48,31 @@ function normalizeHotkeyString(raw) {
     .replace(/command|cmd|meta|super/g, 'win');
 }
 
-const PROTECTED_FG_GUARD_PS = `
-$fgHwnd = [FsAtgWin32]::GetForegroundWindow()
-if ($fgHwnd -ne [IntPtr]::Zero) {
-  $fgPid = [uint32]0
-  [void][FsAtgWin32]::GetWindowThreadProcessId($fgHwnd, [ref]$fgPid)
-  if ($fgPid -gt 0) {
-    $fgProc = (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName
-    if ($fgProc -and @('windowsterminal','openconsole','conhost','cmd','powershell','powershell_ise','pwsh','wt','wezterm','wezterm-gui','alacritty','mintty','wsl','tabby','hyper','conemu','regedit') -contains $fgProc.ToLowerInvariant()) {
-      @{ ok = $false; blocked = $true; error = "Fenêtre protégée ($fgProc) : contrôle souris/clavier bloqué par sécurité (garde-fou fs-plus)." } | ConvertTo-Json -Compress
-      exit 0
-    }
+const PROTECTED_PROC_LIST_PS = "@('windowsterminal','openconsole','conhost','cmd','powershell','powershell_ise','pwsh','wt','wezterm','wezterm-gui','alacritty','mintty','wsl','tabby','hyper','conemu','regedit','git-bash','bash','mmc','taskmgr','cmdkey','runas')";
+
+function buildProtectedWindowCheckPs(hwndExpr) {
+  return `
+$__chkHwnd = ${hwndExpr}
+if ($__chkHwnd -ne [IntPtr]::Zero) {
+  $__rootHwnd = [FsAtgWin32]::GetAncestor($__chkHwnd, 2)
+  if ($__rootHwnd -eq [IntPtr]::Zero) { $__rootHwnd = $__chkHwnd }
+  $__clsSb = New-Object System.Text.StringBuilder 128
+  [void][FsAtgWin32]::GetClassName($__rootHwnd, $__clsSb, 128)
+  $__cls = $__clsSb.ToString()
+  $__fgPid = [uint32]0
+  [void][FsAtgWin32]::GetWindowThreadProcessId($__rootHwnd, [ref]$__fgPid)
+  $__fgProc = if ($__fgPid -gt 0) { (Get-Process -Id $__fgPid -ErrorAction SilentlyContinue).ProcessName } else { '' }
+  $__isRunDlg = ($__cls -eq '#32770' -and $__fgProc -and $__fgProc.ToLowerInvariant() -eq 'explorer' -and [FsAtgWin32]::FindWindowEx($__rootHwnd, [IntPtr]::Zero, 'ComboBox', $null) -ne [IntPtr]::Zero)
+  if ($__isRunDlg -or $__cls -in @('ConsoleWindowClass','CASCADIA_HOSTING_WINDOW_CLASS') -or ($__fgProc -and ${PROTECTED_PROC_LIST_PS} -contains $__fgProc.ToLowerInvariant())) {
+    @{ ok = $false; blocked = $true; error = "Fenêtre protégée ($__fgProc/$__cls) : contrôle souris/clavier bloqué par sécurité (garde-fou fs-plus)." } | ConvertTo-Json -Compress
+    exit 0
   }
 }
 `;
+}
+
+const PROTECTED_FG_GUARD_PS = buildProtectedWindowCheckPs('[FsAtgWin32]::GetForegroundWindow()');
+const buildProtectedPointGuardPs = (xExpr, yExpr) => buildProtectedWindowCheckPs(`([FsAtgWin32]::WindowFromPoint((New-Object FsAtgWin32+POINT -Property @{ X = [int](${xExpr}); Y = [int](${yExpr}) })))`);
 
 export function validateComputerAction(params = {}, { permissionMode = 'acceptEdits', computerUseEnabled = true } = {}) {
   const action = String(params?.action || '').trim();
@@ -172,10 +183,15 @@ public static class FsAtgWin32 {
   [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; [FieldOffset(0)] public HARDWAREINPUT hi; }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, IntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT Point);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -297,8 +313,35 @@ export function desktopAccess(op = 'status', data = {}) {
   return { until: 0 };
 }
 
+let lastScreenshotView = null;
+
+export function assertDesktopGrant(action, params = {}, { enforceGrant = false } = {}) {
+  const grant = desktopAccess('status');
+  const readOnly = new Set(['screen_info', 'screenshot', 'windows', 'ui_tree', 'clipboard_get', 'wait_for', 'ocr_screen']);
+  if (!grant?.until || grant.until <= Date.now()) {
+    if (enforceGrant && !readOnly.has(action)) {
+      throw new Error('Autorisation de fenêtre expirée ou absente. Autorisez d’abord la fenêtre cible.');
+    }
+    return null;
+  }
+  if (action === 'screenshot' && grant.shots !== true) {
+    throw new Error('Captures non autorisées pour la session de fenêtre active.');
+  }
+  if (!readOnly.has(action) && grant.allowInput !== true) {
+    throw new Error('Contrôle souris/clavier non autorisé pour la session de fenêtre active.');
+  }
+  if (params.pid && Number(params.pid) !== grant.pid) {
+    throw new Error(`Action refusée : PID ${params.pid} différent de la fenêtre autorisée (PID ${grant.pid}).`);
+  }
+  if (params.hwnd && Number(params.hwnd) !== grant.hwnd) {
+    throw new Error('Action refusée : fenêtre différente de la fenêtre autorisée.');
+  }
+  return grant;
+}
+
 export async function executeComputerAction(params = {}, options = {}) {
   const action = validateComputerAction(params, options);
+  assertDesktopGrant(action, params, options);
 
   if (process.platform !== 'win32') {
     throw new Error(`Computer Use natif requiert Windows (plateforme actuelle : ${process.platform}).`);
@@ -528,6 +571,7 @@ $sb = New-Object System.Text.StringBuilder 512
 $list = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object -First 40 | ForEach-Object {
   @{
     pid = $_.Id
+    hwnd = [int64]$_.MainWindowHandle
     processName = $_.ProcessName
     title = $_.MainWindowTitle
   }
@@ -536,6 +580,7 @@ if ($list.Count -eq 0) {
   $list = @(Get-Process | Where-Object { $_.WorkingSet64 -gt 30MB -and $_.ProcessName -notmatch '^(svchost|conhost|RuntimeBroker|SearchIndexer|dllhost|WmiPrvSE|csrss|smss|services|lsass|fontdrvhost|dwm|Memory Compression|System)$' } | Sort-Object WorkingSet64 -Descending | Select-Object -First 15 | ForEach-Object {
     @{
       pid = $_.Id
+      hwnd = [int64]$_.MainWindowHandle
       processName = $_.ProcessName
       title = "$($_.ProcessName) ($([math]::Round($_.WorkingSet64 / 1MB)) Mo)"
     }
@@ -549,6 +594,9 @@ if ($list.Count -eq 0) {
       const query = String(params.title || params.processName || '').trim();
       const pid = Number(params.pid) || null;
       if (!query && !pid) throw new Error('Paramètre "title", "processName" ou "pid" requis pour focus_window.');
+      if (isProtectedWindowTarget({ processName: query })) {
+        return { ok: false, blocked: true, error: `Fenêtre protégée (${query}) : focus refusé par sécurité (garde-fou fs-plus).` };
+      }
       const res = await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
 $proc = $null
@@ -562,9 +610,10 @@ if (-not $proc -or $proc.MainWindowHandle -eq 0) {
   @{ ok = $false; error = "Fenêtre introuvable." } | ConvertTo-Json -Compress
   exit 0
 }
+${buildProtectedWindowCheckPs('$proc.MainWindowHandle')}
 [void][FsAtgWin32]::ShowWindow($proc.MainWindowHandle, 9)
 [void][FsAtgWin32]::SetForegroundWindow($proc.MainWindowHandle)
-@{ ok = $true; action = 'focus_window'; pid = $proc.Id; title = $proc.MainWindowTitle; processName = $proc.ProcessName } | ConvertTo-Json -Compress
+@{ ok = $true; action = 'focus_window'; pid = $proc.Id; hwnd = [int64]$proc.MainWindowHandle; title = $proc.MainWindowTitle; processName = $proc.ProcessName } | ConvertTo-Json -Compress
 `, { query, pid });
       logEvent('info', 'computer', 'computer.focus_window', `Fenêtre activée : ${res.title || query}`);
       return res;
@@ -912,6 +961,8 @@ if (-not $hit) {
 }
 
 $method = ''
+${buildProtectedWindowCheckPs('([IntPtr]$hit.Current.NativeWindowHandle)')}
+${PROTECTED_FG_GUARD_PS}
 if ($p.useInvoke) {
   $pat = $null
   try {
@@ -926,6 +977,7 @@ if (-not $method) {
     @{ ok = $false; error = 'Contrôle trouvé mais sans rectangle cliquable ni InvokePattern.' } | ConvertTo-Json -Compress
     exit 0
   }
+  ${buildProtectedPointGuardPs('$hitMeta.x', '$hitMeta.y')}
   [void][FsAtgWin32]::SetCursorPos([int]$hitMeta.x, [int]$hitMeta.y)
   Start-Sleep -Milliseconds 25
   [FsAtgWin32]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
@@ -940,7 +992,7 @@ if (-not $method) {
   method = $method
   matched = $hitMeta
 } | ConvertTo-Json -Compress -Depth 4
-`, { targetName, targetId, targetType, query, pid, useInvoke }, 18_000);
+`, { targetName: foldUiLabel(targetName), targetId, targetType, query, pid, useInvoke }, 18_000);
       logEvent('info', 'computer', 'computer.ui_click', `Clic UIA "${res.matched?.name || targetName || targetId}" (${res.method}).`);
       return res;
     }
@@ -950,11 +1002,15 @@ if (-not $method) {
     case 'double_click':
     case 'right_click': {
       const hasCoords = params.x !== undefined && params.y !== undefined;
-      const x = hasCoords ? Math.round(Number(params.x)) : null;
-      const y = hasCoords ? Math.round(Number(params.y)) : null;
+      const mapped = hasCoords && params.useScreenshotCoords
+        ? mapViewPointToScreen(params.x, params.y, lastScreenshotView)
+        : (hasCoords ? { x: Math.round(Number(params.x)), y: Math.round(Number(params.y)) } : null);
+      const x = mapped ? mapped.x : null;
+      const y = mapped ? mapped.y : null;
       const res = await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
 if ($null -ne $p.x -and $null -ne $p.y) {
+${buildProtectedPointGuardPs('$p.x', '$p.y')}
   [void][FsAtgWin32]::SetCursorPos([int]$p.x, [int]$p.y)
   Start-Sleep -Milliseconds 25
 }
@@ -995,6 +1051,8 @@ $finalPos = [System.Windows.Forms.Cursor]::Position
       const toY = Math.round(Number(params.toY));
       const res = await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
+${buildProtectedPointGuardPs('$p.x', '$p.y')}
+${buildProtectedPointGuardPs('$p.toX', '$p.toY')}
 [void][FsAtgWin32]::SetCursorPos([int]$p.x, [int]$p.y)
 Start-Sleep -Milliseconds 40
 [FsAtgWin32]::mouse_event(0x0002, 0, 0, 0, [IntPtr]::Zero)
@@ -1019,8 +1077,11 @@ for ($i = 1; $i -le $steps; $i++) {
       return await runPowerShellJson(`
 ${WIN32_CSHARP_HEADER}
 if ($null -ne $p.x -and $null -ne $p.y) {
+${buildProtectedPointGuardPs('$p.x', '$p.y')}
   [void][FsAtgWin32]::SetCursorPos([int]$p.x, [int]$p.y)
   Start-Sleep -Milliseconds 20
+} else {
+${PROTECTED_FG_GUARD_PS}
 }
 [FsAtgWin32]::mouse_event(0x0800, 0, 0, [int]$p.deltaY, [IntPtr]::Zero)
 @{ ok = $true; action = 'scroll'; deltaY = [int]$p.deltaY } | ConvertTo-Json -Compress
@@ -1077,6 +1138,8 @@ $txt = Get-Clipboard -Raw -ErrorAction SilentlyContinue
     case 'clipboard_set': {
       const text = String(params.text ?? '');
       await runPowerShellJson(`
+${WIN32_CSHARP_HEADER}
+${PROTECTED_FG_GUARD_PS}
 $ProgressPreference = 'SilentlyContinue'
 Set-Clipboard -Value ([string]$p.text)
 @{ ok = $true; action = 'clipboard_set'; length = ([string]$p.text).Length } | ConvertTo-Json -Compress
@@ -1210,6 +1273,7 @@ export const PROTECTED_WINDOW_PROCS = Object.freeze([
   'windowsterminal', 'openconsole', 'conhost', 'cmd', 'powershell',
   'powershell_ise', 'pwsh', 'wt', 'wezterm', 'wezterm-gui', 'alacritty',
   'mintty', 'wsl', 'tabby', 'hyper', 'conemu', 'regedit',
+  'git-bash', 'bash', 'mmc', 'taskmgr', 'cmdkey', 'runas',
 ]);
 
 export function foldUiLabel(text) {

@@ -135,8 +135,11 @@ export function editorOps(studio, post, win, dialog) {
           return false;
         const { default: terminal } = await import('@lydell/node-pty');
         if (cwd !== root() || pty) return false;
-        const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-        const processPty = (pty = terminal.spawn(shell, ['-NoLogo', '-NoProfile'], {
+        const shell = process.platform === 'win32'
+          ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+          : (process.env.SHELL || '/bin/sh');
+        const shellArgs = process.platform === 'win32' ? ['-NoLogo', '-NoProfile'] : [];
+        const processPty = (pty = terminal.spawn(shell, shellArgs, {
           cwd,
           cols,
           rows,

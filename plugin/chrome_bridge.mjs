@@ -106,11 +106,11 @@ function saveShotDataUrl(dataUrl) {
 function setCors(req, res) {
   const origin = String(req.headers.origin || '');
   if (
-    !origin ||
-    origin.startsWith('chrome-extension://') ||
-    /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)
+    origin &&
+    (origin.startsWith('chrome-extension://') || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin))
   ) {
-    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-FS-Ext-Version');
   }

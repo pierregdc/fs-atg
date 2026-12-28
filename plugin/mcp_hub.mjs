@@ -1089,8 +1089,27 @@ export async function executeMcpHubAction(params = {}, { filePath = MCP_HUB_CONF
       .slice(0, 48);
     if (!id) throw new Error('Nom ou identifiant du connecteur requis.');
     const url = String(params.url || '').trim() || null;
+    if (url) {
+      let parsedUrl;
+      try { parsedUrl = new URL(url); } catch { throw new Error('URL MCP invalide.'); }
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+        throw new Error('Seuls les protocoles http:// et https:// sont autorisés.');
+      }
+      const host = parsedUrl.hostname.toLowerCase();
+      const isPrivateOrMeta = /^(169\.254\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0$|metadata\.google\.internal$)/.test(host);
+      if (isPrivateOrMeta && params.allowPrivateNetwork !== true) {
+        throw new Error(`Adresse privée/métadonnées refusée par sécurité (${host}).`);
+      }
+    }
     const command = String(params.command || '').trim();
     if (!url && !command) throw new Error('Indique soit une URL (HTTP/SSE), soit une commande (stdio).');
+    if (command) {
+      if (/[;&|`$<>]/.test(command)) throw new Error('Caractères shell interdits dans la commande stdio.');
+      const baseCmd = command.split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
+      if (['cmd', 'powershell', 'pwsh', 'sh', 'bash', 'zsh', 'wscript', 'cscript', 'mshta', 'rundll32'].includes(baseCmd) && params.confirmShellCommand !== true) {
+        throw new Error(`Exécutable shell refusé sans confirmation explicite : ${baseCmd}`);
+      }
+    }
     const args = Array.isArray(params.args)
       ? params.args.map(String)
       : (typeof params.args === 'string' && params.args.trim() ? params.args.trim().split(/\s+/) : []);
