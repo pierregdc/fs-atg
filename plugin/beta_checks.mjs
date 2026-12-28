@@ -1,32 +1,35 @@
-import { executeComputerAction } from './computer_use.mjs';
-import { executeCanvasAction } from './canvas_tools.mjs';
-import { executeMediaAction } from './media_tools.mjs';
+import { apiCredentialStatus, detectOfficialDesktopApp, measureAntigravityFootprint } from './fs_core.mjs';
 import { executeMcpHubAction } from './mcp_hub.mjs';
-import { getChromeBridgeStatus } from './chrome_bridge.mjs';
-import { executeBlenderAction } from './blender_tools.mjs';
+import { detectAntigravityPlugins, detectRuntimes } from './pc_mcp_scanner.mjs';
 
 export async function checkBetaModules(state) {
   const checks = [
-    ['Contrôle du bureau', state.computerUseEnabled !== false,
-      () => executeComputerAction({ action: 'screen_info' }, { permissionMode: 'plan' }),
-      () => 'Écran détecté'],
-    ['Aperçu interactif', state.canvasMode !== 'off',
-      () => executeCanvasAction({ action: 'list' }), () => 'Bibliothèque accessible'],
-    ['Images et vidéo', state.mediaToolsEnabled !== false,
-      () => executeMediaAction({ action: 'capabilities' }, { mediaToolsEnabled: true }),
-      r => r.ffmpeg ? 'FFmpeg détecté' : 'FFmpeg absent'],
-    ['Blender', true, () => executeBlenderAction({ action: 'status' }),
-      r => r.liveConnected ? 'Port local ouvert' : r.installed ? 'Installé · pont inactif' : 'Non détecté'],
-    ['Connecteurs MCP', true, () => executeMcpHubAction({ action: 'status' }),
-      r => r.totalCatalog + ' au catalogue'],
-    ['Chrome', state.chromeExtensionEnabled, () => getChromeBridgeStatus(),
-      r => r.connected ? 'Extension connectée' : 'En attente de connexion'],
+    ['Session France Student', true,
+      () => apiCredentialStatus(state),
+      (r) => r.configured ? `Connecté (${r.mode || 'session'})` : 'Non connecté'],
+    ['App officielle Desktop', true,
+      () => detectOfficialDesktopApp(state, { force: true }),
+      (r) => r.running ? `Active (${r.version || 'desktop'})` : r.installed ? `Installée · sync prêt` : 'Non installée (mode Web)'],
+    ['Hub MCP Productivité', true,
+      () => executeMcpHubAction({ action: 'status' }),
+      (r) => `${r.enabledCount ?? 0} actif(s) · ${r.totalCatalog ?? 0} au catalogue · 4 natifs`],
+    ['Empreinte Antigravity', true,
+      () => measureAntigravityFootprint(),
+      (r) => `${r.toolCount} outils · ${r.skillsCount} skills · -${r.overheadReductionPct} % tokens`],
+    ['Plugins Antigravity', true,
+      () => detectAntigravityPlugins(),
+      (r) => r.healthy ? `${r.totalPlugins} plugins · 0 conflit` : `${r.conflicts?.length || 1} conflit(s)`],
+    ['Runtimes locaux', true,
+      () => detectRuntimes(),
+      (r) => ['node', 'npx', 'uvx', 'git', 'python', 'docker'].filter((k) => r?.[k]).join(' · ') || 'Node.js'],
   ];
   return Promise.all(checks.map(async ([label, enabled, check, describe]) => {
     if (!enabled) return { label, status: 'Désactivé' };
     try {
       const result = await check();
       return { label, status: result?.ok === false ? 'Indisponible' : describe(result) };
-    } catch { return { label, status: 'Vérification impossible' }; }
+    } catch {
+      return { label, status: 'Vérification impossible' };
+    }
   }));
 }

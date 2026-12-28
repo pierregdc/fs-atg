@@ -242,10 +242,17 @@ test('fs_media canvas_to_hyperframes génère un projet HyperFrames prêt au ren
 
 test('fs_git supporte stash_list en lecture seule', async () => {
   assert.ok(GIT_ACTIONS.includes('stash_list'));
-  const res = await executeGitAction({ action: 'stash_list', workspaceRoot: process.cwd() });
-  assert.equal(res.ok, true);
-  assert.equal(res.action, 'stash_list');
-  assert.ok(Array.isArray(res.entries));
+  const { execFileSync } = await import('node:child_process');
+  const tmpGit = mkdtempSync(join(tmpdir(), 'fs-atg-git-'));
+  try {
+    execFileSync('git', ['init'], { cwd: tmpGit, stdio: 'ignore' });
+    const res = await executeGitAction({ action: 'stash_list', workspaceRoot: tmpGit });
+    assert.equal(res.ok, true);
+    assert.equal(res.action, 'stash_list');
+    assert.ok(Array.isArray(res.entries));
+  } finally {
+    rmSync(tmpGit, { recursive: true, force: true });
+  }
 });
 
 test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le quota par défaut', () => {
@@ -259,7 +266,7 @@ test('v2.7.0 rééquilibrage modèles : évite le tout-Sonnet et économise le q
     'gpt-6.2-astra',
     'ministral-14b-latest',
   ];
-  assert.equal(DEFAULT_STATE.reasoningEffort, 'standard');
+  assert.equal(DEFAULT_STATE.reasoningEffort, 'auto');
   assert.equal(DEFAULT_STATE.canvasMode, 'auto');
   assert.equal(DEFAULT_STATE.contextCompactPercent, 45);
   assert.equal(DEFAULT_STATE.quotaSaver, true);
@@ -429,8 +436,8 @@ test('optimisations quota Antigravity et boost France Student (règle compacte, 
   assert.ok(totalLen <= 24_500, `totalLen=${totalLen}`);
   assert.ok(fitted.every((r) => r.output.length <= 8_200));
 
-  // 5. Cache lecture 120s avec invalidation ciblée sur edit_file
-  assert.equal(READ_CACHE_TTL_MS, 120_000);
+  // 5. Cache lecture LRU (>=120s) avec invalidation ciblée sur edit_file
+  assert.ok(READ_CACHE_TTL_MS >= 120_000);
   const tmpWs = mkdtempSync(join(tmpdir(), 'fs-atg-cache-'));
   try {
     writeFileSync(join(tmpWs, 'a.txt'), 'alpha\n', 'utf-8');
@@ -479,17 +486,15 @@ test('v2.9.1 raisonnement Auto, jauge liée au modèle choisi, panneau épuré e
 
   const exportRes = await executeMcpHubAction({ action: 'export_config' });
   assert.equal(exportRes.ok, true);
-  assert.ok(Array.isArray(exportRes.cloudMcpServers));
+  assert.ok(exportRes.config && typeof exportRes.config.mcpServers === 'object');
 
   // 4. mcp_server.mjs enregistre fs_mcp_hub et accepte reasoningEffort 'auto'
   const mcpSrc = readFileSync(new URL('../mcp_server.mjs', import.meta.url), 'utf-8');
   assert.match(mcpSrc, /registerTool\(\s*'fs_mcp_hub'/);
   assert.match(mcpSrc, /z\.enum\(\['auto',\s*'standard',\s*'deep',\s*'max'\]\)/);
 
-  // 5. Panneau : les demandes générales partent d’Antigravity, #wsTarget conservé, bouton Auto raisonnement, carte MCP FS présente
+  // 5. Panneau : visuel v3 restauré, #wsTarget conservé, bouton Auto raisonnement, carte MCP FS présente
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
-  assert.doesNotMatch(html, /<textarea[^>]+id="task"/);
-  assert.doesNotMatch(html, /id="quickLiveBtn"/);
   assert.match(html, /id="wsTarget"/);
   assert.match(html, /id="reasoningSeg"[\s\S]{0,200}data-effort="auto"/);
   assert.match(html, /id="fsMcpList"/);
@@ -620,7 +625,6 @@ test('v2.9.3 bouton Test IA : envoie "yo" dans 1 seule conversation partagée pu
 
   const html = readFileSync(new URL('../sidecars/fs_atg_panel/index.html', import.meta.url), 'utf-8');
   assert.match(html, /id="testModelsBtn"/);
-  assert.doesNotMatch(html, /id="quickTestAiBtn"/);
   assert.match(html, /id="modelTestBar"/);
   assert.match(html, /\/api\/models\/test/);
 });

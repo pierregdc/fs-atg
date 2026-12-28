@@ -9,8 +9,10 @@ import {
   fetchAccessTokenFromWebSession,
   loadState,
   OFFICIAL_WEB_ORIGIN,
+  readOfficialDesktopDeviceId,
   saveWebSessionAndPrime,
   SESSION_COOKIE_NAMES,
+  upsertAccountProfile,
 } from './fs_core.mjs';
 import { logEvent } from './logger.mjs';
 
@@ -387,7 +389,8 @@ async function runBrowserLoginLoop(session, port, onComplete) {
       const lastFail = sig ? (failedSigs.get(sig) || 0) : 0;
       if (found?.sessionToken && (!lastFail || Date.now() - lastFail >= 3000)) {
         setStatus({ state: 'verifying', message: 'Vérification de la session France Student…', error: null });
-        const deviceId = found.deviceId || randomUUID();
+        const officialDevId = !session.targetAccountId ? readOfficialDesktopDeviceId() : '';
+        const deviceId = officialDevId || found.deviceId || randomUUID();
         let tok;
         try {
           tok = await fetchAccessTokenFromWebSession({
@@ -412,19 +415,26 @@ async function runBrowserLoginLoop(session, port, onComplete) {
           continue;
         }
         const st = loadState();
-        await saveWebSessionAndPrime(
-          st,
-          {
-            sessionToken: tok.renewedCookie || found.sessionToken,
-            cookieName: tok.renewedCookieName || found.cookieName,
-            chunks: tok.renewedCookie ? [] : (found.chunks || []),
-            extraCookies: found.extraCookies || [],
-            deviceId,
-            updatedAt: Date.now(),
-          },
-          tok.accessToken,
-          tok.expiresAtMs
-        );
+        const sessionObj = {
+          sessionToken: tok.renewedCookie || found.sessionToken,
+          cookieName: tok.renewedCookieName || found.cookieName,
+          chunks: tok.renewedCookie ? [] : (found.chunks || []),
+          extraCookies: found.extraCookies || [],
+          deviceId,
+          updatedAt: Date.now(),
+        };
+        if (session.targetAccountId) {
+          await upsertAccountProfile(st, {
+            id: session.targetAccountId,
+            label: session.accountLabel || '',
+            webSession: sessionObj,
+            accessToken: tok.accessToken,
+            expiresAtMs: tok.expiresAtMs,
+            setActive: true,
+          });
+        } else {
+          await saveWebSessionAndPrime(st, sessionObj, tok.accessToken, tok.expiresAtMs);
+        }
         try { await cdp.call('Browser.close'); } catch { /* ignore */ }
         setStatus({
           state: 'done',
@@ -460,8 +470,9 @@ async function runBrowserLoginLoop(session, port, onComplete) {
   }
 }
 
-export async function startBrowserLogin({ onComplete, forceTempProfile = false } = {}) {
-  if (!forceTempProfile && activeSession && ['opening', 'waiting_login', 'verifying'].includes(loginStatus.state)) {
+export async function startBrowserLogin({ onComplete, forceTempProfile = false, targetAccountId = '', accountLabel = '' } = {}) {
+  const isolatedMultiUser = Boolean(targetAccountId) || Boolean(forceTempProfile);
+  if (!isolatedMultiUser && activeSession && ['opening', 'waiting_login', 'verifying'].includes(loginStatus.state)) {
     return getBrowserLoginStatus();
   }
 
@@ -478,8 +489,8 @@ export async function startBrowserLogin({ onComplete, forceTempProfile = false }
   }
 
   const port = await getFreePort();
-  let userDataDir = forceTempProfile ? join(tmpdir(), `fs-atg-login-${randomUUID()}`) : PERSISTENT_PROFILE_DIR;
-  let isTempProfile = Boolean(forceTempProfile);
+  let userDataDir = isolatedMultiUser ? join(tmpdir(), `fs-atg-login-${randomUUID()}`) : PERSISTENT_PROFILE_DIR;
+  let isTempProfile = Boolean(isolatedMultiUser);
   try {
     mkdirSync(userDataDir, { recursive: true });
   } catch {
@@ -508,6 +519,8 @@ export async function startBrowserLogin({ onComplete, forceTempProfile = false }
     userDataDir,
     isTempProfile,
     browserName: browser.name,
+    targetAccountId: String(targetAccountId || '').trim(),
+    accountLabel: String(accountLabel || '').trim(),
     cancelled: false,
     exited: false,
   };
