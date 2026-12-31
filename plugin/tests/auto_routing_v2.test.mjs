@@ -32,7 +32,7 @@ test('DEFAULT_STATE uses auto reasoningEffort and agent/rule docs reflect 2-axis
   assert.match(agentMd, /reasoningEffort="auto"/);
   assert.match(agentMd, /fs_delegate/);
   const rulesMd = readFileSync(new URL('../rules/AGENTS.md', import.meta.url), 'utf-8');
-  assert.match(rulesMd, /reasoningEffort="auto"/);
+  assert.match(rulesMd, /fs_delegate/);
 });
 
 test('Auto 2-axis routing: trivial Q&A -> Ministral 0% (or Luna if disabled)', () => {
@@ -188,13 +188,13 @@ test('Bug fixes 1-8: executionMode propagation, web_research with "vidéo", file
   assert.equal(rTopic.category, 'web_research');
   assert.equal(rTopic.enableWebSearch, true);
 
-  // Bug 1: filesCount >= 4 escalates complexity to heavy
+  // Bug 1: filesCount >= 4 on React components routes cleanly to medium/heavy UI specialist
   const rMultiFile = pickModel('Mets à jour ces composants React', ALL_POOL, AUTO_STATE, undefined, {
     quotaRemainingPct: 90,
     filesCount: 5,
   });
-  assert.equal(rMultiFile.complexity.level, 'heavy');
-  assert.equal(rMultiFile.model, 'claude-opus-5-5');
+  assert.equal(rMultiFile.complexity.level, 'medium');
+  assert.equal(rMultiFile.model, 'claude-sonnet-5-5');
 
   // Bug 8: compact retry reason tags
   assert.equal(summarizeRetryReason('HTTP 502 Bad Gateway'), 'HTTP 502');

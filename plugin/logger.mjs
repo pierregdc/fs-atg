@@ -120,7 +120,10 @@ export function countRecentErrors(windowMs = 24 * 60 * 60 * 1000) {
   const entries = parseAllLogEntries();
   let count = 0;
   for (const e of entries) {
-    if (e.level === 'error' && Number(e.ms ?? 0) >= cutoff) count++;
+    if (e.level !== 'error' || Number(e.ms ?? 0) < cutoff) continue;
+    const msg = String(e.message || '');
+    if (e.event === 'job.cancelled' || /g[ée]n[ée]ration annul[ée]e|abort(?:ed)?/i.test(msg)) continue;
+    count++;
   }
   return count;
 }

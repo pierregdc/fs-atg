@@ -10,10 +10,34 @@
   <link rel="stylesheet" href="/interactions.css">
   <link rel="stylesheet" href="/setup.css">
   <link rel="stylesheet" href="/agents-panel.css">
+  <link rel="stylesheet" href="/mcp-layout-v4.css">
+  <link rel="stylesheet" href="/settings-layout-v4.css">
 </head>
 <body>
   <div id="fsWallpaperLayer" aria-hidden="true"></div>
   <div id="fsWallpaperDimmer" aria-hidden="true"></div>
+
+    <header class="workspace-appbar">
+      <div class="hero-top">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true" title="France Student">
+            <svg viewBox="120 67 300 300" xmlns="http://www.w3.org/2000/svg">
+              <path d="M269.56,346.07l-112.12-64.73V151.87l112.12-64.73,112.12,64.73v129.47l-112.12,64.73Zm-89.66-77.7l89.66,51.76,89.66-51.76v-103.53l-89.66-51.76-89.66,51.76v103.53Z" fill="var(--fs-accent-hover)"/>
+              <path d="M272.21,132.79l11.75-2.54,18.79,22.32,16.83,10.96h8.22l4.7,5.87,17.23,4.5-7.63,14.29-1.76,12.92-13.51,9.98-6.46,15.46,9.98-3.52,3.07,20.55-5.42,4.31,4.11,5.29-.2,9.59,9.59,4.31-15.07,14.09-12.14,2.35-25.25-9.98-12.92,8.03-.59,10.77-15.07-.78s-29.95-10.57-30.54-10.96-18.4-12.72-18.4-12.72l5.29-5.29,10.96-45.22-3.13-6.07-4.11-1.96-8.03-19.97-19.77-12.72-3.33-12.33,15.86-3.33,21.73,3.13,1.37-14.49,5.68,.2,10.57,9.2,12.14-8.61,15.46-17.62Z" fill="#F8FAFC"/>
+            </svg>
+          </span>
+          <div class="brand-txt">
+            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v4.0.0</span></h1>
+            <div class="ws-line" id="heroWsBadge" hidden>
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span id="heroWsName"></span>
+            </div>
+          </div>
+        </div>
+        <span class="status-pill" id="connPill"><span class="dot"></span><span id="connTxt">Chargement…</span></span>
+      </div>
+
+    </header>
 
   <!-- ACTIVE LIVE TASKS (Pinned at top across all tabs when 1+ task is running/queued) -->
   <div id="activeSection" aria-live="polite" hidden>
@@ -83,38 +107,8 @@
       <button type="button" class="btn sm" id="applyUpdateBannerBtn">Mettre à jour</button>
     </div>
 
-    <div class="card hero">
-      <div class="hero-top">
-        <div class="brand">
-          <span class="brand-logo" aria-hidden="true" title="France Student">
-            <svg viewBox="120 67 300 300" xmlns="http://www.w3.org/2000/svg">
-              <path d="M269.56,346.07l-112.12-64.73V151.87l112.12-64.73,112.12,64.73v129.47l-112.12,64.73Zm-89.66-77.7l89.66,51.76,89.66-51.76v-103.53l-89.66-51.76-89.66,51.76v103.53Z" fill="var(--fs-accent-hover)"/>
-              <path d="M272.21,132.79l11.75-2.54,18.79,22.32,16.83,10.96h8.22l4.7,5.87,17.23,4.5-7.63,14.29-1.76,12.92-13.51,9.98-6.46,15.46,9.98-3.52,3.07,20.55-5.42,4.31,4.11,5.29-.2,9.59,9.59,4.31-15.07,14.09-12.14,2.35-25.25-9.98-12.92,8.03-.59,10.77-15.07-.78s-29.95-10.57-30.54-10.96-18.4-12.72-18.4-12.72l5.29-5.29,10.96-45.22-3.13-6.07-4.11-1.96-8.03-19.97-19.77-12.72-3.33-12.33,15.86-3.33,21.73,3.13,1.37-14.49,5.68,.2,10.57,9.2,12.14-8.61,15.46-17.62Z" fill="#F8FAFC"/>
-            </svg>
-          </span>
-          <div class="brand-txt">
-            <h1>France Student <span class="badge">ATG</span> <span class="ver-badge" id="heroVerBadge">v4.0.0</span></h1>
-            <div class="ws-line" id="heroWsBadge" hidden>
-              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              <span id="heroWsName"></span>
-            </div>
-          </div>
-        </div>
-        <span class="status-pill" id="connPill"><span class="dot"></span><span id="connTxt">Chargement…</span></span>
-      </div>
-
-      <div id="desktopHybridBar" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin:0 0 10px;padding:6px 9px;border-radius:10px;background:var(--fs-recessed);border:1px solid var(--fs-line-soft);font-size:11px;">
-        <div style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">
-          <span id="desktopSourceDot" style="width:7px;height:7px;border-radius:50%;background:var(--fs-ok);flex-shrink:0;"></span>
-          <span id="desktopSourceLabel" style="font-weight:600;color:var(--fs-fg);">App officielle</span>
-          <span id="desktopDeviceHint" style="color:var(--fs-faint);font-size:10px;"></span>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-          <select id="quickAccountSelect" aria-label="Compte actif France Student" hidden style="padding:2px 7px;font-size:10.5px;border-radius:999px;background:var(--fs-card);border:1px solid var(--fs-line);color:var(--fs-fg);max-width:140px;"></select>
-          <button type="button" class="mini-pill" id="launchDesktopAppBtn" title="Ouvrir ou mettre au premier plan l'app officielle France Student Desktop">Ouvrir l'app</button>
-        </div>
-      </div>
-
+    <div class="workspace-intro"><h2>Ton espace de travail</h2><p>Choisis comment répartir le travail.</p></div>
+    <section class="card hero workspace-budget" aria-label="Quota France Student">
       <div class="hero-budget-row">
         <div class="hero-budget-lbl">
           <span>Budget de discussion</span>
@@ -139,24 +133,115 @@
       </div>
       <details class="fs-fold"><summary>Détail du quota</summary>
         <div class="f-help" id="quotaDetails"></div>
-      </details>
-      <div class="hero-meta-strip">
-        <span class="reserve-inline">
-          <span>Réserve : <b id="cutoff">—</b></span>
+        <p class="f-help cockpit-reserve-label">Régler la réserve</p>
           <span class="cutoff-presets" id="cutoffPresets">
             <button type="button" class="mini-pill" data-cutoff="0">0%</button>
             <button type="button" class="mini-pill" data-cutoff="10">10%</button>
             <button type="button" class="mini-pill" data-cutoff="15">15%</button>
             <button type="button" class="mini-pill" data-cutoff="25">25%</button>
           </span>
+      </details>
+      <div class="hero-meta-strip">
+        <span class="reserve-inline">
+          <span>Réserve : <b id="cutoff">—</b></span>
+
         </span>
         <span class="savings-inline" id="savingsPill" hidden></span>
         <button type="button" class="powerup-chip" id="fsPowerUpChip" title="Crédits de reset (Power-Ups) disponibles sur ton compte France Student" hidden>⚡ <span id="fsPowerUpCount">0</span> reset</button>
       </div>
+
+      <details class="fs-fold home-overview"><summary>Compte et vue d’ensemble</summary>
+      <div id="desktopHybridBar" class="hero-hybrid-bar">
+        <div class="hero-hybrid-left">
+          <span id="desktopSourceDot" class="hero-hybrid-dot"></span>
+          <span id="desktopSourceLabel" class="hero-hybrid-lbl">App officielle</span>
+          <span id="desktopDeviceHint" class="hero-hybrid-hint"></span>
+        </div>
+        <div class="hero-hybrid-right">
+          <select id="quickAccountSelect" aria-label="Compte actif France Student" hidden class="hero-account-sel"></select>
+          <button type="button" class="mini-pill" id="launchDesktopAppBtn" title="Ouvrir ou mettre au premier plan l'app officielle France Student Desktop">Ouvrir l'app</button>
+        </div>
+      </div>
+
+
+      <div class="dash-kpi-grid" aria-label="Vue d’ensemble rapide">
+        <div class="dash-kpi-tile">
+          <span class="dash-kpi-lbl">Délégation &amp; Droits</span>
+          <strong class="dash-kpi-val" id="dashKpiMode">—</strong>
+          <span class="dash-kpi-sub" id="dashKpiPerm">—</span>
+        </div>
+        <div class="dash-kpi-tile">
+          <span class="dash-kpi-lbl">Dossier ciblé</span>
+          <strong class="dash-kpi-val" id="dashKpiWs">Aucun dossier</strong>
+          <button type="button" class="dash-kpi-link" id="dashFocusWsBtn">Choisir / modifier →</button>
+        </div>
+        <div class="dash-kpi-tile">
+          <span class="dash-kpi-lbl">Agents &amp; Hub MCP</span>
+          <strong class="dash-kpi-val" id="dashKpiEcosystem">—</strong>
+          <div class="dash-kpi-links">
+            <button type="button" class="dash-kpi-link" id="dashGoAgentsBtn">Agents →</button>
+            <button type="button" class="dash-kpi-link" id="dashGoMcpBtn">Hub MCP →</button>
+          </div>
+        </div>
+        <div class="dash-kpi-tile">
+          <span class="dash-kpi-lbl">Session &amp; Gain ATG estimé</span>
+          <strong class="dash-kpi-val" id="dashKpiRuns">—</strong>
+          <span class="dash-kpi-sub" id="dashKpiSaved">—</span>
+        </div>
+      </div>
+      </details>
+    </section>
+
+      <div class="card mission-scope cockpit-scope">
+        <button type="button" class="mission-scope-button" id="missionWorkspaceBtn" title="Choisir le dossier ciblé">Dossier non confirmé</button>
+        <button type="button" class="mission-scope-button" id="missionPermissionBtn" title="Voir ou modifier les droits">Droits : —</button>
+      </div>
+
+    <div class="cockpit-actions" aria-label="Pilotage rapide">
+      <button type="button" class="cockpit-tile" id="missionDelegationBtn">
+        <span class="cockpit-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M4 18h4c4 0 4-12 8-12h4M16 2l4 4-4 4M4 6h4l2 2m4 8 2 2h4"/></svg></span>
+        <strong>Délégation</strong><span id="missionDelegationLabel">À vérifier</span>
+      </button>
+      <button type="button" class="cockpit-tile" id="missionAgentsBtn">
+        <span class="cockpit-icon team" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4M9 17h6"/><circle cx="8.5" cy="12" r="1"/><circle cx="15.5" cy="12" r="1"/></svg></span>
+        <strong>Équipe</strong><span>Gérer les agents</span>
+      </button>
     </div>
 
-    <!-- HERO POWER & SPECIALIST SELECTOR (Apple Pixel-Craft + France Student Hexagon v2.20) -->
-    <section class="project-options-section" id="routeOptions"><h3>Mode et modèle</h3>
+    <div id="approvalBox" class="approval-box" hidden></div>
+    <span class="toast" id="toast" role="status"></span>
+
+    <section class="card quick-ask-card mission-composer" id="quickAskCard" aria-labelledby="missionComposerTitle">
+      <div class="quick-ask-head">
+        <h2 id="missionComposerTitle">Nouvelle mission</h2>
+        <button type="button" class="link-btn" id="missionOpenOptionsBtn">Modèle / options</button>
+      </div>
+      <label class="sr-only" for="quickAskInput">Décrire une mission</label>
+      <textarea class="quick-ask-ta" id="quickAskInput" rows="3" maxlength="16000" placeholder="Décris ce que France Student doit faire…"></textarea>
+      <div class="quick-ask-actions">
+        <span class="mission-hint">Ctrl + Entrée pour envoyer</span>
+        <button type="button" class="btn mission-send" id="quickAskSendBtn">Déléguer</button>
+      </div>
+      <details class="fs-fold mission-details" id="moreAsk">
+        <summary>Options de la demande</summary>
+        <div class="quick-ask-actions">
+          <button type="button" class="btn ghost sm" id="quickAskBoostBtn">Améliorer le prompt</button>
+          <button type="button" class="btn ghost sm" id="quickAskUndoBoostBtn" hidden>Rétablir</button>
+          <button type="button" class="btn ghost sm" id="quickAskDuelBtn">Comparer deux IA</button>
+        </div>
+      </details>
+    </section>
+    <div class="cockpit-links"><button type="button" class="link-btn" id="cockpitRightsBtn">Autonomie et droits ›</button><button type="button" class="link-btn" id="missionHistoryBtn">Historique ›</button></div>
+
+    <details class="fs-fold card home-options" id="homeOptions">
+      <summary>Modèles, délégation et accès projet</summary>
+    <div class="dash-bento-grid">
+    <!-- HERO POWER & SPECIALIST SELECTOR -->
+    <section class="card dash-pilot-card project-options-section" id="routeOptions">
+      <div class="strat-head-row">
+        <h3>Puissance &amp; Modèle IA</h3>
+        <button type="button" class="link-btn" id="quickOpenMatrixLink" style="font-size:10.5px">Matrice 12 cat. →</button>
+      </div>
     <div class="power-card" id="powerSliderCard">
       <div class="power-head">
         <div class="power-title-grp">
@@ -231,86 +316,120 @@
         </div>
       </div>
     </div>
-
+    <div class="power-card-foot" aria-label="Synthèse de routage et accès catalogue">
+      <div class="power-foot-chips">
+        <span class="power-foot-pill" id="dashTrigWebPill">Web · Auto</span>
+        <span class="power-foot-pill" id="dashTrigCanvasPill">Canvas · Oui</span>
+        <span class="power-foot-pill" id="dashTrigImgPill">Images · Auto</span>
+      </div>
+      <div class="power-foot-links">
+        <button type="button" class="dash-kpi-link" id="dashOpenCatalogBtn">Catalogue modèles →</button>
+      </div>
+    </div>
     </section>
-    <!-- COMPACT OPTIONS & MODE SELECTOR (Autonomie, Mode et modèle, Répartition, Permissions, Dossier) -->
-    <div id="approvalBox" class="approval-box" hidden></div>
-    <span class="toast" id="toast" role="status"></span>
 
+    <div class="card strategy-card dash-pilot-card" id="strategyCard">
+      <section class="project-options-section" id="delegationOptions">
+        <div class="strat-head-row">
+          <h3>Répartition &amp; Accès projet <span id="quotaStrategyTag"></span></h3>
+          <button type="button" class="mini-pill" id="newSessionQuickBtn" title="Repartir sur une nouvelle session propre">Nouvelle session</button>
+        </div>
+        <div class="seg-3" id="quotaStrategySeg" role="group" aria-label="Stratégie d’utilisation des quotas France Student vs Antigravity">
+          <button type="button" data-strategy="fs_priority" class="on" title="Maintenir pour afficher le détail de la stratégie">
+            <span>Priorité FS</span>
+          </button>
+          <button type="button" data-strategy="balanced" title="Maintenir pour afficher le détail de la stratégie">
+            <span>Mix</span>
+          </button>
+          <button type="button" data-strategy="fs_only" title="Maintenir pour afficher le détail de la stratégie">
+            <span>FS seul</span>
+          </button>
+        </div>
+        <p id="quotaStrategySummary" class="f-help"></p>
+      </section>
+      <div id="strategyHoldPopover" class="strategy-hold-pop" role="tooltip" hidden></div>
+
+      <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
+        <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
+          <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
+          <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
+          <span class="ws-pill-state" id="wsPillState">À définir</span>
+        </button>
+        <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
+        <div class="ws-editor" id="wsEditor" hidden>
+          <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
+          <div class="ws-editor-row">
+            <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <button type="button" class="btn ghost sm" id="wsBrowseBtn" title="Ouvrir le sélecteur de dossier natif">Parcourir…</button>
+            <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
+            <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
+            <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
+          </div>
+          <div id="wsRecentWrap" hidden style="margin-top:8px">
+            <div class="f-help" style="margin:0 0 4px">Récents &amp; projets voisins (1 clic) :</div>
+            <div id="wsRecentList" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+          </div>
+          <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div class="hero-controls dash-inline-perms">
+        <div class="ctl-row">
+          <span class="ctl-lbl">Délégation</span>
+          <div class="seg seg-compact" id="autoDelegateSeg" title="Automatique : France Student exécute en priorité · Manuel : sur commande uniquement">
+            <button type="button" data-auto="true" class="on">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              Automatique
+            </button>
+            <button type="button" data-auto="false">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              Manuel
+            </button>
+          </div>
+        </div>
+        <div>
+          <div class="ctl-row" style="margin-bottom:5px">
+            <span class="ctl-lbl">Droits locaux <small id="permissionSummary" style="color:var(--fs-faint);font-weight:500">—</small></span>
+            <div class="undo-wrap" id="undoWrap" hidden>
+              <button type="button" class="undo-pill" id="undoQuickBtn" hidden title="Annuler la dernière écriture de France Student (/undo)">Annuler (0)</button>
+              <button type="button" class="undo-pill undo-drop" id="undoListBtn" aria-label="Voir la pile /undo" title="Voir les fichiers annulables">▾</button>
+              <div class="popover undo-popover" id="undoPopover" hidden>
+                <div class="pop-head"><span>Pile /undo</span><span>Clic pour restaurer</span></div>
+                <div id="undoPopoverList"></div>
+                <pre class="diff-panel" id="diffPanel" hidden></pre>
+              </div>
+            </div>
+          </div>
+          <div class="seg-3" id="permSeg">
+            <button type="button" data-perm="plan" title="Analyse, /plan et /patch sans écriture disque">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Lecture</span>
+            </button>
+            <button type="button" data-perm="acceptEdits" title="Écriture directe sur disque avec sauvegarde /undo">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              <span>Édition + Undo</span>
+            </button>
+            <button type="button" data-perm="full" title="Lecture, écriture (/undo) et commandes terminal bornées">
+              <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span>Complet + Shell</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    </details>
     <details class="quick-opts-fold card" id="quickOptsFold">
       <summary>
         <span class="activity-fold-icon opts-ico" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--fs-card-solid, #0e1729)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--fs-card-solid, #0e1729)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="10" cy="18" r="2" fill="var(--fs-card-solid, #0e1729)"/></svg></span>
-        <span class="opts-summary-lbl">Options</span>
+        <span class="opts-summary-lbl">Autonomie &amp; Déclencheurs intelligents</span>
         <span id="currentRoute" class="option-value"></span>
         <svg class="ico ico-sm chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </summary>
       <div class="quick-opts-inner">
-        <div id="optsControlsHost"></div>
-        <h3>Accès au projet <span id="permissionSummary">—</span></h3>
-        <div class="hero-controls" style="margin-top:8px;padding-top:0;border-top:none">
-          <div class="ctl-row">
-            <span class="ctl-lbl">Délégation</span>
-            <div class="seg seg-compact" id="autoDelegateSeg" title="Automatique : France Student exécute en priorité · Manuel : sur commande uniquement">
-              <button type="button" data-auto="true" class="on">
-                <svg class="ico ico-sm" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                Automatique
-              </button>
-              <button type="button" data-auto="false">
-                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                Manuel
-              </button>
-            </div>
-          </div>
-          <div>
-            <div class="ctl-row" style="margin-bottom:5px">
-              <span class="ctl-lbl">Permissions PC</span>
-              <div class="undo-wrap" id="undoWrap" hidden>
-                <button type="button" class="undo-pill" id="undoQuickBtn" hidden title="Annuler la dernière écriture de France Student (/undo)">Annuler (0)</button>
-                <button type="button" class="undo-pill undo-drop" id="undoListBtn" aria-label="Voir la pile /undo" title="Voir les fichiers annulables">▾</button>
-                <div class="popover undo-popover" id="undoPopover" hidden>
-                  <div class="pop-head"><span>Pile /undo</span><span>Clic pour restaurer</span></div>
-                  <div id="undoPopoverList"></div>
-                  <pre class="diff-panel" id="diffPanel" hidden></pre>
-                </div>
-              </div>
-            </div>
-            <div class="seg-3" id="permSeg">
-              <button type="button" data-perm="plan" title="Analyse, /plan et /patch sans écriture disque">
-                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
-                <span>Lecture</span>
-              </button>
-              <button type="button" data-perm="acceptEdits" title="Écriture directe sur disque avec sauvegarde /undo">
-                <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                <span>Édition + Undo</span>
-              </button>
-              <button type="button" data-perm="full" title="Lecture, écriture (/undo) et commandes terminal bornées">
-                <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                <span>Complet + Shell</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div class="ws-target" id="wsTarget" data-state="unset" role="group" aria-label="Dossier de travail ciblé">
-          <button type="button" class="ws-pill" id="wsPill" aria-expanded="false" aria-controls="wsEditor" title="Choisir ou confirmer le dossier de travail">
-            <svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-            <span class="ws-pill-dot" id="wsPillDot" aria-hidden="true"></span>
-            <span class="ws-pill-name" id="wsPillName">Aucun dossier ciblé</span>
-            <span class="ws-pill-state" id="wsPillState">À définir</span>
-          </button>
-          <span class="ws-hint" id="wsHint" role="status" aria-live="polite" hidden></span>
-          <div class="ws-editor" id="wsEditor" hidden>
-            <label class="ws-editor-lbl" for="wsInput">Chemin absolu du dossier de travail</label>
-            <div class="ws-editor-row">
-              <input type="text" id="wsInput" placeholder="C:\Users\moi\mon-projet" autocomplete="off" autocapitalize="off" spellcheck="false" />
-              <button type="button" class="btn sm" id="wsConfirmBtn">Confirmer</button>
-              <button type="button" class="btn ghost sm" id="wsClearBtn">Effacer</button>
-              <button type="button" class="link-btn" id="wsCancelBtn">Annuler</button>
-            </div>
-            <div class="ws-editor-msg" id="wsEditorMsg" role="status" aria-live="polite"></div>
-          </div>
-        </div>
-
+        <div id="optsControlsHost" hidden></div>
         <div class="triggers-grid" aria-label="Déclencheurs natifs France Student">
           <div class="trig-card">
             <div class="trig-head">
@@ -352,10 +471,6 @@
             </div>
           </div>
         </div>
-
-        <div style="display:flex;justify-content:flex-end">
-          <button type="button" class="link-btn" id="quickOpenMatrixLink" style="font-size:10px">Voir la matrice complète (12 catégories) →</button>
-        </div>
       </div>
 
       <!-- Hidden compatibility bridge for legacy state bindings & contract tests (no duplicate UI shown) -->
@@ -391,28 +506,6 @@
     <div id="tierPopover" class="popover" hidden>
       <div class="pop-head"><span id="popTitle">Modèles</span><span id="popSub">Clic pour choisir</span></div>
       <div id="popList"></div>
-    </div>
-
-    <div class="card strategy-card" id="strategyCard">
-      <section class="project-options-section" id="delegationOptions">
-        <div class="strat-head-row">
-          <h3>Répartition du travail <span id="quotaStrategyTag"></span></h3>
-          <button type="button" class="mini-pill" id="newSessionQuickBtn" title="Repartir sur une nouvelle session propre">Nouvelle session</button>
-        </div>
-        <div class="seg-3" id="quotaStrategySeg" role="group" aria-label="Stratégie d’utilisation des quotas France Student vs Antigravity">
-          <button type="button" data-strategy="fs_priority" class="on" title="Maintenir pour afficher le détail de la stratégie">
-            <span>Priorité FS</span>
-          </button>
-          <button type="button" data-strategy="balanced" title="Maintenir pour afficher le détail de la stratégie">
-            <span>Mix</span>
-          </button>
-          <button type="button" data-strategy="fs_only" title="Maintenir pour afficher le détail de la stratégie">
-            <span>FS seul</span>
-          </button>
-        </div>
-        <p id="quotaStrategySummary" class="f-help"></p>
-      </section>
-      <div id="strategyHoldPopover" class="strategy-hold-pop" role="tooltip" hidden></div>
     </div>
 
     <details class="fs-fold card" id="reviewFold" hidden><summary>Revoir les modifications avant écriture</summary>
@@ -674,7 +767,7 @@
           <div><strong id="sysPluginsVal">— plugins</strong><small id="sysPluginsSub">Coexistence Antigravity</small></div>
         </div>
         <div class="mcp-native-chip">
-          <div><strong id="sysSavingsVal">— tok économisés</strong><small id="sysSavingsSub">Délégations mesurées</small></div>
+          <div><strong id="sysSavingsVal">— tok estimés</strong><small id="sysSavingsSub">Estimation heuristique (non mesurée)</small></div>
         </div>
         <div class="mcp-native-chip">
           <div><strong id="sysHubVal">— actifs · 4 natifs</strong><small id="sysHubSub">Hub MCP productivité</small></div>
@@ -697,17 +790,22 @@
     </div>
 
     <div class="card" id="mcpCatalogExplorerCard">
-      <div class="pc-scan-head">
+      <div id="mcpConsentBanner" class="warnbox" hidden></div>
+      <div class="pc-scan-head mcp-catalog-head">
         <div class="settings-title" style="margin:0">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           <span>Connecteurs MCP Productivité</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
           <span class="hchip" id="mcpCatalogTotalChip">Hub Productivité</span>
+        </div>
+        <div class="mcp-head-actions">
           <button type="button" class="btn sm" id="mcpAddToggleBtn">+ Ajouter</button>
+          <button type="button" class="btn ghost sm" id="mcpImportLocalBtn" title="Détecter et importer les serveurs MCP depuis Cursor, Claude, VS Code ou .mcp.json">Importer IDE</button>
+          <button type="button" class="btn ghost sm" id="mcpExportCfgBtn" title="Copier ou exporter la configuration mcpServers JSON">Exporter JSON</button>
           <button type="button" class="btn ghost sm" id="mcpRefreshRegistryBtn" title="Actualiser les connecteurs et runtimes">Actualiser</button>
         </div>
       </div>
+
+      <div id="mcpLocalImportBox" class="mcp-add-form" hidden></div>
 
       <form id="mcpAddForm" class="mcp-add-form" hidden>
         <div class="pc-scan-head">
@@ -727,10 +825,33 @@
             </select>
           </label>
         </div>
-        <label>URL distante (HTTP / SSE — laisser vide pour stdio)
-          <input type="url" id="mcpCustomUrl" placeholder="https://mcp.exemple.com/mcp" autocomplete="off" spellcheck="false" />
-        </label>
         <div class="mcp-cfg-grid2">
+          <label>Transport
+            <select id="mcpCustomTransport">
+              <option value="stdio">Stdio (commande locale)</option>
+              <option value="http">HTTP Streamable</option>
+              <option value="sse">SSE distant</option>
+            </select>
+          </label>
+          <label>Description courte
+            <input type="text" id="mcpCustomDesc" placeholder="Rôle de ce serveur MCP…" autocomplete="off" />
+          </label>
+        </div>
+        <div id="mcpCustomRemoteFields" hidden>
+          <label>URL du serveur MCP (HTTP / SSE)
+            <input type="url" id="mcpCustomUrl" placeholder="https://mcp.exemple.com/mcp" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="mcp-cfg-grid2" style="margin-top:6px">
+            <label>En-têtes HTTP JSON (optionnel)
+              <input type="text" id="mcpCustomHeaders" placeholder='{"Authorization":"Bearer ..."}' autocomplete="off" spellcheck="false" />
+            </label>
+            <label style="display:flex;flex-direction:row;align-items:center;gap:7px;padding-top:18px;cursor:pointer">
+              <input type="checkbox" id="mcpCustomAllowPrivate" />
+              <span>Autoriser réseau local (localhost / LAN)</span>
+            </label>
+          </div>
+        </div>
+        <div class="mcp-cfg-grid2" id="mcpCustomStdioFields">
           <label>Commande stdio
             <input type="text" id="mcpCustomCmd" placeholder="npx" autocomplete="off" />
           </label>
@@ -738,9 +859,14 @@
             <input type="text" id="mcpCustomArgs" placeholder="-y mon-serveur-mcp" autocomplete="off" />
           </label>
         </div>
-        <label>Variable d’environnement requise (optionnel)
-          <input type="text" id="mcpCustomEnvKey" placeholder="Ex. MON_API_TOKEN" autocomplete="off" />
-        </label>
+        <div class="mcp-cfg-grid2">
+          <label>Nom de clé d’environnement (optionnel, séparées par virgule)
+            <input type="text" id="mcpCustomEnvKey" placeholder="Ex. MON_API_TOKEN" autocomplete="off" />
+          </label>
+          <label>Valeur secrète initiale (chiffrée dans le trousseau)
+            <input type="password" id="mcpCustomEnvVal" placeholder="Optionnel : valeur de la 1re clé" autocomplete="off" />
+          </label>
+        </div>
         <div class="actions" style="justify-content:flex-end">
           <button type="submit" class="btn sm" id="mcpCustomSubmitBtn">Enregistrer dans le Hub</button>
         </div>
@@ -773,7 +899,8 @@
       </div>
     </div>
 
-    <details class="card settings-fold" id="clientFold">
+    <div class="mcp-bottom-grid">
+    <details class="card settings-fold" id="clientFold" open>
       <summary>Applications et assistants sur ce PC</summary>
       <div class="client-body">
         <strong>Clients IA détectés</strong>
@@ -795,16 +922,12 @@
       </div>
     </details>
 
-    <details class="card settings-fold" id="fsCloudMcpFold">
+    <details class="card settings-fold" id="fsCloudMcpFold" open>
       <summary>Connecteurs Cloud France Student <span class="hchip" id="fsMcpCloudCnt" style="margin-left:auto">— FS · — Hub</span></summary>
       <div style="padding-top:8px">
         <div class="f-help" style="margin-top:0">
           Synchronise les connecteurs HTTPS publics compatibles avec ton compte France Student.
         </div>
-        <details class="settings-fold" id="mcpHealthFold">
-          <summary>État des connecteurs</summary>
-          <div id="mcpHealthList" class="mcp-srv-list"></div>
-        </details>
         <div id="fsMcpList" class="mcp-srv-list"><div class="empty-txt" style="padding:4px 0">Clique sur Actualiser pour charger les serveurs MCP France Student.</div></div>
         <div class="mcp-form-row">
           <input type="text" id="fsMcpLabelInput" aria-label="Nom du connecteur" placeholder="Nom (ex. GitHub, Context7)" autocomplete="off" />
@@ -816,8 +939,13 @@
           <button type="button" class="btn ghost sm" id="fsMcpRefreshBtn">Actualiser</button>
           <span class="toast" id="fsMcpToast"></span>
         </div>
+        <details class="settings-fold" id="mcpHealthFold" style="margin-top:8px">
+          <summary>Ping rapide des connecteurs locaux actifs</summary>
+          <div id="mcpHealthList" class="mcp-srv-list"></div>
+        </details>
       </div>
     </details>
+    </div>
   </div>
 
   <!-- TAB 4: RÉGLAGES -->
@@ -838,16 +966,23 @@
       </button>
     </div>
     <div class="panel-filters">
-      
-      <input class="panel-control" type="search" id="settingsSearch" aria-label="Rechercher un réglage" placeholder="Rechercher un réglage">
+      <input class="panel-control" type="search" id="settingsSearch" aria-label="Rechercher un réglage" placeholder="Rechercher un réglage…">
       <button type="button" id="openPanelCommand" title="Navigation rapide · Ctrl ou ⌘ + K" aria-label="Navigation rapide" aria-keyshortcuts="Control+k Meta+k">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 10 2 2-2 2m5 0h5"/></svg>
         <span>Accès rapide</span>
       </button>
     </div>
+    <div class="settings-cat-bar" id="settingsCatBar" role="tablist" aria-label="Domaines de réglages">
+      <button type="button" class="settings-cat-pill on" data-scat="all">Tout</button>
+      <button type="button" class="settings-cat-pill" data-scat="account">Compte &amp; Accès</button>
+      <button type="button" class="settings-cat-pill" data-scat="autonomy">Autonomie &amp; Ponts</button>
+      <button type="button" class="settings-cat-pill" data-scat="routing">Routage &amp; Budget</button>
+      <button type="button" class="settings-cat-pill" data-scat="project">Projet &amp; Mémoire</button>
+      <button type="button" class="settings-cat-pill" data-scat="system">Apparence &amp; Système</button>
+    </div>
     <div class="panel-command-list" id="settingsMatches" aria-label="Réglages correspondants" hidden></div>
-    <div id="settings-sub-essential">
-      <section class="card" id="appearance" aria-labelledby="appearanceTitle">
+    <div id="settings-sub-essential" class="settings-bento-host">
+      <section class="card settings-full-span" id="appearance" data-settings-cat="system" aria-labelledby="appearanceTitle">
         <header>
           <div class="settings-title" id="appearanceTitle">Apparence</div>
           <div class="appearance-head-actions">
@@ -1023,7 +1158,8 @@
           </label>
         </div>
       </section>
-      <div class="card">
+
+      <div class="card" data-settings-cat="account">
         <div class="settings-title">
           <svg class="ico" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
           Connexion France Student
@@ -1068,7 +1204,7 @@
         </details>
       </div>
 
-      <div class="card" id="desktopAccountsCard">
+      <div class="card" id="desktopAccountsCard" data-settings-cat="account">
         <div class="settings-title">
           <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
           App Officielle &amp; Multi-Comptes
@@ -1112,10 +1248,40 @@
         <span class="toast" id="accountsToast"></span>
       </div>
 
-      <div class="card">
+      <div class="card" id="localBridgesCard" data-settings-cat="autonomy">
+        <div class="settings-title">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          Autonomie, Outils locaux &amp; Ponts
+        </div>
+        <div class="mac-group">
+          <div class="toggle-row">
+            <span><strong>Outils locaux du projet</strong><br><small style="color:var(--fs-muted)">Lecture, édition avec /undo et commandes bornées dans le dossier confirmé</small></span>
+            <label class="switch"><input type="checkbox" id="useClientToolsInput" disabled /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <span><strong>Contrôle Bureau Windows (natif FS-ATG)</strong><br><small style="color:var(--fs-muted)">3 modes locaux bornés (Observation, Confirmation 1×, Session) — indépendant de la délégation auto FS</small></span>
+            <label class="switch"><input type="checkbox" id="pcUseToggle" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <span><strong>Pont navigateur Chrome (fs_chrome)</strong><br><small style="color:var(--fs-muted)" id="chromeBridgeStateSub">Contrôle d’onglets locaux avec accord explicite</small></span>
+            <label class="switch"><input type="checkbox" id="chromeBridgeToggle" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <span><strong>Raisonnement structuré &amp; Outils médias</strong><br><small style="color:var(--fs-muted)">Active la chaîne de réflexion (fs_thinking) et les conversions FFmpeg/Blender</small></span>
+            <label class="switch"><input type="checkbox" id="deepMediaToggle" checked /><span class="slider"></span></label>
+          </div>
+        </div>
+        <div class="actions" style="margin-top:9px">
+          <button type="button" class="btn ghost sm" id="settingsStopPcBtn" hidden>Révoquer la fenêtre PC active</button>
+          <a class="btn ghost sm" id="chromeExtDownloadBtn" href="/api/chrome/download" download="fs-atg-chrome-extension.zip">Télécharger l’extension Chrome (.zip)</a>
+          <span class="toast" id="bridgesToast"></span>
+        </div>
+      </div>
+
+      <div class="card" data-settings-cat="routing">
         <div class="settings-title">
           <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-          Exécution et budget
+          Routage, Modèles &amp; Budget
         </div>
         <div hidden aria-hidden="true">
           <div class="seg" id="settingsAutoSeg">
@@ -1130,39 +1296,52 @@
         </div>
         <div class="grid-2">
           <div class="field">
-            <label>Tâches simultanées</label>
+            <label for="advancedProfile">Profil de routage par défaut</label>
+            <select id="advancedProfile" class="panel-control">
+              <option value="auto">Automatique</option>
+              <option value="eco">Économie</option>
+              <option value="fast">Rapide</option>
+              <option value="quality">Qualité</option>
+              <option value="security">Sécurité</option>
+              <option value="refactor">Refactorisation</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cutoffInput">Réserve de budget (%)</label>
+            <div style="display:flex;gap:5px;align-items:center">
+              <input type="number" id="cutoffInput" min="0" max="90" value="" placeholder="—" disabled />
+              <button type="button" class="btn ghost sm" id="useAllBtn" title="Désactiver la réserve (0 %)" aria-label="Désactiver la réserve de budget" disabled>0 %</button>
+            </div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:6px">
+          <div class="field">
+            <label>Exécution des tâches</label>
             <div class="seg" id="mode">
               <button type="button" data-mode="eco">1 à la fois</button>
               <button type="button" data-mode="fast">Parallèle</button>
             </div>
           </div>
           <div class="field">
-            <label for="cutoffInput">Réserve de budget (%)</label>
-            <div style="display:flex;gap:5px;align-items:center">
-              <input type="number" id="cutoffInput" min="0" max="90" value="" placeholder="—" disabled />
-              <button type="button" class="btn ghost sm" id="useAllBtn" title="Désactiver la réserve (0 %)" aria-label="Désactiver la réserve de budget" disabled>Désactiver</button>
-            </div>
+            <label for="maxParallelInput">Agents max en parallèle (1–6)</label>
+            <input type="number" id="maxParallelInput" min="1" max="6" value="" placeholder="—" disabled />
           </div>
         </div>
-        <div class="mac-group">
+        <div class="mac-group" style="margin-top:8px">
           <div class="toggle-row adv-essential-opt">
-            <span>Conserver la conversation et compacter son contexte</span>
-            <label class="switch"><input type="checkbox" id="reuseChatInput" disabled /><span class="slider"></span></label>
-          </div>
-          <div class="toggle-row adv-essential-opt">
-            <span>Autoriser les outils locaux de lecture et d’écriture</span>
-            <label class="switch"><input type="checkbox" id="useClientToolsInput" disabled /><span class="slider"></span></label>
-          </div>
-          <div class="toggle-row adv-essential-opt">
-            <span>Adapter le modèle au type de tâche</span>
+            <span>Adapter automatiquement le modèle au type et à la complexité de la tâche</span>
             <label class="switch"><input type="checkbox" id="smartRoutingInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
-            <span>Économiser le quota et privilégier les modèles légers sous 40 %</span>
+            <span>Routage par spécialité métier (Code, UI, Maths/API, Rédaction, Images)</span>
+            <label class="switch"><input type="checkbox" id="specialtyRoutingInput" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row adv-essential-opt">
+            <span>Économiseur de quota (privilégie les paliers légers sous 40 %)</span>
             <label class="switch"><input type="checkbox" id="quotaSaverInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
-            <span>Privilégier Mistral · hors quota non confirmé pour les tâches simples et les recherches</span>
+            <span>Privilégier Mistral (0 % sur tâches simples et recherches rapides)</span>
             <label class="switch"><input type="checkbox" id="mistralFirstForSimpleInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt" hidden>
@@ -1170,47 +1349,118 @@
             <label class="switch"><input type="checkbox" id="autoUpdateInput" disabled hidden /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
-            <span>Réserver Opus aux tâches complexes avec au moins 30 % de budget</span>
+            <span>Garde-fou Opus / Astra (réservés aux tâches complexes avec ≥ 30 % de budget)</span>
             <label class="switch"><input type="checkbox" id="opusEconomyGuardInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row adv-essential-opt">
-            <span>Résumé de raisonnement</span>
+            <span>Compression automatique des prompts volumineux (sans altérer le code)</span>
+            <label class="switch"><input type="checkbox" id="autoPromptCompInput" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row adv-essential-opt">
+            <span>Afficher le résumé de raisonnement des modèles</span>
             <label class="switch"><input type="checkbox" id="showReasoningInput" disabled /><span class="slider"></span></label>
           </div>
         </div>
-        <div class="actions">
-          <button type="button" class="btn ghost sm" id="compactSessionBtn">Compacter la session</button>
-          <button type="button" class="btn sm" id="saveEssentialBtn" disabled>Enregistrer</button>
+        <details class="settings-fold" style="margin-top:9px">
+          <summary>Règles avancées de paliers et filtres de modèles</summary>
+          <div style="padding-top:8px;display:flex;flex-direction:column;gap:8px">
+            <div class="field">
+              <label for="tierLightInput">Mots-clés palier Léger</label>
+              <input type="text" id="tierLightInput" placeholder="Chargement…" disabled />
+            </div>
+            <div class="field">
+              <label for="tierMediumInput">Mots-clés palier Équilibré</label>
+              <input type="text" id="tierMediumInput" placeholder="Chargement…" disabled />
+            </div>
+            <div class="field">
+              <label for="tierHeavyInput">Mots-clés palier Fort</label>
+              <input type="text" id="tierHeavyInput" placeholder="Chargement…" disabled />
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="allowedInput">Modèles autorisés</label>
+                <input type="text" id="allowedInput" placeholder="Vide = tous" disabled />
+              </div>
+              <div class="field">
+                <label for="blockedInput">Modèles bloqués</label>
+                <input type="text" id="blockedInput" placeholder="Ex: fable" disabled />
+              </div>
+            </div>
+            <div class="actions">
+              <button class="btn sm" id="saveSettingsBtn" disabled>Appliquer les règles de paliers</button>
+              <button id="resetRouting" class="btn ghost sm" type="button">Réinitialiser le routage</button>
+              <span class="toast" id="orchToast"></span>
+            </div>
+          </div>
+        </details>
+        <div class="actions" style="margin-top:9px">
+          <button type="button" class="btn sm" id="saveEssentialBtn" disabled>Enregistrer la réserve</button>
           <span class="toast" id="essentialToast"></span>
         </div>
       </div>
 
-      <div class="card" id="pcMcpSettingsCard">
+      <div class="card" id="projectContextCard" data-settings-cat="project">
         <div class="settings-title">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></svg>
-          Scanner PC &amp; Pop-up MCP
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          Session, Contexte &amp; Dossiers Partagés
         </div>
-        <div class="mac-group">
+        <div class="grid-2">
+          <div class="field">
+            <label>Densité du contexte transmis</label>
+            <div class="seg-3" id="contextModeSeg">
+              <button type="button" data-ctxmode="minimal" class="on">Minimal</button>
+              <button type="button" data-ctxmode="targeted">Ciblé</button>
+              <button type="button" data-ctxmode="smart">Intelligent</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="contextCompactInput">Seuil de résumé auto (%)</label>
+            <input type="number" id="contextCompactInput" min="45" max="95" value="" placeholder="—" disabled />
+          </div>
+        </div>
+        <div class="mac-group" style="margin-top:8px">
           <div class="toggle-row">
-            <span>Scanner automatiquement mon PC pour détecter de nouveaux logiciels compatibles MCP</span>
-            <label class="switch"><input type="checkbox" id="autoPcMcpScanInput" disabled /><span class="slider"></span></label>
-            <select id="scanInterval" aria-label="Intervalle d’analyse automatique"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select>
+            <span>Conserver la conversation active et compacter automatiquement son contexte</span>
+            <label class="switch"><input type="checkbox" id="reuseChatInput" disabled /><span class="slider"></span></label>
           </div>
           <div class="toggle-row">
-            <span>Afficher une pop-up automatique quand un nouveau MCP est détecté</span>
-            <label class="switch"><input type="checkbox" id="pcMcpPopupEnabledInput" disabled /><span class="slider"></span></label>
+            <span>Synchroniser automatiquement le dossier local avec un Projet Cloud France Student</span>
+            <label class="switch"><input type="checkbox" id="autoSyncFsProjectInput" /><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <span>Interface compacte (réduit les marges sur petits écrans / sidecar étroit)</span>
+            <label class="switch"><input type="checkbox" id="compactUiInput" /><span class="slider"></span></label>
           </div>
         </div>
-        <div class="f-help" style="margin-top:6px">
-          Réglages sauvegardés dans ton coffre-fort persistant (conservés après mise à jour).
+        <div class="actions" style="margin-top:8px">
+          <button type="button" class="btn ghost sm" id="compactSessionBtn">Compacter la session maintenant</button>
+        </div>
+
+        <div class="shared-roots-box" id="sharedDefaultsBox">
+          <div class="hist-sec-lbl" style="display:flex;justify-content:space-between;align-items:center">
+            <span>Dossiers partagés MCP &amp; outils détectés (.fsatg_defaults.json)</span>
+            <button type="button" class="link-btn" id="refreshDefaultsBtn" style="font-size:10px">Actualiser</button>
+          </div>
+          <div id="detectedBinariesRow" class="sys-runtime-row" style="margin-top:4px"></div>
+          <div id="allowedRootsList" class="mem-list" style="margin-top:6px"></div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <input type="text" id="newAllowedRootInput" placeholder="Ajouter un dossier absolu autorisé (ex. C:\Data\Corpus)" style="flex:1" />
+            <button type="button" class="btn ghost sm" id="addAllowedRootBtn">Autoriser</button>
+          </div>
         </div>
       </div>
 
-      <details class="card settings-fold" id="fsNativeFold">
+      <div class="card" id="pcMcpSettingsCard" hidden aria-hidden="true">
+        <input type="checkbox" id="autoPcMcpScanInput" disabled />
+        <select id="scanInterval"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select>
+        <input type="checkbox" id="pcMcpPopupEnabledInput" disabled />
+      </div>
+
+      <details class="card settings-fold" id="fsNativeFold" data-settings-cat="account">
         <summary>
           <span style="display:inline-flex;align-items:center;gap:6px;color:var(--fs-fg)">
             <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            Compte France Student (Canvas, Images, Conversations)
+            Préférences Cloud France Student (Canvas, Images, Conversations)
           </span>
         </summary>
         <div class="settings-inner">
@@ -1264,11 +1514,11 @@
         </div>
       </details>
 
-      <div class="card">
+      <div class="card" data-settings-cat="system">
         <div class="settings-title" style="justify-content:space-between">
           <span style="display:inline-flex;align-items:center;gap:7px">
             <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Mises à jour et diagnostic
+            Mises à jour, Sauvegarde &amp; Sessions
           </span>
           <span class="hchip" id="updateVerTag">v4.0.0</span>
         </div>
@@ -1277,7 +1527,11 @@
           <button type="button" class="btn sm" id="applyUpdateBtn">Mettre à jour</button>
           <button type="button" class="btn ghost sm" id="checkUpdateBtn">Vérifier</button>
           <button type="button" class="btn ghost sm" id="loadHealthBtn">Diagnostic local</button>
+          <button class="btn ghost sm" id="exportCfgBtn" type="button">Exporter config</button>
+          <button class="btn ghost sm" id="importCfgBtn" type="button">Importer config</button>
+          <input type="file" id="importCfgFile" accept="application/json,.json" hidden />
           <span class="toast" id="updateToast"></span>
+          <span class="toast" id="cfgToast"></span>
         </div>
         <div class="probe-grid" id="pcHealthGrid" hidden></div>
         <div class="hist-sec" style="margin-top:8px">
@@ -1287,18 +1541,18 @@
       </div>
     </div>
 
-    <details class="card settings-fold" id="settings-sub-memory"><summary>Mémoire du projet <span class="tab-badge" id="memCntBadge" hidden>0</span></summary>
-      <div class="card">
-        <div class="settings-title" style="justify-content:space-between">
+    <details class="card settings-fold" id="settings-sub-memory" data-settings-cat="project" open><summary>Mémoire du projet &amp; Consignes permanentes <span class="tab-badge" id="memCntBadge" hidden>0</span></summary>
+      <div class="settings-flat-body">
+        <div class="settings-title" style="justify-content:space-between;margin-top:8px">
           <span style="display:inline-flex;align-items:center;gap:7px">
             <svg class="ico" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            Mémoire et consignes
+            Dossier associé
           </span>
           <span class="hchip" id="memWsTag">—</span>
         </div>
         <div class="field">
           <label for="prepromptInput">Consignes du premier message</label>
-          <textarea id="prepromptInput" rows="3" style="min-height:66px;margin-bottom:6px" placeholder="Par exemple, rédige les explications en français." disabled></textarea>
+          <textarea id="prepromptInput" rows="3" style="min-height:66px;margin-bottom:6px" placeholder="Par exemple, rédige les explications en français et lance les tests avant de conclure." disabled></textarea>
           <div class="actions">
             <button type="button" class="btn sm" id="savePrepromptBtn" disabled>Enregistrer les consignes</button>
           </div>
@@ -1306,7 +1560,7 @@
         <div class="field">
           <label for="memNoteInput">Notes du projet</label>
           <div style="display:flex;gap:6px">
-            <input type="text" id="memNoteInput" placeholder="Nouvelle note…" disabled />
+            <input type="text" id="memNoteInput" placeholder="Nouvelle note d’architecture ou convention…" disabled />
             <button type="button" class="btn sm" id="addMemNoteBtn" aria-label="Ajouter la note" disabled>Ajouter</button>
           </div>
           <div class="panel-filters" id="memorySearchRow"><input class="panel-control" type="search" id="memorySearch" aria-label="Rechercher une note" placeholder="Rechercher une note"></div>
@@ -1328,106 +1582,43 @@
       </div>
     </details>
 
-    <details class="card settings-fold" id="settings-sub-advanced"><summary>Journal et réglages avancés</summary>
-      <section class="card">
-        <label for="advancedProfile" class="settings-title">Profil de routage</label>
-        <select id="advancedProfile" class="panel-control">
-          <option value="auto">Automatique</option><option value="eco">Économie</option>
-          <option value="quality">Qualité</option><option value="security">Sécurité</option>
-          <option value="refactor">Refactorisation</option>
-        </select>
-        <p class="f-help">Le profil guide le choix automatique du modèle. Un choix manuel reste prioritaire.</p><button id="resetRouting" class="btn ghost sm" type="button">Réinitialiser le routage et le budget</button>
-      </section>
-      <div class="card">
-        <div class="settings-title">
-          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/><path d="M14 9h4"/><path d="M14 15h4"/></svg>
-          Agents et choix des modèles
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="maxParallelInput">Agents en parallèle</label>
-            <input type="number" id="maxParallelInput" min="1" max="6" value="" placeholder="—" disabled />
+    <details class="card settings-fold" id="settings-sub-advanced" data-settings-cat="system"><summary>Diagnostic approfondi &amp; Journal de bord</summary>
+      <div class="settings-flat-body" style="padding-top:10px;display:flex;flex-direction:column;gap:12px">
+        <div class="settings-subblock">
+          <div class="settings-title">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            Diagnostic système &amp; Thèmes
           </div>
-          <div class="field">
-            <label for="contextCompactInput">Seuil de résumé (%)</label>
-            <input type="number" id="contextCompactInput" min="45" max="95" value="" placeholder="—" disabled />
+          <div class="actions">
+            <button type="button" class="btn ghost sm" id="exportStatus">Exporter le diagnostic</button>
+            <button type="button" class="btn ghost sm" id="exportSettings">Exporter l’apparence</button>
+            <label class="btn ghost sm import-theme">Importer l’apparence<input type="file" id="importSettings" accept=".json" style="max-width:100%"></label>
+            <button class="btn ghost sm" id="diagnosticsBtn">Lancer le diagnostic</button>
           </div>
+          <div class="diagnostic-body" id="diagnosticsBody">Vérifie le trousseau, l’API, les modèles et le quota. Utilise <code>/usage</code> dans Antigravity pour mesurer le quota Antigravity réel.</div>
         </div>
-        <div class="field">
-          <label for="tierLightInput">Mots-clés des modèles légers</label>
-          <input type="text" id="tierLightInput" placeholder="Chargement…" disabled />
-        </div>
-        <div class="field">
-          <label for="tierMediumInput">Mots-clés des modèles équilibrés</label>
-          <input type="text" id="tierMediumInput" placeholder="Chargement…" disabled />
-        </div>
-        <div class="field">
-          <label for="tierHeavyInput">Mots-clés des modèles puissants</label>
-          <input type="text" id="tierHeavyInput" placeholder="Chargement…" disabled />
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="allowedInput">Modèles autorisés</label>
-            <input type="text" id="allowedInput" placeholder="Vide = tous" disabled />
-          </div>
-          <div class="field">
-            <label for="blockedInput">Modèles bloqués</label>
-            <input type="text" id="blockedInput" placeholder="Ex: fable" disabled />
-          </div>
-        </div>
-        <div class="actions">
-          <button class="btn sm" id="saveSettingsBtn" disabled>Appliquer</button>
-          <span class="toast" id="orchToast"></span>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="settings-title">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Configuration portable
-        </div>
-        <div class="f-help" style="margin-bottom:8px">Exporte tes préférences et les autorisations des modèles pour les réutiliser sur un autre ordinateur.</div>
-        <div class="actions">
-          <button class="btn ghost sm" id="exportCfgBtn">Exporter</button>
-          <button class="btn ghost sm" id="importCfgBtn">Importer</button>
-          <input type="file" id="importCfgFile" accept="application/json,.json" hidden />
-          <span class="toast" id="cfgToast"></span>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="settings-title">
-          <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          Diagnostic système
-        </div>
-        <div class="actions">
-          <button type="button" class="btn ghost sm" id="exportStatus">Exporter le diagnostic</button>
-          <button type="button" class="btn ghost sm" id="exportSettings">Exporter l’apparence</button>
-          <label class="btn ghost sm import-theme">Importer l’apparence<input type="file" id="importSettings" accept=".json" style="max-width:100%"></label>
-          <button class="btn ghost sm" id="diagnosticsBtn">Lancer le diagnostic</button>
-        </div>
-        <div class="diagnostic-body" id="diagnosticsBody">Vérifie le trousseau, l’API, les modèles et le quota. Utilise <code>/usage</code> dans Antigravity pour mesurer le quota Antigravity réel.</div>
-      </div>
-
-      <div class="card">
-        <div class="settings-title">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-          Journal de bord
-        </div>
-        <div class="toolbar">
-          <div class="seg-sm" id="logFilterSeg">
-            <button type="button" data-level="all" class="on">Tout</button>
-            <button type="button" data-level="error">Erreurs</button>
+        <div class="settings-subblock">
+          <div class="settings-title">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            Journal de bord
           </div>
-          <span class="spacer"></span>
-          <button class="btn ghost sm" id="refreshLogsBtn">Actualiser</button>
-          <button class="btn ghost sm" id="copyLogsBtn">Copier</button>
-          <button type="button" class="btn ghost sm" id="exportLogsBtn">Exporter la vue</button>
-          <button class="btn danger sm" id="clearLogsBtn">Vider</button>
+          <div class="toolbar">
+            <div class="seg-sm" id="logFilterSeg">
+              <button type="button" data-level="all" class="on">Tout</button>
+              <button type="button" data-level="error">Erreurs</button>
+            </div>
+            <span class="spacer"></span>
+            <button class="btn ghost sm" id="refreshLogsBtn">Actualiser</button>
+            <button class="btn ghost sm" id="copyLogsBtn">Copier</button>
+            <button type="button" class="btn ghost sm" id="exportLogsBtn">Exporter la vue</button>
+            <button class="btn danger sm" id="clearLogsBtn">Vider</button>
+          </div>
+          <div class="toast" id="logsToast" style="margin:0 0 6px"></div>
+          <div class="panel-filters"><input class="panel-control" type="search" id="logSearch" aria-label="Rechercher dans le journal" placeholder="Rechercher dans le journal"></div>
+          <small>Conservation maximale visée de 30 jours, purge au prochain enregistrement. Rotation selon le volume.</small>
+          <div id="logList" class="log-list"></div>
         </div>
-        <div class="toast" id="logsToast" style="margin:0 0 6px"></div>
-      <div class="panel-filters"><input class="panel-control" type="search" id="logSearch" aria-label="Rechercher dans le journal" placeholder="Rechercher dans le journal"></div>
-        <small>Conservation maximale visée de 30 jours, purge au prochain enregistrement. Rotation selon le volume.</small><div id="logList" class="log-list"></div>
       </div>
     </details>
   </div>
@@ -1585,13 +1776,20 @@
           case 'warn': return { bg: '#261E11', tint: 'rgba(245, 158, 11, 0.14)', border: '#473617' };
           case 'gold': return { bg: '#262013', tint: 'rgba(229, 169, 59, 0.16)', border: '#4A3B1B' };
           case 'teal': return { bg: '#122625', tint: 'rgba(20, 184, 166, 0.15)', border: '#1F4946' };
+          case 'cyan': return { bg: '#0E2433', tint: 'rgba(56, 189, 248, 0.16)', border: '#1E4A66' };
           case 'bad': return { bg: '#261518', tint: 'rgba(239, 68, 68, 0.14)', border: '#462127' };
           case 'muted': return { bg: '#1B1F2A', tint: 'rgba(148, 163, 184, 0.13)', border: '#2B3142' };
           default: return { bg: 'color-mix(in srgb, var(--fs-accent) 18%, var(--fs-card-solid))', tint: 'rgba(var(--fs-accent-rgb), 0.16)', border: 'color-mix(in srgb, var(--fs-accent) 42%, var(--fs-line))' };
         }
       };
       if (!btn) return isLiquid ? { bg: 'rgba(var(--fs-accent-rgb), 0.14)', tint: 'rgba(var(--fs-accent-rgb), 0.14)', border: 'rgba(255, 255, 255, 0.14)' } : { bg: 'var(--fs-card-elev)', tint: 'rgba(var(--fs-accent-rgb), 0.14)', border: 'var(--fs-line)' };
-      if (container.classList.contains('tabs')) return tone('accent');
+      if (container.classList.contains('tabs')) {
+        const t = btn.dataset.tab;
+        if (t === 'agents') return tone('cyan');
+        if (t === 'mcp') return tone('teal');
+        if (t === 'settings') return tone('muted');
+        return tone('accent');
+      }
       if (container.id === 'heroProfileSeg' || container.id === 'settingsProfileSeg') {
         const p = btn.dataset.profile;
         if (p === 'eco') return tone('ok');
@@ -1675,7 +1873,7 @@
       return systemMotion.matches || document.body.dataset.motion === 'still';
     }
     const feedbackAnimations = new WeakMap();
-    function animateFeedback(element, frames, duration, easing = 'cubic-bezier(.22,.8,.32,1)') {
+    function animateFeedback(element, frames, duration, easing = 'cubic-bezier(0.22, 1, 0.36, 1)') {
       if (!element?.animate || motionDisabled()) return;
       feedbackAnimations.get(element)?.cancel();
       const animation = element.animate(frames, { duration, easing });
@@ -1756,14 +1954,41 @@
       pill.style.width = `${w}px`;
       if (isMultiRow) pill.style.height = `${h}px`;
       const isLiquid = document.body.classList.contains('ui-liquid-glass');
+      const isDock = container.id === 'mainTabs';
       pill.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-      // Keep the destination stable even if a second click interrupts the stretch.
-      if (isLiquid && moved) {
+      // Distance-proportional hydraulic stretch -> damped piston squash -> lock (interruptible, dark & glass)
+      if (moved && (isDock || isLiquid)) {
         const lively = document.body.dataset.motion === 'lively';
-        const stretch = sameRow ? (lively ? '1.08 .94' : '1.035 .98') : '1.025 1.025';
-        animateFeedback(pill, [{ scale: '1' }, { scale: stretch }, { scale: '1' }], lively ? 325 : 235);
+        const dx = prev ? (x - prev.x) : 0;
+        const steps = Math.min(3, Math.abs(dx) / Math.max(40, w));
+        const boost = (lively ? 1.18 : 1) * (isLiquid ? 1.12 : 1);
+        const sx = sameRow ? (1 + Math.min(0.28, (0.08 + 0.065 * steps) * boost)).toFixed(3) : '1.03';
+        const sy = sameRow ? (1 - Math.min(0.16, (0.055 + 0.032 * steps) * boost)).toFixed(3) : '0.96';
+        animateFeedback(pill, [
+          { scale: '1 1', offset: 0 },
+          { scale: `${sx} ${sy}`, offset: 0.34 },
+          { scale: '0.955 1.045', offset: 0.72 },
+          { scale: '1 1', offset: 1 },
+        ], lively ? 420 : 320, 'cubic-bezier(0.22, 1, 0.36, 1)');
+        if (isDock) {
+          pill.classList.remove('is-gliding');
+          void pill.offsetWidth;
+          pill.classList.add('is-gliding');
+          clearTimeout(pill.__glideTimer);
+          pill.__glideTimer = setTimeout(() => pill.classList.remove('is-gliding'), 460);
+        }
       }
-      if (moved && popIcon) triggerIconBounce(activeBtn);
+      if (moved && popIcon) {
+        if (isDock) {
+          activeBtn.classList.remove('is-icon-fired');
+          void activeBtn.offsetWidth;
+          activeBtn.classList.add('is-icon-fired');
+          clearTimeout(activeBtn.__iconTimer);
+          activeBtn.__iconTimer = setTimeout(() => activeBtn.classList.remove('is-icon-fired'), 620);
+        } else {
+          triggerIconBounce(activeBtn);
+        }
+      }
     }
 
     function refreshAllLiquidPills(root = document, animate = false) {
@@ -1785,6 +2010,8 @@
         const lively = document.body.dataset.motion === 'lively';
         const distance = target.classList.contains('sub-view') ? (lively ? 7 : 4) : (lively ? 12 : 7);
         target.style.setProperty('--entry-offset', direction * distance + 'px');
+        target.classList.remove('panel-enter');
+        void target.offsetWidth;
         target.classList.add('panel-enter');
       }
       onReveal?.(target);
@@ -1792,7 +2019,7 @@
     }
 
     document.addEventListener('animationend', event => {
-      if (event.animationName === 'panel-enter' || event.animationName === 'panel-enter-lively') {
+      if (event.animationName === 'panel-enter' || event.animationName === 'panel-enter-lively' || event.animationName === 'fsTabSettle') {
         event.target.classList.remove('panel-enter');
       }
     });
@@ -1895,10 +2122,17 @@
       if (!el) return;
       el.textContent = msg;
       el.classList.toggle('err', isErr);
+      el.classList.remove('is-error');
       clearTimeout(toastTimers.get(el));
-      animateFeedback(el, [{ opacity: .4, translate: '0 3px' }, { opacity: 1, translate: '0 0' }], 160);
+      if (isErr && !motionDisabled()) {
+        void el.offsetWidth;
+        el.classList.add('is-error');
+      } else {
+        animateFeedback(el, [{ opacity: .4, translate: '0 3px' }, { opacity: 1, translate: '0 0' }], 160);
+      }
       toastTimers.set(el, setTimeout(() => {
         if (el.textContent !== msg) return;
+        el.classList.remove('is-error');
         if (motionDisabled() || !el.animate) { el.textContent = ''; return; }
         animateFeedback(el, [{ opacity: 1 }, { opacity: 0 }], 160, 'ease-in');
         const exit = feedbackAnimations.get(el);
@@ -3821,21 +4055,9 @@
     }
 
     function updateExtMcpCount() {
-      const ids = ['computerUseInput', 'deepThinkingInput', 'canvasEnabledInput', 'mediaToolsInput'];
+      const ids = ['pcUseToggle', 'chromeBridgeToggle', 'deepMediaToggle'];
       const ready = stateLoad === 'ready';
       const tot = ids.filter((id) => $(id)?.checked === true).length;
-      for (const id of ids) {
-        const input = $(id);
-        const row = input?.closest('.toggle-row');
-        if (!input || !row) continue;
-        let status = row.querySelector('.mcp-tool-status');
-        if (!status) {
-          status = document.createElement('span');
-          status.className = 'mcp-tool-status';
-          row.firstElementChild.append(status);
-        }
-        status.textContent = ready ? (input.checked ? 'Activé' : 'Désactivé') : '';
-      }
       if ($('extMcpCountTag')) $('extMcpCountTag').textContent = ready ? `${tot} sur ${ids.length} activés` : 'État indisponible';
     }
 
@@ -3888,7 +4110,10 @@
 
     function syncSettingsForm() {
       const configIds = [
-        'cutoffInput', 'maxParallelInput', 'showReasoningInput', 'reuseChatInput', 'useClientToolsInput', 'computerUseInput', 'deepThinkingInput', 'canvasEnabledInput', 'mediaToolsInput', 'smartRoutingInput', 'quotaSaverInput', 'mistralFirstForSimpleInput', 'autoUpdateInput', 'opusEconomyGuardInput', 'autoPcMcpScanInput', 'pcMcpPopupEnabledInput',
+        'cutoffInput', 'maxParallelInput', 'showReasoningInput', 'reuseChatInput', 'useClientToolsInput',
+        'pcUseToggle', 'chromeBridgeToggle', 'deepMediaToggle', 'specialtyRoutingInput', 'autoPromptCompInput',
+        'autoSyncFsProjectInput', 'compactUiInput',
+        'smartRoutingInput', 'quotaSaverInput', 'mistralFirstForSimpleInput', 'autoUpdateInput', 'opusEconomyGuardInput', 'autoPcMcpScanInput', 'pcMcpPopupEnabledInput',
         'prepromptInput', 'savePrepromptBtn', 'memNoteInput', 'addMemNoteBtn', 'clearMemBtn',
         'contextCompactInput', 'tierLightInput', 'tierMediumInput',
         'tierHeavyInput', 'allowedInput', 'blockedInput', 'useAllBtn', 'saveEssentialBtn', 'saveSettingsBtn'
@@ -3910,16 +4135,21 @@
       $('showReasoningInput').checked = S.showReasoning === true;
       $('reuseChatInput').checked = S.reuseChat === true;
       $('useClientToolsInput').checked = S.useClientTools !== false;
-      if ($('computerUseInput')) $('computerUseInput').checked = S.computerUseEnabled !== false;
-      if ($('deepThinkingInput')) $('deepThinkingInput').checked = S.deepThinkingEnabled !== false;
-      if ($('canvasEnabledInput')) $('canvasEnabledInput').checked = (S.canvasMode || 'on') !== 'off';
-      if ($('mediaToolsInput')) $('mediaToolsInput').checked = S.mediaToolsEnabled !== false;
+      if ($('pcUseToggle')) $('pcUseToggle').checked = S.computerUseEnabled !== false;
+      if ($('chromeBridgeToggle')) $('chromeBridgeToggle').checked = Boolean(S.chromeExtensionEnabled);
+      if ($('deepMediaToggle')) $('deepMediaToggle').checked = S.deepThinkingEnabled !== false && S.mediaToolsEnabled !== false;
+      if ($('specialtyRoutingInput')) $('specialtyRoutingInput').checked = S.specialtyRouting !== false;
+      if ($('autoPromptCompInput')) $('autoPromptCompInput').checked = S.autoPromptCompression !== false;
+      if ($('autoSyncFsProjectInput')) $('autoSyncFsProjectInput').checked = Boolean(S.autoSyncFsProject);
+      if ($('compactUiInput')) $('compactUiInput').checked = Boolean(S.compactUi);
+      const ctxMode = S.contextMode || 'minimal';
+      document.querySelectorAll('#contextModeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.ctxmode === ctxMode));
       if ($('smartRoutingInput')) $('smartRoutingInput').checked = S.smartRouting !== false;
       if ($('quotaSaverInput')) $('quotaSaverInput').checked = S.quotaSaver !== false;
       if ($('mistralFirstForSimpleInput')) $('mistralFirstForSimpleInput').checked = S.mistralFirstForSimple !== false;
       if ($('autoUpdateInput')) $('autoUpdateInput').checked = S.autoUpdate !== false;
       if ($('opusEconomyGuardInput')) $('opusEconomyGuardInput').checked = S.opusEconomyGuard !== false;
-      $('scanInterval').value=String(S.scanMinutes||5);
+      if ($('scanInterval')) $('scanInterval').value=String(S.scanMinutes||5);
       if ($('autoPcMcpScanInput')) $('autoPcMcpScanInput').checked = S.autoPcMcpScan !== false;
       if ($('pcMcpPopupEnabledInput')) $('pcMcpPopupEnabledInput').checked = S.pcMcpPopupEnabled !== false;
       updateExtMcpCount();
@@ -4167,9 +4397,9 @@
       $('savingsPill').hidden = !sav?.jobsOffloaded;
 
       $('savingsPill').textContent = sav?.jobsOffloaded
-        ? `Gain ATG · ≈ ${fmtNum(sav.totalTokensSavedEst)} tok`
+        ? `Gain ATG estimé · ≈ ${fmtNum(sav.totalTokensSavedEst)} tok`
         : '';
-      $('savingsPill').title = 'Estimation locale des tokens Antigravity économisés par délégation.';
+      $('savingsPill').title = 'Estimation heuristique locale (non mesurée auprès d’Antigravity).';
       if ($('heroVerBadge') && S.mcp?.version) {
         $('heroVerBadge').textContent = `v${S.mcp.version}`;
       }
@@ -4251,6 +4481,49 @@
       if (!settingsLoaded) { syncSettingsForm(); settingsLoaded = true; }
       else syncField('cutoffInput', S.cutoff ?? 15);
       renderWorkspaceTarget();
+      document.body.classList.toggle('ui-compact', Boolean(S.compactUi));
+      if ($('dashKpiMode')) {
+        const stratMap = { fs_priority: 'Priorité FS', balanced: 'Mix FS + ATG', fs_only: 'FS seul' };
+        $('dashKpiMode').textContent = S.autoDelegate === false
+          ? 'Manuel (/fs)'
+          : (stratMap[S.quotaStrategy] || 'Priorité FS');
+      }
+      if ($('dashKpiPerm')) {
+        const permMap = { plan: 'Lecture seule', acceptEdits: 'Édition + Undo', full: 'Complet + Shell' };
+        $('dashKpiPerm').textContent = S.useClientTools === false
+          ? 'Outils locaux coupés'
+          : (permMap[S.permissionMode] || 'Édition + Undo');
+      }
+      if ($('dashKpiWs')) {
+        const wsName = S.workspaceRoot
+          ? String(S.workspaceRoot).split(/[\\/]/).filter(Boolean).pop() || S.workspaceRoot
+          : 'Aucun dossier';
+        $('dashKpiWs').textContent = wsName;
+        $('dashKpiWs').title = S.workspaceRoot || 'Aucun dossier confirmé';
+      }
+      if ($('dashKpiEcosystem')) {
+        const hubEnabled = mcpCatalogLastRes?.enabledCount;
+        $('dashKpiEcosystem').textContent = Number.isFinite(hubEnabled) ? String(hubEnabled) + ' MCP actifs' : 'MCP : à vérifier';
+      }
+      if ($('dashKpiRuns')) {
+        const hLen = Array.isArray(S.history) ? S.history.length : 0;
+        const aLen = Array.isArray(S.active) ? S.active.length : 0;
+        $('dashKpiRuns').textContent = aLen > 0
+          ? `${aLen} en cours · ${hLen} terminé${hLen > 1 ? 's' : ''}`
+          : `${hLen} mission${hLen > 1 ? 's' : ''}`;
+      }
+      if ($('dashKpiSaved')) {
+        $('dashKpiSaved').textContent = sav?.totalTokensSavedEst
+          ? `≈ ${fmtNum(sav.totalTokensSavedEst)} tok (estimation)`
+          : 'Délégation auto non autorisée';
+      }
+      const trigLbl = { auto: 'Auto', on: 'Oui', off: 'Non' };
+      if ($('dashTrigWebPill')) $('dashTrigWebPill').textContent = `Web · ${trigLbl[wsMode] || 'Auto'}`;
+      if ($('dashTrigCanvasPill')) $('dashTrigCanvasPill').textContent = `Canvas · ${trigLbl[cvMode] || 'Oui'}`;
+      if ($('dashTrigImgPill')) $('dashTrigImgPill').textContent = `Images · ${trigLbl[igMode] || 'Auto'}`;
+      const ctxMode = S.contextMode || 'minimal';
+      document.querySelectorAll('#contextModeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.ctxmode === ctxMode));
+      if (typeof window.syncAgentsFromState === 'function') window.syncAgentsFromState(S);
       notifyFinishedJobs();
       updateCtxGauge();
       syncLiquidPill($('mainTabs'), { animate: false });
@@ -4300,7 +4573,7 @@
         if (request < lastPollApplied || seq !== settingsSaveSeq) return;
         lastPollApplied = request;
         if(nextState.stateRecovery||globalThis.document?.getElementById('stateWarning'))$('stateWarning').hidden=!nextState.stateRecovery;
-        $('serviceNotice').hidden = !(nextState.serviceStale || (nextState.panelRevision ?? 1) !== 3 || nextState.release?.patch!=='guide-4');
+        $('serviceNotice').hidden = !(nextState.serviceStale || nextState.mcpReloadNeeded || (nextState.panelRevision ?? 1) !== 3 || nextState.release?.patch!=='guide-4');
         if (nextState?.uiMtime) {
           if (initialUiMtime === null) initialUiMtime = nextState.uiMtime;
           else if (nextState.uiMtime !== initialUiMtime) {
@@ -4454,24 +4727,63 @@
       if (w.state === 'invalid') hint = `Le dossier mémorisé « ${w.name} » est introuvable ou invalide. Corrige le chemin.`;
       else if (w.blocked && w.state === 'unconfirmed') hint = `Écriture bloquée : confirme le dossier « ${w.name} » avant d'envoyer.`;
       else if (w.blocked) hint = 'Écriture bloquée : choisis un dossier de travail avant d\'envoyer.';
+      if ($('missionWorkspaceBtn')) {
+        $('missionWorkspaceBtn').textContent = w.confirmed ? (w.name || 'Dossier confirmé') : 'Dossier à confirmer';
+        $('missionWorkspaceBtn').title = w.root || 'Choisir le dossier ciblé';
+      }
+      if ($('missionDelegationLabel')) $('missionDelegationLabel').textContent = stateLoad === 'ready' ? (S.autoDelegate === false ? 'Manuelle' : S.autoDelegate === true ? 'Automatique' : 'À vérifier') : 'À vérifier';
+      if ($('missionPermissionBtn')) {
+        const labels = { plan:'Lecture', acceptEdits:'Édition + Undo', full:'Complet + Shell' };
+        $('missionPermissionBtn').textContent = 'Droits : ' + (S.useClientTools === false ? 'Outils locaux coupés' : (labels[S.permissionMode] || '—'));
+      }
       const hintEl = $('wsHint');
       if (hintEl) { hintEl.textContent = hint; hintEl.hidden = !hint; }
     }
 
+    async function loadWorkspaceSuggestions() {
+      const wrap = $('wsRecentWrap');
+      const list = $('wsRecentList');
+      if (!wrap || !list) return;
+      try {
+        const res = await api('/api/workspace/suggestions');
+        const items = [...(res?.recent || []), ...(res?.discovered || [])].slice(0, 10);
+        list.replaceChildren();
+        if (!items.length) { wrap.hidden = true; return; }
+        const cur = String(wsInfo().root || '').toLowerCase();
+        for (const item of items) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'mini-pill' + (String(item.path || '').toLowerCase() === cur ? ' on' : '');
+          b.textContent = item.name || item.path;
+          b.title = item.path;
+          b.addEventListener('click', () => {
+            if ($('wsInput')) $('wsInput').value = item.path;
+            void saveWorkspace(item.path);
+          });
+          list.appendChild(b);
+        }
+        wrap.hidden = false;
+      } catch { wrap.hidden = true; }
+    }
+
     function openWsEditor({ prefill, message, kind } = {}) {
+      clearTimeout(window.__fsWsAutoCloseTimer);
+      if ($("homeOptions")) $("homeOptions").open = true;
       const ed = $('wsEditor');
       if (!ed) return;
       ed.hidden = false;
       $('wsPill')?.setAttribute('aria-expanded', 'true');
       const input = $('wsInput');
       if (input) {
- input.value = prefill !== undefined && prefill !== null ? String(prefill) : wsInfo().root;
+        input.value = prefill !== undefined && prefill !== null ? String(prefill) : wsInfo().root;
         input.focus();
         input.select();
       }
       setWsMsg(message || '', kind);
+      void loadWorkspaceSuggestions();
     }
     function closeWsEditor({ focusPill = false } = {}) {
+      clearTimeout(window.__fsWsAutoCloseTimer);
       if ($('wsEditor')) $('wsEditor').hidden = true;
       $('wsPill')?.setAttribute('aria-expanded', 'false');
       setWsMsg('', null);
@@ -4503,7 +4815,8 @@
         if (projectCheckpointFold.open) void loadProjectCheckpoints();
         const msg = value ? `Dossier confirmé : ${res.workspaceName || res.workspaceRoot || value}` : 'Dossier effacé. Aucune écriture tant qu\'un dossier n\'est pas confirmé.';
         setWsMsg(msg, 'ok');
-        if (value) setTimeout(() => { if ($('wsEditorMsg')?.textContent === msg) closeWsEditor({ focusPill: true }); }, 1400);
+        clearTimeout(window.__fsWsAutoCloseTimer);
+        if (value) window.__fsWsAutoCloseTimer = setTimeout(() => { if ($('wsEditorMsg')?.textContent === msg) closeWsEditor({ focusPill: true }); }, 1400);
  void poll();
       } catch (e) {
  setWsMsg(e.message || 'Impossible d\'enregistrer le dossier.', 'err');
@@ -4553,6 +4866,29 @@
       $('wsPill').addEventListener('click', () => {
         if ($('wsEditor').hidden) openWsEditor(); else closeWsEditor();
       });
+      if ($('wsBrowseBtn')) {
+        $('wsBrowseBtn').addEventListener('click', async () => {
+          const btn = $('wsBrowseBtn');
+          btn.disabled = true;
+          setWsMsg('Ouverture du sélecteur de dossier…', null);
+          try {
+            const res = assertOk(await api('/api/workspace/pick', {}), 'Sélection impossible');
+            if (res.cancelled) { setWsMsg('Sélection annulée.', null); return; }
+            applyWorkspaceView(res);
+            renderWorkspaceTarget();
+            if ($('wsInput')) $('wsInput').value = res.workspaceRoot || '';
+            const msg = `Dossier confirmé : ${res.workspaceName || res.workspaceRoot}`;
+            setWsMsg(msg, 'ok');
+            clearTimeout(window.__fsWsAutoCloseTimer);
+            window.__fsWsAutoCloseTimer = setTimeout(() => { if ($('wsEditorMsg')?.textContent === msg) closeWsEditor({ focusPill: true }); }, 1400);
+            void poll();
+          } catch (e) {
+            setWsMsg(e.message || 'Impossible d’ouvrir le sélecteur.', 'err');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      }
       $('wsConfirmBtn').addEventListener('click', () => {
         const value = String($('wsInput').value || '').trim();
  if (!value) { setWsMsg('Saisis un chemin absolu, ou utilise « Effacer ».', 'err'); $('wsInput').focus(); return; }
@@ -4571,7 +4907,16 @@
       const jId = job.jobId || job.id;
       const task = job.imageJob ? (job.imagePrompt || job.task) : (job.approvalPrompt || job.rawTask || job.task);
       if (!task) throw new Error('Tâche introuvable pour cette entrée');
-      const res = await apiDelegate({
+      const res = (!job.imageJob && job.agentId)
+        ? await api('/api/agents', {
+          op: 'run',
+          id: job.agentId,
+          task,
+          workspaceRoot: job.workspaceRoot || (typeof wsConfirmedRoot === 'function' ? (wsConfirmedRoot() || '') : ''),
+          approveModel: approve ? model : undefined,
+          approvalOf: jId,
+        })
+        : await apiDelegate({
  task,
         model: model || undefined,
         imageModel: job.imageJob ? job.requestedImageModel || 'auto' : undefined,
@@ -5386,7 +5731,8 @@
         strategyHoldTimer = null;
         if (strategyHoldShown) {
           hideStrategyHoldPopover();
-          setTimeout(() => { strategyHoldShown = false; }, 120);
+          clearTimeout(window.__fsStrategyResetTimer);
+          window.__fsStrategyResetTimer = setTimeout(() => { strategyHoldShown = false; }, 120);
         }
       };
       btn.addEventListener('pointerup', release);
@@ -5395,7 +5741,8 @@
       btn.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         showStrategyHoldPopover(btn.dataset.strategy, btn);
-        setTimeout(hideStrategyHoldPopover, 3500);
+        clearTimeout(window.__fsStrategyHideTimer);
+        window.__fsStrategyHideTimer = setTimeout(hideStrategyHoldPopover, 3500);
       });
     });
     bindOptimisticSeg('#reasoningSeg', 'effort', 'reasoningEffort', 'reasoningEffort', 'Raisonnement', (b) => {
@@ -5544,142 +5891,108 @@
       if (!validateNumbers(['cutoffInput'])) return;
       const accept = captureEdits(['cutoffInput']);
       try {
-        await pushSettingPatch({
+        const patch = {
           routingProfile: normalizeUiProfile(S.routingProfile),
           cutoffPercent: Number($('cutoffInput').value),
-          reuseChat: $('reuseChatInput').checked,
-          showReasoning: $('showReasoningInput').checked,
-          useClientTools: $('useClientToolsInput').checked,
-          computerUseEnabled: $('computerUseInput') ? $('computerUseInput').checked : true,
-          deepThinkingEnabled: $('deepThinkingInput') ? $('deepThinkingInput').checked : true,
-          canvasEnabled: $('canvasEnabledInput') ? $('canvasEnabledInput').checked : true,
-          mediaToolsEnabled: $('mediaToolsInput') ? $('mediaToolsInput').checked : true,
-          smartRouting: $('smartRoutingInput') ? $('smartRoutingInput').checked : true,
-          quotaSaver: $('quotaSaverInput') ? $('quotaSaverInput').checked : true,
-          mistralFirstForSimple: $('mistralFirstForSimpleInput') ? $('mistralFirstForSimpleInput').checked : true,
-          autoUpdate: $('autoUpdateInput') ? $('autoUpdateInput').checked : true,
-          opusEconomyGuard: $('opusEconomyGuardInput') ? $('opusEconomyGuardInput').checked : true,
-          autoPcMcpScan: $('autoPcMcpScanInput') ? $('autoPcMcpScanInput').checked : true,
-          pcMcpPopupEnabled: $('pcMcpPopupEnabledInput') ? $('pcMcpPopupEnabledInput').checked : true,
-        });
+        };
+        if ($('reuseChatInput')) patch.reuseChat = $('reuseChatInput').checked;
+        if ($('showReasoningInput')) patch.showReasoning = $('showReasoningInput').checked;
+        if ($('useClientToolsInput')) patch.useClientTools = $('useClientToolsInput').checked;
+        if ($('pcUseToggle')) patch.computerUseEnabled = $('pcUseToggle').checked;
+        if ($('chromeBridgeToggle')) patch.chromeExtensionEnabled = $('chromeBridgeToggle').checked;
+        if ($('deepMediaToggle')) {
+          patch.deepThinkingEnabled = $('deepMediaToggle').checked;
+          patch.mediaToolsEnabled = $('deepMediaToggle').checked;
+        }
+        if ($('smartRoutingInput')) patch.smartRouting = $('smartRoutingInput').checked;
+        if ($('specialtyRoutingInput')) patch.specialtyRouting = $('specialtyRoutingInput').checked;
+        if ($('autoPromptCompInput')) patch.autoPromptCompression = $('autoPromptCompInput').checked;
+        if ($('autoSyncFsProjectInput')) patch.autoSyncFsProject = $('autoSyncFsProjectInput').checked;
+        if ($('compactUiInput')) patch.compactUi = $('compactUiInput').checked;
+        if ($('quotaSaverInput')) patch.quotaSaver = $('quotaSaverInput').checked;
+        if ($('mistralFirstForSimpleInput')) patch.mistralFirstForSimple = $('mistralFirstForSimpleInput').checked;
+        if ($('opusEconomyGuardInput')) patch.opusEconomyGuard = $('opusEconomyGuardInput').checked;
+        await pushSettingPatch(patch);
         updateExtMcpCount();
         accept();
         flash('Réglages enregistrés', 'essentialToast');
         await poll();
       } catch (e) { flash(e.message, 'essentialToast', true); }
     };
-    function bindInstantToggle(inputId, stateKey, label, onApply = null) {
+    function bindInstantToggle(inputId, stateKey, label, onApply = null, toastId = 'essentialToast') {
       const el = $(inputId);
       if (!el) return;
       el.onchange = async () => {
         const val = el.checked;
         S[stateKey] = val;
         if (onApply) onApply(val);
-        
         try {
           await pushSettingPatch({ [stateKey]: val });
-        flash(`${label} ${val ? 'activé' : 'désactivé'}`, 'essentialToast');
+          flash(`${label} ${val ? 'activé' : 'désactivé'}`, toastId);
           void poll();
         } catch (e) {
           S[stateKey] = !val;
           el.checked = !val;
           if (onApply) onApply(!val);
-          flash(e.message, 'essentialToast', true);
+          flash(e.message, toastId, true);
         }
       };
     }
     bindInstantToggle('reuseChatInput', 'reuseChat', 'Session persistante');
-    bindInstantToggle('useClientToolsInput', 'useClientTools', 'Outils client natifs');
+    bindInstantToggle('useClientToolsInput', 'useClientTools', 'Outils locaux', null, 'bridgesToast');
     bindInstantToggle('smartRoutingInput', 'smartRouting', 'Routage intelligent');
+    bindInstantToggle('specialtyRoutingInput', 'specialtyRouting', 'Routage par spécialité');
     bindInstantToggle('quotaSaverInput', 'quotaSaver', 'Économiseur de quota');
     bindInstantToggle('mistralFirstForSimpleInput', 'mistralFirstForSimple', 'Mistral sur simple/recherche');
-
-    bindInstantToggle('opusEconomyGuardInput', 'opusEconomyGuard', 'Économie Opus');
+    bindInstantToggle('opusEconomyGuardInput', 'opusEconomyGuard', 'Garde-fou Opus/Astra');
+    bindInstantToggle('autoPromptCompInput', 'autoPromptCompression', 'Compression auto des prompts');
     bindInstantToggle('showReasoningInput', 'showReasoning', 'Résumé de raisonnement');
-    $('scanInterval').onchange=async e=>{
-      const minutes=Number(e.target.value);
-      try{assertOk(await pushSettingPatch({scanMinutes:minutes}));S.scanMinutes=minutes}
-      catch(err){e.target.value=String(S.scanMinutes||5);flash(err.message,'toast',true)}
-    };
-    if ($('autoPcMcpScanInput')) {
-      $('autoPcMcpScanInput').onchange = async () => {
-        const val = $('autoPcMcpScanInput').checked;
-        try {
-          await pushSettingPatch({ autoPcMcpScan: val });
-          S.autoPcMcpScan = val;
-          flash(val ? 'Scan PC automatique activé' : 'Scan PC automatique désactivé', 'essentialToast');
-          if ($('pcMcpNewPopup')) $('pcMcpNewPopup').hidden=true;
-        } catch (e) {
-          $('autoPcMcpScanInput').checked = !val;
-          flash(e.message, 'essentialToast', true);
-        }
-      };
-    }
-    if ($('pcMcpPopupEnabledInput')) {
-      $('pcMcpPopupEnabledInput').onchange = async () => {
-        const val = $('pcMcpPopupEnabledInput').checked;
-        try {
-          await pushSettingPatch({ pcMcpPopupEnabled: val });
-          S.pcMcpPopupEnabled = val;
-          if (val && typeof dismissedPcPopupIds !== 'undefined') dismissedPcPopupIds.clear();
-          flash(val ? 'Pop-up nouveaux MCP activée' : 'Pop-up nouveaux MCP désactivée', 'essentialToast');
-          if ($('pcMcpNewPopup')) $('pcMcpNewPopup').hidden=true;
-        } catch (e) {
-          $('pcMcpPopupEnabledInput').checked = !val;
-          flash(e.message, 'essentialToast', true);
-        }
-      };
-    }
-    if ($('computerUseInput')) {
-      $('computerUseInput').onchange = async () => {
-        const val = $('computerUseInput').checked;
-        S.computerUseEnabled = val;
-        if(!val)await api('/api/desktop-access',{op:'stop'}).catch(()=>{});
-        if (!val && liveStreamActive) stopLiveMode();
-        updateExtMcpCount();
-        $('mcpToolsQuickOut').textContent = val ? 'Contrôle du bureau activé.' : 'Contrôle du bureau désactivé.';
-        try {
-          await pushSettingPatch({ computerUseEnabled: val });
-          void poll();
-        } catch (e) { S.computerUseEnabled = !val; $('computerUseInput').checked = !val; updateExtMcpCount(); $('mcpToolsQuickOut').textContent = `Erreur : ${e.message}`; }
-      };
-    }
-    if ($('deepThinkingInput')) {
-      $('deepThinkingInput').onchange = async () => {
-        const val = $('deepThinkingInput').checked;
+    bindInstantToggle('autoSyncFsProjectInput', 'autoSyncFsProject', 'Synchro auto Projet FS');
+    bindInstantToggle('compactUiInput', 'compactUi', 'Mode compact', (val) => {
+      document.body.classList.toggle('ui-compact', Boolean(val));
+    });
+    bindInstantToggle('pcUseToggle', 'computerUseEnabled', 'Bureau Windows', (val) => {
+      if (!val) void api('/api/desktop-access', { op: 'stop' }).catch(() => {});
+      updateExtMcpCount();
+    }, 'bridgesToast');
+    bindInstantToggle('chromeBridgeToggle', 'chromeExtensionEnabled', 'Pont Chrome', () => {
+      updateExtMcpCount();
+      setTimeout(() => void refreshLocalBridgesStatus(), 350);
+    }, 'bridgesToast');
+    if ($('deepMediaToggle')) {
+      $('deepMediaToggle').onchange = async () => {
+        const val = $('deepMediaToggle').checked;
         S.deepThinkingEnabled = val;
-        updateExtMcpCount();
-        $('mcpToolsQuickOut').textContent = val ? 'Raisonnement approfondi (fs_thinking) activé.' : 'Raisonnement approfondi (fs_thinking) désactivé.';
-        try {
-          await pushSettingPatch({ deepThinkingEnabled: val });
-          void poll();
-        } catch (e) { S.deepThinkingEnabled = !val; $('deepThinkingInput').checked = !val; updateExtMcpCount(); $('mcpToolsQuickOut').textContent = `Erreur : ${e.message}`; }
-      };
-    }
-    if ($('canvasEnabledInput')) {
-      $('canvasEnabledInput').onchange = async () => {
-        const val = $('canvasEnabledInput').checked;
-        const nextMode = val ? 'on' : 'off';
-        const prevMode = S.canvasMode || 'on';
-        S.canvasMode = nextMode;
-        updateExtMcpCount();
-        $('mcpToolsQuickOut').textContent = val ? 'Aperçu interactif activé par défaut.' : 'Aperçu interactif désactivé par défaut.';
-        try {
-          await pushSettingPatch({ canvasMode: nextMode });
-          void poll();
-        } catch (e) { S.canvasMode = prevMode; $('canvasEnabledInput').checked = prevMode !== 'off'; updateExtMcpCount(); $('mcpToolsQuickOut').textContent = `Erreur : ${e.message}`; }
-      };
-    }
-    if ($('mediaToolsInput')) {
-      $('mediaToolsInput').onchange = async () => {
-        const val = $('mediaToolsInput').checked;
         S.mediaToolsEnabled = val;
         updateExtMcpCount();
-        $('mcpToolsQuickOut').textContent = val ? 'Outils multimédias activés.' : 'Outils multimédias désactivés.';
         try {
-          await pushSettingPatch({ mediaToolsEnabled: val });
+          await pushSettingPatch({ deepThinkingEnabled: val, mediaToolsEnabled: val });
+          flash(`Réflexion & Médias ${val ? 'activés' : 'désactivés'}`, 'bridgesToast');
           void poll();
-        } catch (e) { S.mediaToolsEnabled = !val; $('mediaToolsInput').checked = !val; updateExtMcpCount(); $('mcpToolsQuickOut').textContent = `Erreur : ${e.message}`; }
+        } catch (e) {
+          $('deepMediaToggle').checked = !val;
+          flash(e.message, 'bridgesToast', true);
+        }
+      };
+    }
+    document.querySelectorAll('#contextModeSeg button').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = btn.dataset.ctxmode || 'minimal';
+        document.querySelectorAll('#contextModeSeg button').forEach((b) => b.classList.toggle('on', b === btn));
+        try {
+          await pushSettingPatch({ contextMode: next });
+          S.contextMode = next;
+          flash(`Contexte : ${btn.textContent.trim()}`, 'essentialToast');
+        } catch (e) {
+          flash(e.message, 'essentialToast', true);
+        }
+      });
+    });
+    if ($('scanInterval')) {
+      $('scanInterval').onchange=async e=>{
+        const minutes=Number(e.target.value);
+        try{assertOk(await pushSettingPatch({scanMinutes:minutes}));S.scanMinutes=minutes}
+        catch(err){e.target.value=String(S.scanMinutes||5);flash(err.message,'toast',true)}
       };
     }
 
@@ -6724,8 +7037,15 @@
         const job = (S.history || []).find(j => (j.jobId || j.id) === reportButton.dataset.copyReport);
         const copied = job && await copyText(formatJobReport(job));
         if (copied) {
+          if (!reportButton.dataset.origLabel) reportButton.dataset.origLabel = reportButton.textContent;
           reportButton.textContent = 'Copié ✓';
-          setTimeout(() => { reportButton.textContent = 'Copier le rapport'; }, 1800);
+          reportButton.classList.add('is-copied');
+          window.__fsCopyTimers ??= new WeakMap();
+          clearTimeout(window.__fsCopyTimers.get(reportButton));
+          window.__fsCopyTimers.set(reportButton, setTimeout(() => {
+            reportButton.textContent = reportButton.dataset.origLabel || 'Copier le rapport';
+            reportButton.classList.remove('is-copied');
+          }, 1800));
         }
         flash(copied ? 'Rapport copié' : 'Copie impossible', 'toast', !copied);
         return;
@@ -6740,9 +7060,13 @@
       }
       const delHistBtn = e.target.closest('[data-del-hist]');
       if (delHistBtn) {
+        if (delHistBtn.disabled) return;
+        delHistBtn.disabled = true;
+        delHistBtn.setAttribute('aria-busy', 'true');
         const delId = delHistBtn.dataset.delHist;
         let delOk = true;
         try { assertOk(await api('/api/delete-history', { id: delId }), 'Suppression refusée'); } catch (err) { delOk = false; flash(`Suppression impossible : ${err.message}`, 'toast', true); }
+        finally { delHistBtn.disabled = false; delHistBtn.removeAttribute('aria-busy'); }
         if (!delOk) return;
         expandedHistory.delete(delId);
         lastHistoryRenderSig = '';
@@ -7031,14 +7355,23 @@
       try {
         const h = await api('/api/health', {});
         const m = h?.media || {};
+        const st = h?.studio || {};
         const items = [
           { lbl: `Node ${h.nodeVersion || '?'}`, ok: true },
           { lbl: `Images natives`, ok: Boolean(m.nativeImageEdit) },
           { lbl: `FFmpeg`, ok: Boolean(m.ffmpeg) },
           { lbl: `HyperFrames`, ok: Boolean(m.hyperframesReady) },
           { lbl: `Edge/Chrome SVG`, ok: Boolean(m.svgToPngBrowser) },
+          { lbl: `Studio ${st.installedCount || 0}/${st.count || 11} natifs`, ok: (st.usableCount || 0) > 0 },
           { lbl: `Chats actifs (${h.directChatsCount || 0})`, ok: true },
         ];
+        if (Array.isArray(st.tools)) {
+          for (const t of st.tools) {
+            if (t.installed || t.usableNow) {
+              items.push({ lbl: t.installed ? t.name : `${t.name} (prêt)`, ok: Boolean(t.installed) });
+            }
+          }
+        }
         if (grid) {
           grid.hidden = false;
           grid.innerHTML = items.map((it) => `<div class="probe-pill ${it.ok ? 'ok' : ''}"><span>${esc(it.lbl)}</span><span class="probe-dot"></span></div>`).join('');
@@ -8503,6 +8836,8 @@
     let mcpCatalogDebounce = null;
     let mcpCatalogSeq = 0;
     let mcpOpenConfigId = null;
+    let mcpOpenToolsId = null;
+    const mcpToolsInspectorCache = new Map();
 
     function rerenderMcpCatalogLocal() {
       if (mcpCatalogLastRes) renderMcpCatalogRows({ ...mcpCatalogLastRes, items: mcpCatalogItems }, false);
@@ -8526,8 +8861,8 @@
         if ($('sysPluginsSub')) $('sysPluginsSub').textContent = compat.healthy ? '0 conflit détecté' : 'Conflit à vérifier';
       }
       if ($('sysSavingsVal') && sav) {
-        $('sysSavingsVal').textContent = sav.totalTokensSavedEst ? `≈ ${fmtNum(sav.totalTokensSavedEst)} tok` : 'Prêt';
-        if ($('sysSavingsSub')) $('sysSavingsSub').textContent = `${sav.jobsOffloaded || 0} tâche(s) déléguée(s)`;
+        $('sysSavingsVal').textContent = sav.totalTokensSavedEst ? `≈ ${fmtNum(sav.totalTokensSavedEst)} tok (estimé)` : 'Aucune donnée';
+        if ($('sysSavingsSub')) $('sysSavingsSub').textContent = `${sav.jobsOffloaded || 0} délégation(s) enregistrée(s) · heuristique`;
       }
       if ($('sysHubVal') && enabledCount != null) {
         $('sysHubVal').textContent = `${enabledCount} actifs · 4 natifs`;
@@ -8560,11 +8895,11 @@
       const enabledCount = Number(res.enabledCount ?? (res.items || []).filter((x) => x.enabled).length);
       renderSystemHealthCard(res.runtimes || null, enabledCount, total);
       if ($('mcpCatalogTotalChip')) {
-        $('mcpCatalogTotalChip').textContent = `${total} MCP · ${enabledCount} actifs`;
+        $('mcpCatalogTotalChip').textContent = `${total} MCP · ${enabledCount} configurés`;
       }
       if ($('mcpCatalogMetaLine')) {
         const matched = Number(res.totalMatched || 0);
-        $('mcpCatalogMetaLine').textContent = `${matched} connecteur(s) · 4 natifs instantanés · zéro surcharge Antigravity`;
+        $('mcpCatalogMetaLine').textContent = String(matched) + ' connecteur(s) correspondant au filtre.';
       }
       if (!append) mcpCatalogItems = Array.isArray(res.items) ? res.items : [];
       else mcpCatalogItems = mcpCatalogItems.concat(Array.isArray(res.items) ? res.items : []);
@@ -8584,29 +8919,65 @@
           const statusTxt = isOn
             ? (it.connectionStatus || (needsKey ? `Clé requise (${it.envKeys[0]})` : 'Actif'))
             : (needsKey ? `Clé requise (${it.envKeys[0]})` : 'À la demande');
-          const toolsList = Array.isArray(it.cachedTools) && it.cachedTools.length
-            ? `<div class="mcp-tools-tags">${it.cachedTools.slice(0, 6).map((t) => `<span class="mcp-tool-tag" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('')}${it.cachedTools.length > 6 ? `<span class="mcp-tool-tag">+${it.cachedTools.length - 6}</span>` : ''}</div>`
+          const cachedToolsArr = Array.isArray(it.cachedTools) ? it.cachedTools : [];
+          const inspected = mcpToolsInspectorCache.get(it.id);
+          const effectiveTools = Array.isArray(inspected?.tools) ? inspected.tools : cachedToolsArr;
+          const toolsCount = effectiveTools.length || Number(it.toolsCount || 0);
+          const toolsList = cachedToolsArr.length
+            ? `<div class="mcp-tools-tags">${cachedToolsArr.slice(0, 5).map((t) => `<span class="mcp-tool-tag" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('')}${cachedToolsArr.length > 5 ? `<span class="mcp-tool-tag">+${cachedToolsArr.length - 5}</span>` : ''}</div>`
             : '';
           const canConfigure = !isNative || (Array.isArray(it.envKeys) && it.envKeys.length > 0);
           const isCfgOpen = mcpOpenConfigId === it.id;
+          const isToolsOpen = mcpOpenToolsId === it.id;
           let cfgDrawer = '';
           if (isCfgOpen && canConfigure) {
             const envFields = (it.envKeys || []).map((k) => {
               const stored = (it.configuredEnvKeys || []).includes(k);
               return `<label>${esc(k)} ${stored ? '· enregistré dans le trousseau' : '· requis'}<input type="password" data-cfg-env="${esc(k)}" placeholder="${stored ? 'Déjà enregistré (laisser vide pour conserver)' : `Coller ${esc(k)}`}" autocomplete="off" /></label>`;
             }).join('');
+            const customMetaFields = it.custom
+              ? `<div class="mcp-cfg-grid2"><label>Nom affiché<input type="text" data-cfg-field="name" value="${esc(it.name || '')}" /></label><label>Description<input type="text" data-cfg-field="description" value="${esc(it.description || '')}" /></label></div>`
+              : '';
             const transportFields = it.url || it.custom
               ? `<label>URL distante (HTTP/SSE)<input type="url" data-cfg-field="url" value="${esc(it.url || '')}" placeholder="https://…" /></label>`
+                + (it.custom ? `<label style="display:flex;flex-direction:row;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" data-cfg-field="allowPrivateNetwork" ${it.allowPrivateNetwork ? 'checked' : ''} /><span>Autoriser réseau local (localhost / LAN)</span></label>` : '')
               : '';
             const cmdFields = !it.url
               ? `<div class="mcp-cfg-grid2"><label>Commande<input type="text" data-cfg-field="command" value="${esc(it.command || '')}" /></label><label>Arguments<input type="text" data-cfg-field="args" value="${esc((it.args || []).join(' '))}" /></label></div>`
               : '';
             cfgDrawer = `<div class="mcp-cfg-drawer" data-cfg-drawer="${esc(it.id)}">`
-              + envFields + transportFields + cmdFields
+              + customMetaFields + envFields + transportFields + cmdFields
               + `<div class="actions" style="justify-content:space-between">`
               + `<span style="font-size:10px;color:var(--fs-muted)">Clés stockées chiffrées dans le trousseau Windows.</span>`
               + `<div style="display:flex;gap:5px"><button type="button" class="btn ghost sm" data-mcat-cfg-close="${esc(it.id)}">Fermer</button><button type="button" class="btn sm" data-mcat-cfg-save="${esc(it.id)}">Enregistrer &amp; tester</button></div>`
               + `</div></div>`;
+          }
+          let toolsDrawer = '';
+          if (isToolsOpen) {
+            const loading = inspected?.loading;
+            const err = inspected?.error;
+            const listHtml = loading
+              ? `<div class="f-help" style="margin:4px 0">Interrogation du serveur MCP (${esc(it.name)})…</div>`
+              : err
+                ? `<div class="f-help" style="color:#fca5a5;margin:4px 0">Erreur : ${esc(err)}</div>`
+                : effectiveTools.length
+                  ? `<div class="mcp-schema-list">${effectiveTools.map((t) => {
+                      const req = Array.isArray(t.requiredParams) && t.requiredParams.length
+                        ? t.requiredParams
+                        : (Array.isArray(t?.inputSchema?.required) ? t.inputSchema.required : []);
+                      return `<div class="mcp-schema-item">`
+                        + `<div class="mcp-schema-top"><code>${esc(t.name)}</code>${req.length ? `<span class="mcp-req-tag">requis: ${esc(req.join(', '))}</span>` : '<span class="mcp-req-tag is-opt">sans paramètre requis</span>'}</div>`
+                        + (t.description ? `<div class="mcp-schema-desc">${esc(t.description)}</div>` : '')
+                        + `</div>`;
+                    }).join('')}</div>`
+                  : `<div class="f-help" style="margin:4px 0">Aucun outil retourné. Cliquez sur « Rafraîchir » pour sonder le serveur en direct.</div>`;
+            toolsDrawer = `<div class="mcp-cfg-drawer mcp-tools-drawer">`
+              + `<div class="pc-scan-head" style="margin-bottom:4px">`
+              + `<strong style="font-size:11px;color:var(--fs-fg)">Outils exposés par ${esc(it.name)} (${effectiveTools.length})${inspected?.latencyMs != null ? ` · ${inspected.latencyMs} ms` : ''}</strong>`
+              + `<div style="display:flex;gap:5px"><button type="button" class="btn ghost sm" data-mcat-tools-refresh="${esc(it.id)}">Rafraîchir</button><button type="button" class="btn ghost sm" data-mcat-tools-close="${esc(it.id)}">Fermer</button></div>`
+              + `</div>`
+              + listHtml
+              + `</div>`;
           }
           return `<div class="mcp-cat-row ${isOn ? 'is-allow' : ''}" data-mcat-id="${esc(it.id)}">`
             + `<div class="pc-app-top">`
@@ -8617,6 +8988,7 @@
             + toolsList
             + `</div>`
             + `<div class="pc-app-actions">`
+            + `<button type="button" class="btn ghost sm" data-mcat-tools="${esc(it.id)}" title="Inspecter les outils et paramètres exposés">Outils${toolsCount ? ` (${toolsCount})` : ''}</button>`
             + (isOn
               ? `<button type="button" class="btn ghost sm" data-mcat-test="${esc(it.id)}">Tester</button>`
                 + (canConfigure ? `<button type="button" class="btn ghost sm" data-mcat-cfg="${esc(it.id)}">Configurer</button>` : '')
@@ -8626,6 +8998,7 @@
             + (it.custom ? `<button type="button" class="btn ghost sm" data-mcat-remove="${esc(it.id)}" title="Supprimer ce connecteur personnalisé">Supprimer</button>` : '')
             + `</div></div>`
             + cfgDrawer
+            + toolsDrawer
             + `</div>`;
         }).join('');
       }
@@ -8681,9 +9054,21 @@
       }
     });
 
+    function syncMcpTransportForm() {
+      const tr = $('mcpCustomTransport')?.value || 'stdio';
+      const isRemote = tr === 'http' || tr === 'sse';
+      if ($('mcpCustomRemoteFields')) $('mcpCustomRemoteFields').hidden = !isRemote;
+      if ($('mcpCustomStdioFields')) $('mcpCustomStdioFields').hidden = isRemote;
+    }
+    $('mcpCustomTransport')?.addEventListener('change', syncMcpTransportForm);
+
     $('mcpAddToggleBtn')?.addEventListener('click', () => {
       const form = $('mcpAddForm');
-      if (form) form.hidden = !form.hidden;
+      if ($('mcpLocalImportBox')) $('mcpLocalImportBox').hidden = true;
+      if (form) {
+        form.hidden = !form.hidden;
+        syncMcpTransportForm();
+      }
     });
     $('mcpAddCancelBtn')?.addEventListener('click', () => {
       if ($('mcpAddForm')) $('mcpAddForm').hidden = true;
@@ -8693,26 +9078,51 @@
       const btn = $('mcpCustomSubmitBtn');
       const name = ($('mcpCustomName')?.value || '').trim();
       const category = $('mcpCustomCat')?.value || 'code';
-      const url = ($('mcpCustomUrl')?.value || '').trim();
-      const command = ($('mcpCustomCmd')?.value || '').trim();
-      const argsStr = ($('mcpCustomArgs')?.value || '').trim();
-      const envKey = ($('mcpCustomEnvKey')?.value || '').trim();
+      const transport = $('mcpCustomTransport')?.value || 'stdio';
+      const description = ($('mcpCustomDesc')?.value || '').trim();
+      const isRemote = transport === 'http' || transport === 'sse';
+      const url = isRemote ? ($('mcpCustomUrl')?.value || '').trim() : '';
+      const command = !isRemote ? ($('mcpCustomCmd')?.value || '').trim() : '';
+      const argsStr = !isRemote ? ($('mcpCustomArgs')?.value || '').trim() : '';
+      const envRaw = ($('mcpCustomEnvKey')?.value || '').trim();
+      const envVal = ($('mcpCustomEnvVal')?.value || '').trim();
+      const headersRaw = ($('mcpCustomHeaders')?.value || '').trim();
+      const allowPrivateNetwork = Boolean($('mcpCustomAllowPrivate')?.checked);
       if (!name) return;
       if (!url && !command) {
         flash('Indiquez une URL HTTP/SSE ou une commande stdio.', 'mcpCatalogToast', true);
         return;
       }
+      let headers = undefined;
+      if (isRemote && headersRaw) {
+        try {
+          const parsed = JSON.parse(headersRaw);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON objet attendu');
+          headers = parsed;
+        } catch {
+          flash('En-têtes HTTP invalides : indiquez un objet JSON valide.', 'mcpCatalogToast', true);
+          return;
+        }
+      }
+      const envKeys = envRaw ? envRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+      const apiKeys = (envKeys.length && envVal) ? { [envKeys[0]]: envVal } : undefined;
       if (btn) { btn.disabled = true; btn.textContent = 'Ajout…'; }
       try {
         const res = await api('/api/mcp/add-custom', {
           name,
           category,
+          transport,
+          description: description || undefined,
           url: url || undefined,
+          headers,
+          allowPrivateNetwork,
           command: command || undefined,
           args: argsStr ? argsStr.split(/\s+/) : [],
-          envKeys: envKey ? [envKey] : [],
+          envKeys,
+          apiKeys,
         });
         $('mcpAddForm').reset();
+        syncMcpTransportForm();
         $('mcpAddForm').hidden = true;
         flash(`Connecteur « ${res?.connector?.name || name} » ajouté au Hub !`, 'mcpCatalogToast');
         await loadMcpCatalog(false);
@@ -8720,6 +9130,75 @@
         flash(err.message, 'mcpCatalogToast', true);
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Enregistrer dans le Hub'; }
+      }
+    });
+
+    $('mcpImportLocalBtn')?.addEventListener('click', async () => {
+      const box = $('mcpLocalImportBox');
+      if (!box) return;
+      if ($('mcpAddForm')) $('mcpAddForm').hidden = true;
+      if (!box.hidden) { box.hidden = true; return; }
+      box.hidden = false;
+      box.innerHTML = `<div class="f-help">Recherche des configurations MCP locales (Cursor, Claude, VS Code, Windsurf, .mcp.json)…</div>`;
+      try {
+        const res = await api('/api/mcp-hub', { action: 'detect_local' });
+        const servers = Array.isArray(res?.servers) ? res.servers : [];
+        if (!servers.length) {
+          box.innerHTML =
+            `<div class="pc-scan-head"><strong>Aucun serveur MCP externe détecté sur ce PC</strong><button type="button" class="btn ghost sm" id="mcpCloseImportBtn">Fermer</button></div>`
+            + `<div class="f-help">Les fichiers Claude Desktop, Cursor, VS Code et .mcp.json du projet ont été inspectés.</div>`;
+          box.querySelector('#mcpCloseImportBtn').onclick = () => { box.hidden = true; };
+          return;
+        }
+        box.innerHTML =
+          `<div class="pc-scan-head">`
+          + `<strong style="font-size:11.5px;color:var(--fs-fg)">${servers.length} serveur(s) MCP local/locaux détecté(s)</strong>`
+          + `<div style="display:flex;gap:5px"><button type="button" class="btn sm" id="mcpImportAllLocalBtn">Tout importer</button><button type="button" class="btn ghost sm" id="mcpCloseImportBtn">Fermer</button></div>`
+          + `</div>`
+          + `<div class="mcp-schema-list">${servers.map((s) =>
+            `<div class="mcp-schema-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px">`
+            + `<div><strong>${esc(s.name)}</strong> <span class="pc-cat-tag">${esc(s.source)}</span> <span class="pc-cat-tag">${esc(s.transport || 'stdio')}</span>`
+            + `<div class="mcp-schema-desc">${esc(s.url || [s.command, ...(s.args || [])].join(' '))}</div></div>`
+            + `<button type="button" class="btn ghost sm" data-import-local-id="${esc(s.id)}">Importer</button>`
+            + `</div>`
+          ).join('')}</div>`;
+        box.querySelector('#mcpCloseImportBtn').onclick = () => { box.hidden = true; };
+        box.querySelector('#mcpImportAllLocalBtn').onclick = async () => {
+          try {
+            const imp = await api('/api/mcp-hub', { action: 'import_local', connectorId: 'all' });
+            box.hidden = true;
+            flash(`${imp?.importedCount || 0} connecteur(s) importé(s) dans le Hub.`, 'mcpCatalogToast');
+            await loadMcpCatalog(false);
+          } catch (err) { flash(err.message, 'mcpCatalogToast', true); }
+        };
+        box.querySelectorAll('[data-import-local-id]').forEach((b) => {
+          b.onclick = async () => {
+            b.disabled = true;
+            try {
+              await api('/api/mcp-hub', { action: 'import_local', connectorId: b.dataset.importLocalId });
+              b.textContent = 'Importé ✓';
+              flash(`Connecteur « ${b.dataset.importLocalId} » importé.`, 'mcpCatalogToast');
+              await loadMcpCatalog(false);
+            } catch (err) {
+              b.disabled = false;
+              flash(err.message, 'mcpCatalogToast', true);
+            }
+          };
+        });
+      } catch (err) {
+        box.innerHTML = `<div class="f-help" style="color:#fca5a5">${esc(err.message)}</div>`;
+      }
+    });
+
+    $('mcpExportCfgBtn')?.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/mcp-hub', { action: 'export_config' });
+        const json = JSON.stringify(res?.config || { mcpServers: {} }, null, 2);
+        const copied = await copyText(json).catch(() => false);
+        exportPanelJson('fs-atg-mcpServers.json', res?.config || { mcpServers: {} });
+        flash(copied ? `Configuration MCP exportée et copiée (${res?.count || 0} serveur(s))` : 'Configuration MCP téléchargée', 'mcpCatalogToast');
+      } catch (err) {
+        flash(err.message, 'mcpCatalogToast', true);
       }
     });
 
@@ -8754,10 +9233,57 @@
         if (btn) { btn.disabled = false; btn.textContent = 'Actualiser'; }
       }
     });
+    async function inspectConnectorTools(cid, forceRefresh = false) {
+      mcpOpenToolsId = cid;
+      mcpOpenConfigId = null;
+      mcpToolsInspectorCache.set(cid, { loading: true, tools: mcpToolsInspectorCache.get(cid)?.tools || [] });
+      rerenderMcpCatalogLocal();
+      try {
+        const res = await api('/api/mcp-hub', {
+          action: 'tools',
+          connectorId: cid,
+          explicitUserRequest: true,
+          forceRefresh,
+        });
+        if (!res?.ok) throw new Error(res?.message || res?.error || 'Impossible de lire les outils.');
+        mcpToolsInspectorCache.set(cid, {
+          loading: false,
+          tools: Array.isArray(res.tools) ? res.tools : [],
+          latencyMs: res.latencyMs ?? null,
+        });
+      } catch (err) {
+        mcpToolsInspectorCache.set(cid, { loading: false, error: err.message, tools: [] });
+      }
+      rerenderMcpCatalogLocal();
+    }
+
     $('mcpCatalogResults')?.addEventListener('click', async (ev) => {
+      const toolsBtn = ev.target.closest('[data-mcat-tools]');
+      if (toolsBtn) {
+        const cid = toolsBtn.dataset.mcatTools;
+        if (mcpOpenToolsId === cid) {
+          mcpOpenToolsId = null;
+          rerenderMcpCatalogLocal();
+        } else {
+          await inspectConnectorTools(cid, false);
+        }
+        return;
+      }
+      const toolsRefresh = ev.target.closest('[data-mcat-tools-refresh]');
+      if (toolsRefresh) {
+        await inspectConnectorTools(toolsRefresh.dataset.mcatToolsRefresh, true);
+        return;
+      }
+      const toolsClose = ev.target.closest('[data-mcat-tools-close]');
+      if (toolsClose) {
+        mcpOpenToolsId = null;
+        rerenderMcpCatalogLocal();
+        return;
+      }
       const cfgBtn = ev.target.closest('[data-mcat-cfg]');
       if (cfgBtn) {
         const cid = cfgBtn.dataset.mcatCfg;
+        mcpOpenToolsId = null;
         mcpOpenConfigId = mcpOpenConfigId === cid ? null : cid;
         rerenderMcpCatalogLocal();
         return;
@@ -8780,6 +9306,12 @@
         });
         const payload = { connectorId: cid, enable: true };
         if (Object.keys(apiKeys).length) payload.apiKeys = apiKeys;
+        const nameInp = drawer.querySelector('[data-cfg-field="name"]');
+        if (nameInp && nameInp.value.trim()) payload.name = nameInp.value.trim();
+        const descInp = drawer.querySelector('[data-cfg-field="description"]');
+        if (descInp) payload.description = descInp.value.trim();
+        const privInp = drawer.querySelector('[data-cfg-field="allowPrivateNetwork"]');
+        if (privInp) payload.allowPrivateNetwork = privInp.checked;
         const urlInp = drawer.querySelector('[data-cfg-field="url"]');
         if (urlInp && urlInp.value.trim()) payload.url = urlInp.value.trim();
         const cmdInp = drawer.querySelector('[data-cfg-field="command"]');
@@ -8915,16 +9447,135 @@
     $('settingsModelsBtn')?.addEventListener('click',()=>switchTab('models'));
     $('accountBack')?.addEventListener('click',()=>switchTab('settings'));
     $('modelsBack')?.addEventListener('click',()=>switchTab('settings'));
-    $('heroWsBadge')?.addEventListener('click',()=>{const f=$('quickOptsFold');if(f)f.open=true;openWsEditor?.();$('wsInput')?.focus()});
+    $('heroWsBadge')?.addEventListener('click',()=>{if(activeTab!=='dash')switchTab('dash');openWsEditor?.();$('wsInput')?.focus()});
     $('heroWsBadge')?.setAttribute('role','button');
     $('heroWsBadge')?.setAttribute('tabindex','0');
     $('heroWsBadge')?.setAttribute('title','Changer le dossier de travail');
     $('heroWsBadge')?.addEventListener('keydown',(ev)=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();$('heroWsBadge').click()}});
-    const optsControlsHost = $('optsControlsHost');
-    if (optsControlsHost) {
-      if ($('routeOptions')) optsControlsHost.append($('routeOptions'));
-      if ($('strategyCard')) optsControlsHost.append($('strategyCard'));
+    $('dashFocusWsBtn')?.addEventListener('click',()=>{openWsEditor?.();$('wsInput')?.focus()});
+    $('missionWorkspaceBtn')?.addEventListener('click',()=>openWsEditor());
+    $('missionPermissionBtn')?.addEventListener('click',()=>{ if($('homeOptions')) $('homeOptions').open=true; $('permSeg')?.scrollIntoView({block:'center'}); $('permSeg')?.querySelector('button')?.focus(); });
+    $('missionAgentsBtn')?.addEventListener('click',()=>switchTab('agents'));
+    function openCockpitOptions(target) {
+      if ($('homeOptions')) $('homeOptions').open=true;
+      const el=$(target); el?.scrollIntoView({block:'nearest'});
+      if(el?.matches('button')) el.focus(); else el?.querySelector('button')?.focus();
     }
+    $('missionDelegationBtn')?.addEventListener('click',()=>openCockpitOptions('quotaStrategySeg'));
+    $('missionOpenOptionsBtn')?.addEventListener('click',()=>openCockpitOptions('routeOptions'));
+    $('cockpitRightsBtn')?.addEventListener('click',()=>openCockpitOptions('permSeg'));
+    $('missionHistoryBtn')?.addEventListener('click',()=>{const f=$('allActivity');if(f){f.open=true;f.scrollIntoView({block:'nearest'});f.querySelector('summary')?.focus();}});
+    $('dashGoAgentsBtn')?.addEventListener('click',()=>switchTab('agents'));
+    $('dashGoMcpBtn')?.addEventListener('click',()=>switchTab('mcp'));
+    $('dashOpenCatalogBtn')?.addEventListener('click',()=>switchTab('models'));
+
+    // Settings Category Filtering
+    let activeSettingsCat = 'all';
+    function applySettingsCategoryFilter(cat) {
+      activeSettingsCat = cat || 'all';
+      document.querySelectorAll('#settingsCatBar [data-scat]').forEach((b) => {
+        b.classList.toggle('on', b.dataset.scat === activeSettingsCat);
+      });
+      document.querySelectorAll('#tab-settings [data-settings-cat]').forEach((card) => {
+        if (card.id === 'pcMcpSettingsCard') return;
+        card.hidden = activeSettingsCat !== 'all' && card.dataset.settingsCat !== activeSettingsCat;
+      });
+    }
+    $('settingsCatBar')?.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-scat]');
+      if (!btn) return;
+      applySettingsCategoryFilter(btn.dataset.scat);
+    });
+
+    // Shared Defaults (.fsatg_defaults.json) & Local Bridges Live Status
+    async function loadSharedDefaultsUi() {
+      const binRow = $('detectedBinariesRow');
+      const listEl = $('allowedRootsList');
+      if (!binRow || !listEl) return;
+      try {
+        const res = await api('/api/defaults-config', { op: 'get' });
+        const det = res?.detected || {};
+        const items = [
+          ['SQLite', det.sqliteDb],
+          ['Vault Obsidian', det.obsidianVault],
+          ['FFmpeg', det.ffmpeg],
+          ['Blender', det.blender],
+        ];
+        binRow.innerHTML = items.map(([lbl, info]) =>
+          `<span class="sys-runtime-pill ${info?.exists ? 'is-ok' : ''}" title="${esc(info?.path || 'Non détecté')}">${esc(lbl)} · ${info?.exists ? 'détecté' : 'absent'}</span>`
+        ).join('');
+        const shared = String(res?.sharedRoot || '');
+        const roots = Array.isArray(res?.allowedRoots) ? res.allowedRoots : [];
+        listEl.innerHTML = roots.map((r) => {
+          const isMain = r.toLowerCase() === shared.toLowerCase();
+          return `<div class="mem-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px">`
+            + `<code style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis">${esc(r)}</code>`
+            + (isMain
+              ? `<span class="hchip">Principal</span>`
+              : `<button type="button" class="link-btn" data-remove-allowed-root="${esc(r)}" style="font-size:10px">Retirer</button>`)
+            + `</div>`;
+        }).join('');
+      } catch (err) {
+        listEl.innerHTML = `<span class="empty-txt">${esc(err.message)}</span>`;
+      }
+    }
+    async function refreshLocalBridgesStatus() {
+      try {
+        const pc = await api('/api/agents', { op: 'pc_status' }).catch(() => null);
+        if ($('settingsStopPcBtn')) {
+          const g = pc?.desktopGrant;
+          $('settingsStopPcBtn').hidden = !g?.active;
+          if (g?.active) {
+            const lbl = g.mode === 'observation' ? 'Observation' : (g.mode === 'confirm' ? 'Confirmation 1×' : 'Session bornée');
+            $('settingsStopPcBtn').textContent = `Arrêt d’urgence PC (${lbl})`;
+          }
+        }
+        const ch = await api('/api/chrome/status').catch(() => null);
+        if ($('chromeBridgeStateSub') && ch) {
+          $('chromeBridgeStateSub').textContent = ch.connected
+            ? `Extension Chrome connectée (${ch.port || 'pont local actif'})`
+            : (S.chromeExtensionEnabled ? 'Pont actif · en attente de l’extension Chrome' : 'Contrôle d’onglets locaux avec accord explicite');
+        }
+      } catch {}
+    }
+    $('refreshDefaultsBtn')?.addEventListener('click', () => void loadSharedDefaultsUi());
+    $('addAllowedRootBtn')?.addEventListener('click', async () => {
+      const inp = $('newAllowedRootInput');
+      const val = (inp?.value || '').trim();
+      if (!val) return;
+      try {
+        await api('/api/defaults-config', { op: 'save', addRoot: val });
+        if (inp) inp.value = '';
+        flash('Dossier partagé autorisé', 'essentialToast');
+        await loadSharedDefaultsUi();
+      } catch (err) {
+        flash(err.message, 'essentialToast', true);
+      }
+    });
+    $('allowedRootsList')?.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('[data-remove-allowed-root]');
+      if (!btn) return;
+      try {
+        await api('/api/defaults-config', { op: 'save', removeRoot: btn.dataset.removeAllowedRoot });
+        flash('Dossier retiré', 'essentialToast');
+        await loadSharedDefaultsUi();
+      } catch (err) {
+        flash(err.message, 'essentialToast', true);
+      }
+    });
+    $('settingsStopPcBtn')?.addEventListener('click', async () => {
+      try {
+        await api('/api/agents', { op: 'pc_stop' });
+        flash('Accès fenêtre PC révoqué', 'bridgesToast');
+        await refreshLocalBridgesStatus();
+      } catch (err) {
+        flash(err.message, 'bridgesToast', true);
+      }
+    });
+    $('tabbtn-settings')?.addEventListener('click', () => {
+      void loadSharedDefaultsUi();
+      void refreshLocalBridgesStatus();
+    });
     const mcpJumps = document.querySelectorAll('.mcp-jumps [data-panel-jump]');
     mcpJumps.forEach((btn, idx) => {
       if (idx === 0) btn.classList.add('is-active');
@@ -8985,7 +9636,7 @@
             const dialog=$('versionsDialog');
             dialog.querySelector('h3').textContent=(versions.conflict?'Conflit · ':'')+file.path;
             for(const pre of dialog.querySelectorAll('pre')) pre.textContent=versions[pre.dataset.side]??'Fichier absent';
-            dialog.showModal();
+            if(!dialog.open) dialog.showModal();
           }catch(e){$('reviewStatus').textContent=e.message}
         };
         details.append(compare);
@@ -9138,6 +9789,7 @@
         if ($('quickAskUndoBoostBtn')) $('quickAskUndoBoostBtn').hidden = true;
         if ($('quickAskXray')) $('quickAskXray').hidden = true;
         flash('Demande envoyée à France Student !');
+        if ($('allActivity')) $('allActivity').open = true;
         await poll();
       } catch (err) {
         flash(err.message || 'Envoi impossible', 'toast', true);
@@ -9188,7 +9840,7 @@
       btn.textContent = 'Duel…';
       try {
         if(!await panelDecision('Comparer deux réponses ?', 'Compte '+(S.activeAccountId||'actif')+' · deux générations potentiellement facturées. Comparez exactitude, preuves et couverture des tests.'))return;
-        const res = await api('/api/innovations/duel', { task: val, limits:window.panelLimits?.(), skipMemory:$('skipMemory').checked,workspaceRoot: wsConfirmedRoot() });
+        const res = await api('/api/innovations/duel', { task: val, limits:window.panelLimits?.(), skipMemory:Boolean($('skipMemory')?.checked),workspaceRoot: wsConfirmedRoot() });
         if (res?.ok) {
           const names = (Array.isArray(res.models) ? res.models : [res.pair?.primary, res.pair?.challenger].filter(Boolean)).map(shortChipAiName).join(' vs ');
           ta.value = '';
@@ -9216,7 +9868,7 @@
         try {
           if(!await panelDecision('Lancer les spécialistes ?', 'Compte '+(S.activeAccountId||'actif')+' · plusieurs générations en lecture seule. Les limites sont partagées.'))return;
           const res = await api('/api/innovations/team', {
-            limits:window.panelLimits?.(),skipMemory:$('skipMemory').checked,
+            limits:window.panelLimits?.(),skipMemory:Boolean($('skipMemory')?.checked),
             preset,
             task: topic,
             workspaceRoot: wsConfirmedRoot(),
@@ -9598,5 +10250,7 @@
   <script src="/interactions.js?v=documents-1"></script>
   <script src="/setup.js"></script>
   <script src="/agents-panel.js"></script>
+  <script src="/mcp-layout-v4.js"></script>
+  <script src="/settings-layout-v4.js"></script>
 </body>
 </html>

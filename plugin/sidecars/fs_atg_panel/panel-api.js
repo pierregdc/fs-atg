@@ -40,7 +40,7 @@
       if(body===undefined)return panelRequest(path);
       const key=JSON.stringify([path,body]);
       if(requestsInProgress.has(key))return requestsInProgress.get(key);
-      if(path==='/api/delegate'&&!body.requestId)body={...body,requestId:panelRequestId()};
+      if((path==='/api/delegate'||(path==='/api/agents'&&body?.op==='run'))&&!body.requestId)body={...body,requestId:panelRequestId()};
       const pending=panelRequest(path,body).finally(()=>requestsInProgress.delete(key));
       requestsInProgress.set(key,pending);
       return pending;
@@ -124,7 +124,7 @@
         if(res.ok&&!json.needsApproval){
           json.nextAction ||= json.hint||'Consultez les détails de cette action dans le journal.';
           json.error=[json.error||json.message||'Action refusée',json.code,'référence '+(json.jobId||json.reference),json.nextAction].join(' · ');
-          if(['/api/settings','/api/workspace','/api/memory','/api/guided','/api/desktop-access'].includes(path))
+          if(['/api/settings','/api/workspace','/api/memory','/api/guided','/api/desktop-access','/api/agents'].includes(path))
             throw Object.assign(Error(json.error),{data:json,code:json.code,status:res.status});
         }
       }
@@ -132,7 +132,14 @@
         const err = new Error(json.error || json.message || `HTTP ${res.status}`);
         err.status = res.status;
         err.code = json.code || 'HTTP_'+res.status;
-        const next=json.hint||json.nextAction||({401:'Reconnectez le compte.',403:'Vérifiez les autorisations.',409:'Actualisez l’aperçu.',429:'Attendez avant de réessayer.'})[res.status]||'Consultez le diagnostic du panneau.';
+        const isSidecarAuth = res.status === 401 && (
+          String(json.error || '').toLowerCase() === 'unauthorized' ||
+          (!window.sidecar?.fetch && !sidecarToken)
+        );
+        const default401Hint = isSidecarAuth
+          ? 'Session sidecar non authentifiée — ouvrez le panneau depuis Antigravity.'
+          : 'Reconnectez le compte.';
+        const next=json.hint||json.nextAction||({401:default401Hint,403:'Vérifiez les autorisations.',409:'Actualisez l’aperçu.',429:'Attendez avant de réessayer.'})[res.status]||'Consultez le diagnostic du panneau.';
         err.message+=' · '+err.code+' · référence '+(json.jobId||reference)+' · '+next;
         err.data = json;
         throw err;

@@ -81,7 +81,7 @@ test('v4.0.0 Hub MCP 100 % Productivité : zéro Discord/Roblox/Minecraft/Spotif
     assert.ok(!catalogIds.includes(bad), `Connecteur non-productivité trouvé dans MCP_HUB_CATALOG : ${bad}`);
     assert.ok(!scannerIds.includes(bad), `Connecteur non-productivité trouvé dans PC_MCP_SIGNATURES : ${bad}`);
   }
-  assert.ok(MCP_HUB_CATALOG.length >= 14 && MCP_HUB_CATALOG.length <= 22);
+  assert.ok(MCP_HUB_CATALOG.length >= 25 && MCP_HUB_CATALOG.length <= 32);
   assert.ok(DEFAULT_ENABLED_MCPS.includes('git'));
   assert.ok(DEFAULT_ENABLED_MCPS.includes('fetch'));
   assert.ok(DEFAULT_ENABLED_MCPS.includes('documents'));
@@ -281,7 +281,7 @@ test('v4.0.0 Interface Sidecar : visuel v3 restauré + auth preload/X-Sidecar-To
     filesWritten: [{ path: 'src/a.js', charsWritten: 6000 }],
     commandsRun: [{ command: 'npm test', output: 'ok 12 tests', exitCode: 0 }],
   }, { waitedInline: true });
-  assert.equal(sav.source, 'measured-offload');
+  assert.equal(sav.source, 'estimated-heuristic');
   assert.ok(sav.totalTokensSavedEst > 3000);
   assert.ok(sav.agDirectCostTokens < 300);
 });

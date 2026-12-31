@@ -497,7 +497,7 @@ function pickTierCandidate(pool, tier, state, metaMap = null, {
 export const MCP_TOOL_CATALOG = Object.freeze([
   { name: 'fs_delegate', label: 'Déléguer (Code, Analyse, Patch, Web)', writesWorkspace: true },
   { name: 'fs_job_status', label: 'Suivi & Annulation de job', writesWorkspace: false },
-  { name: 'fs_team', label: 'Équipe multi-agent (lecture seule)', writesWorkspace: false },
+  { name: 'fs_team', label: 'Équipe multi-agent (droits explicites)', writesWorkspace: true },
   { name: 'fs_undo', label: 'Annuler une écriture (/undo)', writesWorkspace: true },
   { name: 'fs_memory', label: 'Mémoire projet persistante', writesWorkspace: false },
   { name: 'fs_mcp_hub', label: 'Hub MCP Productivité', writesWorkspace: false },
@@ -1006,20 +1006,28 @@ export function scoreTaskComplexity(promptText = '', {
   if (isPastedTransform) {
     score = Math.min(score, txt.length > 1800 ? 50 : 30);
     reasons.push('transformation de bloc collé');
-  } else if (txt.length > 600 || (isTechTask && txt.length > 480)) {
+  } else if (txt.length > 1800 || (isTechTask && txt.length > 1200)) {
     score = Math.max(score, 80);
     reasons.push(`prompt détaillé (${txt.length} car.)`);
+  } else if (txt.length > 750 || (isTechTask && txt.length > 520)) {
+    score = Math.max(score, 58);
+    reasons.push(`prompt structuré (${txt.length} car.)`);
   }
-  if (filesCount >= 4) {
+  if (filesCount >= 6) {
     score = Math.max(score, 82);
+    reasons.push(`${filesCount} fichiers`);
+  } else if (filesCount >= 4) {
+    score = Math.max(score, 60);
     reasons.push(`${filesCount} fichiers`);
   }
   if (hasImages && score < 50) {
     score = 50;
     reasons.push('image jointe');
   }
-  if (executionMode === 'plan' && score < 70 && txt.length < 180) {
-    score -= 10;
+  if (executionMode === 'plan' && !isHeavyProfile && !signals?.isHeavyCode && score < 78) {
+    // Read-only inspections rarely need frontier Opus/Astra unless explicitly heavy or security-critical.
+    score = txt.length < 650 && !HEAVY_COMPLEXITY_RE.test(txt) ? Math.min(score, 32) : Math.min(score, 58);
+    reasons.push('analyse lecture seule');
   }
 
   // Only downgrade to trivial/light when NO heavy signal was triggered.
@@ -1441,11 +1449,14 @@ export function saveState(st, { replaceHistory = false } = {}) {
 }
 
 /** Computes an adaptive tool-turn cap so light tasks finish fast and heavy ones keep enough headroom. */
-export function computeAdaptiveToolTurns({ routingProfile = 'auto', reasoningEffort = 'auto', executionMode = 'apply', promptText = '', model = '' } = {}) {
-  const eff = resolveEffectiveReasoningEffort(reasoningEffort, { promptText, routingProfile, model });
+export function computeAdaptiveToolTurns({ routingProfile = 'auto', reasoningEffort = 'auto', executionMode = 'apply', promptText = '', model = '', filesCount = 0 } = {}) {
+  const eff = resolveEffectiveReasoningEffort(reasoningEffort, { promptText, routingProfile, model, executionMode, filesCount });
+  if (executionMode === 'plan' && reasoningEffort !== 'max' && !['quality', 'security', 'refactor'].includes(routingProfile)) {
+    return filesCount >= 4 ? 10 : 8;
+  }
   if (eff === 'max' || ['quality', 'security', 'refactor'].includes(routingProfile)) return 14;
-  if (['eco', 'fast'].includes(routingProfile) || eff === 'standard') return 5;
-  if (['plan', 'patch', 'dry-run'].includes(executionMode)) return 6;
+  if (['eco', 'fast'].includes(routingProfile) || eff === 'standard') return 6;
+  if (['patch', 'dry-run'].includes(executionMode)) return 6;
   return 8;
 }
 
@@ -1520,9 +1531,9 @@ export const QUOTA_STRATEGY_META = Object.freeze({
     id: 'fs_priority',
     label: 'Priorité FS',
     title: 'Utiliser en priorité mes quotas France Student',
-    agGainPctLabel: '~65 à 80 % de quota AG économisé',
-    agGainPerTaskLabel: '+3 à 5 % de quota AG préservé / tâche',
-    fsCostPerTaskLabel: '~0,6 à 1,4 % de quota FS / tâche (0 % sur Mistral)',
+    agGainPctLabel: 'Estimation ~65 à 80 % de quota AG (non mesuré)',
+    agGainPerTaskLabel: 'Estimation +3 à 5 % AG / tâche (indicatif)',
+    fsCostPerTaskLabel: 'Estimation ~0,6 à 1,4 % FS / tâche (0 % sur Mistral observé)',
     agSharePct: 20,
     fsSharePct: 80,
     summary: 'Délègue le code, debug, refactor et analyses à France Student en priorité ; Antigravity garde les micro-réponses (≤ 3 lignes) et outils natifs.',
@@ -1531,9 +1542,9 @@ export const QUOTA_STRATEGY_META = Object.freeze({
     id: 'balanced',
     label: 'Mix',
     title: 'Utiliser un mix France Student + Antigravity',
-    agGainPctLabel: '~35 à 50 % de quota AG économisé',
-    agGainPerTaskLabel: '+2 à 3 % de quota AG préservé / tâche',
-    fsCostPerTaskLabel: '~0,2 à 0,8 % de quota FS / tâche (−40 % conso FS)',
+    agGainPctLabel: 'Estimation ~35 à 50 % de quota AG (non mesuré)',
+    agGainPerTaskLabel: 'Estimation +2 à 3 % AG / tâche (indicatif)',
+    fsCostPerTaskLabel: 'Estimation ~0,2 à 0,8 % FS / tâche (indicatif)',
     agSharePct: 50,
     fsSharePct: 50,
     summary: 'Antigravity gère les petites retouches (≤ 20 lignes) et questions rapides ; France Student prend les tâches moyennes/lourdes et multi-fichiers.',
@@ -1542,12 +1553,12 @@ export const QUOTA_STRATEGY_META = Object.freeze({
     id: 'fs_only',
     label: 'FS seul',
     title: 'Utiliser uniquement France Student (très peu Antigravity)',
-    agGainPctLabel: '~85 à 95 % de quota AG économisé',
-    agGainPerTaskLabel: '+6 à 9 % de quota AG préservé / grosse tâche',
-    fsCostPerTaskLabel: '~0,8 à 2,0 % de quota FS / tâche (0 % sur Mistral)',
+    agGainPctLabel: 'Estimation ~85 à 95 % de quota AG (non mesuré)',
+    agGainPerTaskLabel: 'Estimation +6 à 9 % AG / grosse tâche (indicatif)',
+    fsCostPerTaskLabel: 'Estimation ~0,8 à 2,0 % FS / tâche (0 % sur Mistral observé)',
     agSharePct: 8,
     fsSharePct: 92,
-    summary: 'Antigravity agit en simple relais 1-appel (zéro lecture/édition native, réponse ultra-courte 1-3 lignes, bascule Mistral 0 % à 0 % de quota FS).',
+    summary: 'Antigravity agit en simple relais 1-appel (zéro lecture/édition native, réponse ultra-courte 1-3 lignes, bascule modèle de secours selon quota et droits, coût à vérifier).',
   }),
 });
 
@@ -1572,10 +1583,10 @@ export function syncAgentsRule(autoDelegate = true, permissionMode = null, quota
     auto
       ? `Mode Auto (${strategy}, ${effectivePerm}) — PRIORITAIRE. ${scope}`
       : 'Mode Manuel. Délègue sur `/fs`, « avec FS » ou demande explicite.',
-    `- Un seul appel direct (zéro double lecture) : \`call_mcp_tool(ServerName="fs-atg_fs-atg", ToolName="fs_delegate", Arguments={task, workspaceRoot, files?, executionMode:"${execMode}"})\`.`,
-    '- Suivi : attends via `fs_job_status` (`waitSeconds=110`, max `120`) ; vérifie `filesWritten`/`commandsRun` sans relire inutilement ; reprends via `parentJobId`.',
-    '- Équipe & Hub : `fs_team` pour audits parallèles ; `fs_mcp_hub` pour les MCP productivité ; laisse les plugins dédiés gérer leur domaine (Stitch, Chrome DevTools, Google Workspace, Firebase, Canva, SonarQube).',
-    '- Garde-fous : `reasoningEffort="auto"` ; accord sur `needs_approval` ; Mistral 0 % à budget nul ; pas de boucle si indisponible. Commandes : `/fs` `/plan` `/patch` `/undo` `/quota` `/mcp`.',
+    `- Tâche simple : \`fs_delegate({task, workspaceRoot, files?, executionMode:"${execMode}"})\`. Pas de double travail.`,
+    `- Mission multi-agent : \`fs_team({action:"mission",task,workspaceRoot,permissionMode:"${writesDirectly ? 'acceptEdits' : 'plan'}",waitSeconds:0})\`. Analyse : plan. Édition uniquement si demandée. Suivi \`fs_team({action:"status",id})\`.`,
+    '- Suivi simple : `fs_job_status` (110s) ; preuves réelles, pas de succès sans résultat. Hub : `fs_mcp_hub`. Stitch/Chrome DevTools pour leur domaine.',
+    '- Garde-fous : effort auto, compte et quota autorisés, accord si nécessaire, aucun prix ou gain supposé, aucun repli coûteux silencieux.',
     '',
   ].join('\n');
   mkdirSync(dirname(RULES_PATH), { recursive: true });
@@ -3024,7 +3035,7 @@ export function enrichModelsCatalog(ids, metaMap, state, apiModelsRaw = [], { pe
 
 const INTEGRATION_DEVOPS_RE = /(?:\bmcp\b|webhook|oauth|ci\/cd|github\s+actions|docker|kubernetes|\bk8s\b|terraform|ansible|nginx|caddy|cloudflare|stripe|supabase|firebase|graphql|openapi|swagger|sdk|connecteur|int[ée]gration|int[ée]grer|d[ée]plo(?:iement|yer)|pipeline|automatisation|cron|workflow|n8n|zapier|migration\s+(?:api|cloud|serveur)|serveur\s+mcp)/i;
 const DATA_MATH_RE = /(?:statistique|probabilit[ée]|alg[èe]bre|calcul(?:e|er)?\s+(?:diff[ée]rentiel|int[ée]gral|matriciel|l['’]int[ée]grale|la\s+d[ée]riv[ée]e|la\s+limite|de\s+probabilit)|\bint[ée]grale\b|\bd[ée]riv[ée]e\b|\bconvergence\b|\bmatrice\b|th[ée]or[èe]me|preuve\s+math|prouve(?:r)?\s+(?:la|le|que|l['’])|d[ée]montre(?:r)?|mod[èe]le\s+math|[ée]quation|optimisation\s+lin[ée]aire|analyse\s+(?:de\s+donn[ée]es|financi[èe]re|statistique|csv|excel)|pandas|numpy|machine\s+learning|r[ée]gression|benchmark\s+chiffr[ée]|cryptograph|chiffrement|audit\s+de\s+s[ée]curit[ée]|vuln[ée]rabilit[ée])/i;
-const CREATIVE_3D_RE = /(?:\bblender\b|\bbpy\b|\ben\s+3d\b|mod[èe]le\s+3d|sc[èe]ne\s+3d|rendu\s+(?:3d|cycles|eevee)|ffmpeg|montage\s+vid[ée]o|hyperframes|animation\s+(?:3d|vid[ée]o)|shader|three\.?js|webgl|synth[èe]se\s+vocale|audio\s+wav|podcast|sc[ée]nario\s+cr[ée]atif)/i;
+const CREATIVE_3D_RE = /(?:\bblender\b|\bbpy\b|\bsculta\b|\bclipen\b|\bjolteon\b|\bagentcad\b|\bopenkatana\b|\bwasd[- ]engine\b|\bgodot\b|\ben\s+3d\b|mod[èe]le\s+3d|sc[èe]ne\s+3d|rendu\s+(?:3d|cycles|eevee|openpbr)|b-?rep|\bstep\b|\bstl\b|ffmpeg|montage\s+vid[ée]o|hyperframes|animation\s+(?:3d|vid[ée]o)|shader|three\.?js|webgl|synth[èe]se\s+vocale|audio\s+wav|podcast|sc[ée]nario\s+cr[ée]atif)/i;
 const CODE_REWRITE_RE = /(?:r[ée][ée]cri[st]|refactoris|refonte|architecture|multi[- ]?fichiers?|revue\s+de\s+code|code\s+review|audit\s+(?:code|d[ée]p[ôo]t)|migration\s+(?:compl[èe]te|majeure|de\s+code)|conception\s+(?:syst[èe]me|logicielle))/i;
 
 /**
@@ -3099,7 +3110,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Texte / Docs',
     icon: 'file-text',
     description: 'Rédaction pro/créative, documentation, README, synthèse, reformulation, traduction',
-    benchmarkNote: 'Claude Fable 5.2 leader plume naturelle, synthèse & nuance ; Sonnet 5.5 équilibré ; Mistral 0% / Haiku en éco',
+    benchmarkNote: 'Claude Fable 5.2 leader plume naturelle, synthèse & nuance ; Sonnet 5.5 équilibré ; Mistral (coût à vérifier) / Haiku en éco',
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
@@ -3180,7 +3191,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     shortLabel: 'Exploration',
     icon: 'search',
     description: 'Inspection de dépôt, recherche de fichiers/symboles, git status/diff, questions ciblées',
-    benchmarkNote: 'Ultra-rapide : GPT-6 Luna / Claude Haiku 5.5 ou Mistral 0% en Standard ; Terra/Sol en Approfondi',
+    benchmarkNote: 'Ultra-rapide : GPT-6 Luna / Claude Haiku 5.5 ou Mistral (coût à vérifier) en Standard ; Terra/Sol en Approfondi',
     defaultAutoEffort: 'standard',
     mistralEligibleInStandard: true,
     ladder: [
@@ -3194,7 +3205,7 @@ export const CATEGORY_ROUTING_MATRIX = Object.freeze({
     label: '3D Blender, Vidéo & Médias',
     shortLabel: '3D / Médias',
     icon: 'box',
-    description: 'Scripts Python Blender (bpy), shaders, montage FFmpeg, HyperFrames HTML→MP4, créatif',
+    description: '3D (Blender, Sculta, Jolteon, AgentCAD), 2D (Clipen), vidéo (FFmpeg, HyperFrames, OpenKatana), jeux (WASD/Godot)',
     benchmarkNote: 'Claude Opus/Sonnet 5.5 + GPT-6.3 Astra/Sol excellent en code créatif, 3D bpy et animation',
     defaultAutoEffort: 'deep',
     mistralEligibleInStandard: false,
@@ -3766,9 +3777,9 @@ const WRITE_ACTION_RE = /\b(?:cr[ée]{1,2}|[ée]cri[st]|modifi|ajout|impl[ée]me
 const HEAVY_ALGO_RE = /(?:race\s+condition|deadlock|interblocage|concurren(?:ce|t)|multi[- ]?thread|memory\s+leak|fuite\s+m[ée]moire|algorithme\s+(?:complexe|avanc[ée]|optimal|de\s+graphe|distribu[ée])|programmation\s+dynamique|complexit[ée]\s+asymptotique|preuve\s+math[ée]matique|prouve(?:r)?\s+la\s+convergence|\bconvergence\b|optimisation\s+(?:m[ée]moire|cpu|requ[êe]te\s+sql|critique|bas\s+niveau)|debug(?:ging)?\s+(?:profond|complexe|critique|bloquant)|bug\s+(?:critique|intermittent|concurren|m[ée]moire))/i;
 const HEAVY_ARCH_RE = /(?:refonte\s+(?:compl[èe]te|globale|d['’]architecture)|architecture\s+(?:compl[èe]te|multi[- ]?(?:couches?|services?|modules?|fichiers?)|distribu[ée]e)|migration\s+(?:compl[èe]te|majeure|de\s+sch[ée]ma|base\s+de\s+donn[ée]es)|refactoris(?:ation|e|er)\s+(?:compl[èe]te|globale|multi[- ]?fichiers?|majeure)|vuln[ée]rabilit[ée]|faille\s+de\s+s[ée]curit[ée]|audit\s+de\s+s[ée]curit[ée]\s+(?:code|auth|crypto|backend)|chiffrement|cryptograph|authentification\s+(?:oauth|jwt|rbac|sso)\s+compl[èe]te)/i;
 const HEAVY = new RegExp(`${HEAVY_ALGO_RE.source}|${HEAVY_ARCH_RE.source}`, 'i');
-const FRONTEND_UI_RE = /(?:\bcss\b|\bscss\b|\bhtml\b|\bsvg\b|\bui\b|\bux\b|frontend|front[- ]?end|svelte|react|vue|tailwind|design|maquette|mise\s+en\s+page|layout|responsive|th[èe]me|palette|animation|glass|composant\s+(?:ui|visuel|svelte|react)|bouton|modale|sidebar|panneau|dashboard|three\.?js|webgl|canvas)/i;
+const FRONTEND_UI_RE = /(?:\bcss\b|\bscss\b|\bhtml\b|\bsvg\b|\bui\b|\bux\b|\bopenpencil\b|\bagentdraw\b|\bclipen\b|frontend|front[- ]?end|svelte|react|vue|tailwind|design|maquette|tableau\s+blanc|mise\s+en\s+page|layout|responsive|th[èe]me|palette|animation|glass|composant\s+(?:ui|visuel|svelte|react)|bouton|modale|sidebar|panneau|dashboard|three\.?js|webgl|canvas)/i;
 const BACKEND_DATA_RE = /(?:backend|back[- ]?end|\bsql\b|postgres|sqlite|mysql|mongodb|redis|base\s+de\s+donn[ée]es|\bendpoint\b|route\s+api|\bserveur\b|node\.?js|\brust\b|\bcargo\b|\btauri\b|\bpython\b|\bscript\b|\bcli\b|\bregex\b|\bparser\b|algorithme|\bcalcul\b|donn[ée]es|\bjson\b|\bcsv\b|\betl\b|test(?:s)?\s+unitaires?|\bjest\b|\bvitest\b|\bpytest\b|\bbenchmark\b|\bbug\b|\berreur\b|\bcrash\b|\bfix\b|corrig)/i;
-const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|\bscript\b|fonction|\bclasse\b|\bendpoint\b|\broute\b|backend|frontend|base de donn|\bsql\b|\btest(?:s)?\b|\bbuild\b|montage\s+vid[ée]o|\bffmpeg\b|hyperframes|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
+const CODING_MEDIUM = /(cr[ée]{1,2}|g[ée]n[èe]re|impl[ée]ment|d[ée]velopp|corrig|am[ée]lior|ajout|modifi|composant|interface|\bscript\b|fonction|\bclasse\b|\bendpoint\b|\broute\b|backend|frontend|base de donn|\bsql\b|\btest(?:s)?\b|\bbuild\b|montage\s+vid[ée]o|\bffmpeg\b|hyperframes|openkatana|sculta|clipen|jolteon|agentcad|openpencil|officecli|agentdraw|wasd|agent-browser|application|\bapi\b|\bapp\b|\bhtml\b|\bcss\b|\bjs\b|\bts\b|\bpy\b)/i;
 const LIGHT = /(renomm|rename|commentaire|comment|docstring|readme|typo|faute|orthographe|grammaire|formate|format|tradui|translate|lint|import|r[ée]sum[ée]?|synth[èe]se|reformule|simplifie)/i;
 const SIMPLE_TEXT_RE = /^(?:bonjour|salut|hello|hi|coucou|merci|explique|dis[- ]moi|c['’]est\s+quoi|qu['’]est[- ]ce\s+que|quelle?\s+(?:est|sont)|comment\s+(?:marche|fonctionne|faire)|pourquoi|résume|synth[ée]tise|tradui[st]|reformule|corrige\s+(?:l['’]orthographe|la\s+grammaire|le\s+texte|les\s+fautes)|donne(?:-moi)?\s+(?:un|des)\s+exemples?|liste|énum[èe]re|rédige\s+(?:un\s+)?(?:court|petit|message|mail|email|commit|résumé))/i;
 const WEB_RESEARCH_RE = /(?:cherche(?:r)?\s+(?:sur\s+)?(?:internet|le\s+web|google|en\s+ligne|github)|recherche\s+(?:web|approfondie|internet|en\s+ligne|google|github)|compare(?:r)?\s+.*(?:\ben\s+ligne\b|\bvs\b|\b202[5-9]\b)|actualit[ée]s?|dernier(?:e|es|s)?\s+(?:version|sortie|release|news|nouvelle)|derni[èe]res?\s+(?:version|sortie|news)|comparatif|prix|tarif|(?:quelle\s+)?m[ée]t[ée]o\s+(?:[àa]|de|du|pour|aujourd|demain)|bours[ei]|cours\s+du|doc(?:umentation)?\s+officielle|qu['’]est[- ]ce\s+qui\s+est\s+sorti|trouve(?:r)?\s+(?:sur\s+)?(?:internet|github|le\s+web)|v[ée]rifie(?:r)?\s+en\s+ligne|sources?\s+web|citations?|\blatest\b|\bnews\b|\b202[5-9]\b|https?:\/\/|github\.com|reddit|wikipedia)/i;
@@ -4147,6 +4158,10 @@ export function refusalReasonFromText(text, { allowArtifacts = false } = {}) {
     return 'Redirection vers artefact serveur sans code inline';
   }
   if (/```/.test(value)) return null;
+  if (/(?:contenu des fichiers|contexte visible|acc[èe]s au fichier|fichier lu|n['’]appara[iî]t pas|sans acc[èe]s)/i.test(value)
+    && !/(?:malveillant|ill[ée]gal|pirater|agent de codage|programme externe|sensible|secret|confidentiel|interdit|autoris[ée])/i.test(value)) {
+    return null;
+  }
   return REFUSAL_TEXT_AT_START.test(value) ? value : null;
 }
 
@@ -4631,17 +4646,18 @@ export function pickModel(raw, available, state, explicit, {
   const mistralFirst = state?.mistralFirstForSimple !== false;
   const allowExemptPool = mistralSorted.filter((id) => getModelPolicy(id, state) === 'allow' && !isModelOnCooldown(id));
   const cheapMistralIntents = ['simple_text', 'web_research', 'code_search'];
-  const isSimpleLightNoCode = intentInfo.intent === 'light_edit' && !useClientTools && prompt.length < 450;
+  const isSimpleLightNoCode = intentInfo.intent === 'light_edit' && !useClientTools && prompt.length < 600;
+  const isReadOnlyNoTools = resolvedExecutionMode === 'plan' && !useClientTools && !hasImages && !intentInfo.signals?.isHeavyCode && prompt.length < 2400;
   const isTrivialNonCode = complexity.level === 'trivial' && !useClientTools && !['code_backend', 'code_frontend', 'code_arch', 'vision_computer'].includes(intentInfo.category);
   if (
     !forcedTier &&
     !explicitMax &&
     !explicitDeep &&
     !explicitSpecializedProfile &&
-    chainEffort === 'standard' &&
+    (chainEffort === 'standard' || isReadOnlyNoTools) &&
     mistralFirst &&
     allowExemptPool.length > 0 &&
-    (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode || isTrivialNonCode)
+    (cheapMistralIntents.includes(intentInfo.intent) || isSimpleLightNoCode || isTrivialNonCode || isReadOnlyNoTools)
   ) {
     const mistralHit = allowExemptPool[0];
     const triggerNotes = [
@@ -5096,6 +5112,7 @@ export async function streamGeneration({
   model,
   agentMap,
   instructions,
+  alwaysSendInstructions = false,
   prompt,
   chatId: existingChatId,
   preserveChat = false,
@@ -5536,11 +5553,14 @@ export async function streamGeneration({
 
     const continuing = Boolean(chatId);
     // Keep prompt clean & natural (no heavy robotic boilerplate that causes refusals or "non distribué").
+    // When alwaysSendInstructions is true (explicit Agent profiles / Orchestre), put system instructions first and always include them even when continuing without tools.
     const cleanInstr = String(instructions || '').trim();
-    const initialContent = cleanInstr ? `${prompt}\n\n(${cleanInstr})` : prompt;
+    const initialContent = cleanInstr
+      ? (alwaysSendInstructions ? `${cleanInstr}\n\n---\n\n${prompt}` : `${prompt}\n\n(${cleanInstr})`)
+      : prompt;
     const firstPayload = continuing
       ? {
-        content: toolsList.length ? initialContent : prompt,
+        content: (toolsList.length || alwaysSendInstructions) ? initialContent : prompt,
         agentId: id,
         enableCanvas: effectiveCanvas,
         ...(effectiveWebSearch !== undefined ? { enableWebSearch: effectiveWebSearch } : {}),
@@ -6172,6 +6192,15 @@ export async function streamGenerationWithRefusalFallback({
           quotaOutErr.refusals = refusals;
           throw quotaOutErr;
         }
+        // N'active pas le cooldown global pour une erreur client 400 (ex: toolResults désynchronisé) ou une annulation.
+        const errStatus = Number(error?.status ?? 0);
+        const isClientShapeBug = (errStatus === 400 || /\b400\b|toolResults|invalid_request/i.test(msg));
+        if (isClientShapeBug) {
+          error.noPlanB = true;
+          error.attemptedModels = [...tried];
+          error.refusals = refusals;
+          throw error;
+        }
         // Aucun modèle n'a fonctionné du meilleur au pire -> Cooldown global de 10 min avec motif "IA non dispo"
         const cd = recordGlobalCooldown(UNAVAILABLE_REASON, msg);
         const allFailedErr = new Error(`${UNAVAILABLE_REASON} — aucun modèle disponible après test du meilleur au moins fort (${tried.size} modèles testés, cooldown 10 min activé).`);
@@ -6232,10 +6261,10 @@ export function orderModelsForAvailabilityTest(models = [], state = null, {
     const remaining = uniqueModels.filter((m) => !chainInfo.quotaChain.includes(m) && !chainInfo.mistralChain.includes(m));
     const ordered = [...chainInfo.quotaChain, ...chainInfo.mistralChain, ...(effectiveEffort === 'max' ? remaining : [])];
     const orderLabel = effNorm === 'deep'
-      ? 'Approfondi (meilleur équilibré → léger) + Mistral 0%'
+      ? 'Approfondi (meilleur équilibré → léger) + Mistral (coût à vérifier)'
       : (effNorm === 'standard'
-        ? 'Standard (meilleur léger → éco) + Mistral 0%'
-        : 'Meilleur → moins bon (Fort → Léger) + Mistral 0%');
+        ? 'Standard (meilleur léger → éco) + Mistral (coût à vérifier)'
+        : 'Meilleur → moins bon (Fort → Léger) + Mistral (coût à vérifier)');
     return { ordered, orderLabel, effectiveEffort, reasoningEffort: effNorm };
   }
 
@@ -6247,7 +6276,7 @@ export function orderModelsForAvailabilityTest(models = [], state = null, {
   });
   return {
     ordered: [...chainInfo.mistralChain, ...chainInfo.quotaChain],
-    orderLabel: 'Mistral 0% + meilleur → moins bon',
+    orderLabel: 'Mistral (coût à vérifier) + meilleur → moins bon',
     effectiveEffort,
     reasoningEffort: effNorm,
   };
@@ -6518,8 +6547,17 @@ export function estimateAntigravityJobSavings(job, { waitedInline = false, parts
     const summaryReadCost = Math.max(Math.round(responseTokens * 0.4), agDirectCostTokens);
     const netSaved = Math.max(0, savedToolTurnsTokens + savedWriteTokens - summaryReadCost);
     const turnsSavedEst = (waitedInline ? 1 : 0) + Math.max(2, toolTurns);
+    const observed = {
+      outputChars,
+      writtenChars,
+      commandOutputChars,
+      filesWrittenCount: filesWritten.length,
+      commandsCount: commandsRun.length,
+      toolTurns,
+    };
     return {
-      source: 'measured-offload',
+      source: 'estimated-heuristic',
+      observed,
       turnsSavedEst,
       agDirectCostTokens,
       fsOffloadedChars: writtenChars + commandOutputChars + outputChars,
@@ -6538,7 +6576,15 @@ export function estimateAntigravityJobSavings(job, { waitedInline = false, parts
   const netSaved = Math.max(0, avoidedExplorationTokens + Math.round(responseTokens * 0.8) - readCostTokens);
   const turnsSavedEst = (waitedInline ? 1 : 0) + Math.max(1, Number(partsCount) || 1);
   return {
-    source: 'measured-offload',
+    source: 'estimated-heuristic',
+    observed: {
+      outputChars,
+      writtenChars: 0,
+      commandOutputChars: 0,
+      filesWrittenCount: 0,
+      commandsCount: 0,
+      toolTurns: 0,
+    },
     turnsSavedEst,
     agDirectCostTokens,
     fsOffloadedChars: outputChars,
@@ -6637,7 +6683,7 @@ export function parseComputerActionJson(text) {
       }
     } catch { /* ignore invalid json slice */ }
   }
-  if (/(?:^|[^\p{L}])TERMIN[ÉE](?:$|[^\p{L}])/iu.test(src)) {
+  if (!/(?:NON|PAS)\s+TERMIN[ÉE]E?/iu.test(src) && /(?:^|[^\p{L}])TERMIN[ÉE]E?(?:$|[^\p{L}])/iu.test(src)) {
     return { action: 'done', summary: src.slice(0, 300) };
   }
   return null;
@@ -6683,6 +6729,7 @@ export function mapImageCoordToDesktop(x, y, shotMeta, coordSpace = 'auto') {
 export async function runAutonomousComputerLoop({
   state,
   goal,
+  agentInstructions = undefined,
   model = 'gpt-6.1-terra',
   chatId = undefined,
   screenIndex = 0,
@@ -6692,6 +6739,7 @@ export async function runAutonomousComputerLoop({
   quality = 75,
   permissionMode = 'acceptEdits',
   reasoningEffort = 'standard',
+  enforceGrant = false,
   signal = undefined,
   executeComputerAction,
   uploadFile = uploadFileToFs,
@@ -6703,14 +6751,21 @@ export async function runAutonomousComputerLoop({
     throw new Error('runAutonomousComputerLoop : executeComputerAction requis.');
   }
   const limit = Math.max(1, Math.min(12, Number(maxSteps) || 6));
-  const computerOpts = { permissionMode, computerUseEnabled: state?.computerUseEnabled !== false };
+  const computerOpts = {
+    permissionMode,
+    computerUseEnabled: state?.computerUseEnabled !== false,
+    enforceGrant: Boolean(enforceGrant),
+  };
   const steps = [];
   let currentChatId = chatId || undefined;
   let activeModel = model || 'gpt-6.1-terra';
   let lastClickMarker = null;
   let lastActionSummary = '';
+  let lastActionSignature = '';
+  let repeatedActionCount = 0;
   let finalText = '';
   let finished = false;
+  let stopReason = 'max_steps';
   let needsConfirmation = false;
   let confirmationReason = '';
 
@@ -6719,9 +6774,9 @@ export async function runAutonomousComputerLoop({
   // Contexte initial ultra-compact : fenêtres ouvertes (aide France Student à faire focus_window directement en 1 tour)
   let initialWindows = [];
   try {
-    const winRes = await executeComputerAction({ action: 'windows' }, computerOpts);
+    const winRes = await executeComputerAction({ action: 'windows' }, { ...computerOpts, signal });
     initialWindows = (winRes?.windows || []).slice(0, 15).map((w) => `${w.processName}: "${w.title}"`);
-  } catch { /* best-effort */ }
+  } catch (e) { if (signal?.aborted) throw new Error('Annulé.'); /* best-effort */ }
 
   for (let stepIdx = 1; stepIdx <= limit; stepIdx++) {
     if (signal?.aborted) throw new Error('Annulé.');
@@ -6736,7 +6791,7 @@ export async function runAutonomousComputerLoop({
       maxWidth,
       quality,
       ...(lastClickMarker ? { marker: lastClickMarker } : {}),
-    }, computerOpts);
+    }, { ...computerOpts, signal });
 
     if (!shot?.ok || !shot?.path) {
       throw new Error(`Capture écran échouée à l'étape ${stepIdx} : ${shot?.error || 'inconnue'}`);
@@ -6756,16 +6811,23 @@ export async function runAutonomousComputerLoop({
       if (lastClickMarker) {
         promptLines.push(`Le viseur ROUGE sur la capture montre exactement où le clic (${lastClickMarker.x}, ${lastClickMarker.y}) a atterri. Vérifie si cela a fonctionné.`);
       }
+      if (repeatedActionCount >= 2) {
+        promptLines.push('ATTENTION (stagnation détectée) : la même action vient d’être répétée sans effet visible. Change de stratégie (ex. ui_tree, ui_click, ui_set_value, ocr_screen ou focus_window).');
+      }
     }
     promptLines.push(`Capture jointe : ${shot.width}x${shot.height}px (origine bureau ${shot.originX ?? 0},${shot.originY ?? 0}, échelle ${shot.scaleX ?? 1}x${shot.scaleY ?? 1}, taille ${Math.round((shot.bytes || 0) / 1024)} Ko).`);
     promptLines.push(`Indique ta prochaine action JSON unique (ou {"action":"done","summary":"..."} si l'objectif est atteint).`);
 
     // 3. Appel France Student dans la MÊME discussion (currentChatId)
+    const stepInstructions = stepIdx === 1
+      ? [String(agentInstructions || '').trim(), VISION_LIVE_INSTRUCTIONS].filter(Boolean).join('\n\n')
+      : undefined;
     const turnRes = await runStream({
       model: activeModel,
       prompt: promptLines.join('\n'),
       chatId: currentChatId,
-      instructions: stepIdx === 1 ? VISION_LIVE_INSTRUCTIONS : undefined,
+      instructions: stepInstructions,
+      alwaysSendInstructions: Boolean(stepIdx === 1 && agentInstructions),
       fileIds: [fileId],
       enableWebSearch: false,
       reasoningEffort,
@@ -6789,10 +6851,10 @@ export async function runAutonomousComputerLoop({
     };
 
     if (!parsed) {
-      stepRecord.result = { ok: true, stopped: 'no_action_json' };
+      stepRecord.result = { ok: false, stopped: 'no_action_json' };
       steps.push(stepRecord);
       onStep(stepRecord);
-      finished = true;
+      stopReason = 'no_action_json';
       break;
     }
 
@@ -6801,12 +6863,14 @@ export async function runAutonomousComputerLoop({
       steps.push(stepRecord);
       onStep(stepRecord);
       finished = true;
+      stopReason = 'done';
       finalText = parsed.summary || finalText;
       break;
     }
 
     if (parsed.action === 'confirm' || SENSITIVE_COMPUTER_RE.test(JSON.stringify(parsed))) {
       needsConfirmation = true;
+      stopReason = 'needs_confirmation';
       confirmationReason = parsed.reason || 'Action sensible détectée — confirmation utilisateur requise.';
       stepRecord.result = { ok: false, needsConfirmation: true, reason: confirmationReason };
       steps.push(stepRecord);
@@ -6815,20 +6879,45 @@ export async function runAutonomousComputerLoop({
       break;
     }
 
-    // 4. Exécution locale de l'action demandée par France Student
-    const execParams = { ...parsed };
-    delete execParams.coordSpace;
+    // 4. Exécution locale de l'action demandée par France Student (allowlist stricte : zéro outputPath/pid/hwnd injecté)
+    const ALLOWED_KEYS_BY_ACTION = {
+      screen_info: [], windows: [],
+      focus_window: ['title', 'processName'],
+      ui_tree: ['title', 'processName', 'maxElements'],
+      ui_click: ['name', 'automationId', 'controlType', 'title', 'processName', 'useInvoke'],
+      ui_set_value: ['name', 'automationId', 'controlType', 'title', 'processName', 'value', 'text'],
+      wait_for: ['name', 'title', 'windowTitle', 'processName', 'timeoutMs', 'pollMs'],
+      ocr_screen: ['title', 'windowTitle', 'processName'],
+      mouse_move: ['x', 'y'], click: ['x', 'y'], double_click: ['x', 'y'], right_click: ['x', 'y'],
+      drag: ['x', 'y', 'toX', 'toY'],
+      scroll: ['x', 'y', 'deltaY'],
+      type: ['text'],
+      key: ['key'], hotkey: ['keys', 'key'],
+      clipboard_get: [], clipboard_set: ['text'],
+    };
+    const allowedKeys = Object.hasOwn(ALLOWED_KEYS_BY_ACTION, parsed.action)
+      ? ALLOWED_KEYS_BY_ACTION[parsed.action]
+      : null;
+    if (!allowedKeys) {
+      stopReason = 'blocked_by_guardrail';
+      finalText = `Action refusée par allowlist : ${parsed.action}`;
+      break;
+    }
+    const execParams = { action: parsed.action };
+    for (const k of allowedKeys) {
+      if (parsed[k] !== undefined && parsed[k] !== null) execParams[k] = parsed[k];
+    }
     let clickPoint = null;
-    if (['click', 'double_click', 'right_click', 'mouse_move', 'scroll'].includes(parsed.action) && parsed.x !== undefined && parsed.y !== undefined) {
-      const mapped = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'auto');
+    if (['click', 'double_click', 'right_click', 'mouse_move', 'scroll'].includes(parsed.action) && parsed.x != null && parsed.y != null) {
+      const mapped = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'image');
       execParams.x = mapped.x;
       execParams.y = mapped.y;
       if (['click', 'double_click', 'right_click'].includes(parsed.action)) {
         clickPoint = { x: mapped.x, y: mapped.y, label: `(${mapped.x},${mapped.y})` };
       }
-    } else if (parsed.action === 'drag' && parsed.x !== undefined && parsed.y !== undefined && parsed.toX !== undefined && parsed.toY !== undefined) {
-      const m1 = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'auto');
-      const m2 = mapImageCoordToDesktop(parsed.toX, parsed.toY, shot, parsed.coordSpace || 'auto');
+    } else if (parsed.action === 'drag' && parsed.x != null && parsed.y != null && parsed.toX != null && parsed.toY != null) {
+      const m1 = mapImageCoordToDesktop(parsed.x, parsed.y, shot, parsed.coordSpace || 'image');
+      const m2 = mapImageCoordToDesktop(parsed.toX, parsed.toY, shot, parsed.coordSpace || 'image');
       execParams.x = m1.x;
       execParams.y = m1.y;
       execParams.toX = m2.x;
@@ -6836,12 +6925,17 @@ export async function runAutonomousComputerLoop({
       clickPoint = { x: m2.x, y: m2.y, label: `drop(${m2.x},${m2.y})` };
     }
 
+    const actionSig = JSON.stringify([execParams.action, execParams.x ?? null, execParams.y ?? null, execParams.name ?? '', execParams.automationId ?? '', execParams.text ?? '', execParams.key ?? execParams.keys ?? '']);
+    repeatedActionCount = actionSig === lastActionSignature ? repeatedActionCount + 1 : 1;
+    lastActionSignature = actionSig;
+
     onThought(`Étape ${stepIdx}/${limit} : exécution ${execParams.action}${clickPoint ? ` à (${clickPoint.x}, ${clickPoint.y})` : ''}...`);
     let execRes;
     try {
-      execRes = await executeComputerAction(execParams, computerOpts);
+      execRes = await executeComputerAction(execParams, { ...computerOpts, signal });
     } catch (e) {
-      execRes = { ok: false, error: String(e?.message || e) };
+      if (signal?.aborted) throw new Error('Annulé.');
+      execRes = { ok: false, blocked: Boolean(e?.blocked), error: String(e?.message || e) };
     }
 
     if (execRes?.matched?.x != null && execRes?.matched?.y != null) {
@@ -6855,6 +6949,11 @@ export async function runAutonomousComputerLoop({
 
     if (execRes?.ok === false) {
       lastActionSummary = `Action ${execParams.action} échouée : ${execRes.error || 'erreur inconnue'}`;
+      if (execRes.blocked === true || /arrêt d’urgence|autorisation de fenêtre|hors périmètre|expirée/i.test(String(execRes.error || ''))) {
+        stopReason = 'blocked_by_guardrail';
+        finalText = `Action bloquée par le confinement PC : ${execRes.error || 'hors périmètre'}`;
+        break;
+      }
     } else if (execParams.action === 'ocr_screen') {
       lastActionSummary = `OCR lu (${execRes.lineCount ?? 0} lignes) : ${String(execRes.text || '').slice(0, 600)}`;
     } else if (execParams.action === 'ui_tree') {
@@ -6871,14 +6970,15 @@ export async function runAutonomousComputerLoop({
   }
 
   return {
-    ok: !needsConfirmation,
+    ok: finished && !needsConfirmation,
     finished,
+    stopReason,
     needsConfirmation,
     confirmationReason,
     chatId: currentChatId,
     model: activeModel,
     stepsCount: steps.length,
     steps,
-    text: finalText || (finished ? 'Tâche Computer Use terminée.' : `Boucle Computer Use arrêtée après ${steps.length} étapes.`),
+    text: finalText || (finished ? 'Tâche Computer Use terminée.' : `Boucle Computer Use arrêtée (${stopReason}) après ${steps.length} étape(s).`),
   };
 }

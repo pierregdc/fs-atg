@@ -255,7 +255,7 @@
     img.onerror=()=>{img.alt='Aperçu indisponible. Partage bloqué.'};
     img.src=active.preview;heading.after(img);
    }
-   ask.showModal();
+   if(!ask.open)ask.showModal();
   }catch{}finally{refreshing=false}
  }
  let promptTimer=null;
