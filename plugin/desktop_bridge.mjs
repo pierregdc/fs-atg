@@ -260,17 +260,25 @@ export async function openChatInDesktopApp(chatId = '', state = null) {
 }
 
 export function openExternalUrl(url) {
-  const safe = String(url || '').trim();
-  if (!/^https?:\/\//i.test(safe)) return false;
+  const raw = String(url || '').trim();
+  let safeUrl;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    safeUrl = parsed.href;
+  } catch {
+    return false;
+  }
   try {
     if (process.platform === 'win32') {
-      const child = spawn('cmd.exe', ['/c', 'start', '', safe], { detached: true, stdio: 'ignore', windowsHide: true });
+      // Launch directly via explorer.exe without cmd.exe shell parsing (prevents &, |, ^, % injection).
+      const child = spawn('explorer.exe', [safeUrl], { detached: true, stdio: 'ignore', windowsHide: true });
       child.unref();
     } else if (process.platform === 'darwin') {
-      const child = spawn('open', [safe], { detached: true, stdio: 'ignore' });
+      const child = spawn('open', [safeUrl], { detached: true, stdio: 'ignore' });
       child.unref();
     } else {
-      const child = spawn('xdg-open', [safe], { detached: true, stdio: 'ignore' });
+      const child = spawn('xdg-open', [safeUrl], { detached: true, stdio: 'ignore' });
       child.unref();
     }
     return true;

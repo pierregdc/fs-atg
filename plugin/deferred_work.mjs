@@ -132,8 +132,15 @@ export function publicDeferredItems(records, jobs = []) {
       members: item.members.map((member) => {
         const job = byId.get(member.jobId);
         return job ? {
-          ...member, status: job.status, model: job.model, startedAt: job.startedAt,
-          endedAt: job.endedAt, phase: job.activityPhase, error: job.error,
+          ...member,
+          status: job.status,
+          model: job.model,
+          agentId: job.agentId ?? member.agentId ?? null,
+          agentName: job.agentName ?? member.agentName ?? null,
+          startedAt: job.startedAt,
+          endedAt: job.endedAt,
+          phase: job.activityPhase,
+          error: job.error,
           summary: job.summary || String(job.response || '').slice(0, 340),
         } : member;
       }),

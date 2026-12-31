@@ -192,13 +192,13 @@ test('v2.21.0 Official OpenAPI wrappers: stream cancel, fork, web presets, analy
   assert.equal(pAct.ok, true);
 
   const projRes = await syncWorkspaceToFsProject(mockFsJson, st, {
-    workspaceRoot: 'C:/Users/peter/Documents/FS IDE NEW',
+    workspaceRoot: 'C:/workspace/demo-project',
     chatId: 'chat-abc',
     customInstructions: 'Toujours tester',
   });
   assert.equal(projRes.created, true);
   assert.equal(projRes.projectId, 'proj-42');
-  assert.equal(projRes.name, '[ATG] FS IDE NEW');
+  assert.equal(projRes.name, '[ATG] demo-project');
   assert.equal(projRes.attachedChatId, 'chat-abc');
 
   const sRes = await searchCloudChats(mockFsJson, st, 'Three.js', 5);

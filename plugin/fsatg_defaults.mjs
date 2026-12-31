@@ -304,3 +304,81 @@ export function matchAllowedRoot(candidatePath, { pluginDir = PLUGIN_DIR, defaul
   }
   return null;
 }
+
+export function inspectFsAtgEnvironment({ pluginDir = PLUGIN_DIR, defaultsPath } = {}) {
+  const cfg = loadFsAtgDefaults({ pluginDir, defaultsPath }) || ensureFsAtgDefaults({ pluginDir, defaultsPath, createDirs: false, persist: false });
+  const constants = cfg.constants || {};
+  const checkPath = (p) => {
+    const raw = String(p || '').trim();
+    if (!raw) return { path: '', exists: false };
+    return { path: raw, exists: existsSync(raw) };
+  };
+  return {
+    ok: true,
+    sharedRoot: cfg.sharedRoot,
+    allowedRoots: uniqueNormalizedPaths([cfg.sharedRoot, ...(Array.isArray(cfg.allowedRoots) ? cfg.allowedRoots : [])]),
+    constants,
+    detected: {
+      sqliteDb: checkPath(constants.SQLITE_DB_PATH),
+      obsidianVault: checkPath(constants.OBSIDIAN_VAULT_PATH),
+      outputDir: checkPath(constants.FS_ATG_OUTPUT_DIR),
+      canvasDir: checkPath(constants.FS_ATG_CANVAS_DIR),
+      ffmpeg: checkPath(constants.FFMPEG_PATH || detectWinGetFfmpeg('ffmpeg')),
+      blender: checkPath(constants.BLENDER_PATH || detectBlenderExe()),
+    },
+    updatedAt: cfg.updatedAt || null,
+  };
+}
+
+export function updateFsAtgDefaults(patch = {}, { pluginDir = PLUGIN_DIR, defaultsPath } = {}) {
+  const target = defaultsPath || (pluginDir === PLUGIN_DIR ? DEFAULTS_PATH : join(pluginDir, DEFAULTS_FILENAME));
+  const current = ensureFsAtgDefaults({ pluginDir, defaultsPath: target, createDirs: true, persist: true });
+  let roots = [...(current.allowedRoots || [])];
+
+  if (typeof patch.addRoot === 'string' && patch.addRoot.trim()) {
+    const candidate = patch.addRoot.trim();
+    if (!isAbsolute(candidate)) throw new Error('Indique un chemin de dossier absolu (ex. C:\\Projets\\Data).');
+    if (SENSITIVE_NAME_RE.test(candidate)) throw new Error('Ce chemin contient un motif sensible interdit.');
+    roots.push(resolve(candidate));
+  }
+  if (typeof patch.removeRoot === 'string' && patch.removeRoot.trim()) {
+    const rem = resolve(patch.removeRoot.trim());
+    const remKey = process.platform === 'win32' ? rem.toLowerCase() : rem;
+    const sharedKey = process.platform === 'win32' ? resolve(current.sharedRoot).toLowerCase() : resolve(current.sharedRoot);
+    if (remKey === sharedKey) {
+      throw new Error('Le dossier partagé principal FS-ATG-Shared ne peut pas être retiré.');
+    }
+    roots = roots.filter((r) => (process.platform === 'win32' ? resolve(r).toLowerCase() : resolve(r)) !== remKey);
+  }
+  if (Array.isArray(patch.allowedRoots)) {
+    for (const r of patch.allowedRoots) {
+      if (typeof r === 'string' && r.trim() && (!isAbsolute(r.trim()) || SENSITIVE_NAME_RE.test(r.trim()))) {
+        throw new Error(`Chemin non autorisé : ${r}`);
+      }
+    }
+    roots = [current.sharedRoot, ...patch.allowedRoots];
+  }
+
+  const nextConstants = { ...(current.constants || {}) };
+  if (patch.constants && typeof patch.constants === 'object' && !Array.isArray(patch.constants)) {
+    const editableKeys = new Set(['SQLITE_DB_PATH', 'OBSIDIAN_VAULT_PATH', 'FFMPEG_PATH', 'FFPROBE_PATH', 'BLENDER_PATH']);
+    for (const [k, v] of Object.entries(patch.constants)) {
+      if (!editableKeys.has(k)) continue;
+      const s = String(v ?? '').trim();
+      if (!s) delete nextConstants[k];
+      else {
+        if (!isAbsolute(s) || SENSITIVE_NAME_RE.test(s)) throw new Error(`Chemin invalide pour ${k}.`);
+        nextConstants[k] = resolve(s);
+      }
+    }
+  }
+
+  const next = {
+    ...current,
+    allowedRoots: uniqueNormalizedPaths([current.sharedRoot, ...roots]),
+    constants: nextConstants,
+    updatedAt: new Date().toISOString(),
+  };
+  writeJsonAtomic(target, next);
+  return inspectFsAtgEnvironment({ pluginDir, defaultsPath: target });
+}

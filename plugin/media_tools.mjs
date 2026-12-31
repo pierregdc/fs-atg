@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { resolveCmdExecution } from './process_runner.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,10 +54,11 @@ function findHeadlessBrowser() {
 }
 
 async function detectCapabilities() {
-  const [ffmpeg, ffprobe, npxPath] = await Promise.all([
+  const [ffmpeg, ffprobe, npxPath, openkatanaBin] = await Promise.all([
     whichBin('ffmpeg'),
     whichBin('ffprobe'),
     whichBin(process.platform === 'win32' ? 'npx.cmd' : 'npx'),
+    whichBin('openkatana'),
   ]);
   const browser = findHeadlessBrowser();
   const nodeMajor = Number(String(process.versions.node || '0').split('.')[0]) || 0;
@@ -70,6 +72,7 @@ async function detectCapabilities() {
     ffprobe: Boolean(ffprobe),
     svgToPngBrowser: Boolean(browser),
     hyperframesReady: Boolean(npxPath && ffmpeg && nodeMajor >= 22),
+    openkatanaInstalled: Boolean(openkatanaBin),
     hyperframesPrereqs: {
       nodeVersion: process.versions.node,
       nodeOk: nodeMajor >= 22,
@@ -471,9 +474,11 @@ async function runHyperframes(params, workspaceRoot) {
     args.push(resolveMediaPath(params.inputPath, workspaceRoot));
   }
 
-  const { stdout, stderr } = await execFileAsync(npxBin, args, {
+  const execution = resolveCmdExecution(npxBin, args);
+  const { stdout, stderr } = await execFileAsync(execution.command, execution.args, {
     cwd: projectDir,
     windowsHide: true,
+    windowsVerbatimArguments: Boolean(execution.verbatimArgs),
     timeout: 180_000,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -561,7 +566,7 @@ export async function executeMediaAction(params = {}, {
         height,
         fps,
         durationSec,
-        nextStep: `Appelle fs_media({ action: "hyperframes", subAction: "render", projectDir: "${projectDir}" }) pour compiler la vidéo MP4 (requiert FFmpeg + Node 22+).`,
+        nextStep: `Appelle fs_mcp_hub({ action: "call", connectorId: "hyperframes", toolName: "hyperframes_run", toolArgs: { subAction: "render", projectDir: ${JSON.stringify(projectDir)} } }) pour compiler la vidéo MP4 (requiert FFmpeg + Node 22+).`,
       };
     }
     default:

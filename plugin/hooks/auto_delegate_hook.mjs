@@ -7,7 +7,7 @@
  * on turn 1 when Auto mode is active, France Student is connected, and the task
  * does not belong to a native-only or dedicated Antigravity plugin domain.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,6 +55,8 @@ const TRIVIAL_CHAT_RE = /^(?:bonjour|bonsoir|salut|coucou|hello|hi|hey|yo|merci(
 const TECHNICAL_TASK_RE = /\b(?:code|coder|codage|d[ée]veloppe|impl[ée]mente|ajoute|cr[ée]e|cr[ée]er|modifie|corrige|fix|bug|debug|d[ée]bogue|erreur|crash|exception|refactor|refonte|optimise|am[ée]liore|anime|animation|transition|test(?:s|er)?|unit|script|fonction|composant|component|endpoint|api|route|sql|base\s+de\s+donn[ée]es|schema|migration|css|html|svg|js|ts|tsx|jsx|jsx|python|rust|go|java|php|docker|ci\/cd|build|compile|lint|audit|analyse|architecture|revue|review|diff|patch|regex|algorithme|serveur|client|hook|plugin|panneau|panel|interface|ui|ux|fichier|dossier|repo|d[ée]p[ôo]t|git|npm|node)\b/i;
 const HEAVY_BALANCED_RE = /\b(?:refonte|refactor|architecture|multi[- ]?fichiers?|audit|analyse\s+(?:compl[èe]te|du\s+code|technique)|impl[ée]mente|cr[ée]e\s+(?:un|une|le|la|des)|d[ée]veloppe|suite\s+de\s+tests?|debug|corrige\s+(?:tous|les|le\s+bug)|optimise|migration|nouvelle\s+fonctionnalit[ée]|feature|syst[èe]me|composant|pipeline|animations?|transitions?|boost)\b/i;
 const READ_ONLY_INTENT_RE = /^\s*(?:\/plan\b|analyse\b|audite\b|explique\b|revue\b|v[ée]rifie\s+sans\s+modifier|ne\s+modifie\s+rien)/i;
+const PURE_DISCUSSION_RE = /^(?:quelle?\s+est\s+l['’]utilit|donc\s+.*(?:\?|$)|est[- ]ce\s+que\b|pourquoi\b|c['’]est\s+utile|liste[- ]moi\s+des\s+(?:am[ée]liorations?|id[ée]es?|points?|options?|diff[ée]rences?)|ok\s+liste[- ]moi|r[ée]sume\s+(?:ta|la|ce\s+que)\b|tu\s+en\s+penses\s+quoi)/i;
+const ACTION_CODE_VERB_RE = /\b(?:impl[ée]mente|modifie|corrige|fix|cr[ée]e|cr[ée]er|ajoute|supprime|refactor|d[ée]bogue|debug|lance|ex[ée]cute|compile|build|patch|diff|write|edit)\b/i;
 const FS_EXPLICIT_RE = /(?:^\/(?:fs|plan|patch)\b|\b(?:avec\s+fs|via\s+fs|france\s+student|fs_delegate|fs_team)\b)/i;
 
 export function classifyAutoDelegation(input, st, now = Date.now()) {
@@ -76,6 +78,9 @@ export function classifyAutoDelegation(input, st, now = Date.now()) {
   }
   if (SPECIALIZED_DOMAIN_RE.test(text)) return { shouldDelegate: false, reason: 'specialized_plugin' };
   if (text.length < 18 || TRIVIAL_CHAT_RE.test(text)) return { shouldDelegate: false, reason: 'trivial' };
+  if (PURE_DISCUSSION_RE.test(text) && !ACTION_CODE_VERB_RE.test(text)) {
+    return { shouldDelegate: false, reason: 'meta_discussion' };
+  }
 
   const strategy = ['fs_priority', 'balanced', 'fs_only'].includes(st?.quotaStrategy)
     ? st.quotaStrategy
@@ -132,8 +137,73 @@ function writeHookDedup(artifactDir, conversationId, patch) {
   } catch { /* ignore */ }
 }
 
+function normalizeWsKey(p) {
+  const s = resolve(String(p || '').trim());
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
+export function mergeRecentWorkspaces(list, ws, max = 12) {
+  const clean = resolve(String(ws || '').trim());
+  const seen = new Set([normalizeWsKey(clean)]);
+  const out = [clean];
+  for (const item of (Array.isArray(list) ? list : [])) {
+    const raw = String(item || '').trim();
+    if (!raw) continue;
+    const norm = normalizeWsKey(raw);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(resolve(raw));
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function pickLiveHookWorkspace(payload) {
+  const candidates = [
+    ...(Array.isArray(payload?.workspacePaths) ? payload.workspacePaths : []),
+    payload?.cwd,
+  ].map((p) => String(p || '').trim()).filter(Boolean);
+  for (const c of candidates) {
+    if (/[\\/]\.gemini[\\/]antigravity[\\/]brain[\\/]/i.test(c)) continue;
+    if (existsSync(c)) return resolve(c);
+  }
+  return '';
+}
+
+export function syncWorkspaceFromHook(payload, statePath = getStatePath()) {
+  const detected = pickLiveHookWorkspace(payload);
+  if (!detected) return null;
+  const st = readJsonSafe(statePath);
+  if (!st || typeof st !== 'object') return null;
+  const same = st.lastWorkspaceRoot
+    && normalizeWsKey(st.lastWorkspaceRoot) === normalizeWsKey(detected)
+    && st.workspaceRootConfirmed === true;
+  if (same) return detected;
+  try {
+    const next = {
+      ...st,
+      lastWorkspaceRoot: detected,
+      workspaceRootConfirmed: true,
+      workspaceRootSource: 'antigravity-hook',
+      workspaceRootConfirmedAt: Date.now(),
+      recentWorkspaces: mergeRecentWorkspaces(st.recentWorkspaces, detected),
+    };
+    mkdirSync(dirname(statePath), { recursive: true });
+    const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf8');
+    renameSync(tmp, statePath);
+    return detected;
+  } catch {
+    return detected;
+  }
+}
+
 export function evaluateHook(payload, stateOverride = null) {
   const event = String(payload?.hookEventName || '');
+  // Auto-sync active Antigravity workspace into fs-atg state on live hook events.
+  if (stateOverride === null && (event === 'SessionStart' || event === 'PreInvocation')) {
+    syncWorkspaceFromHook(payload);
+  }
   const st = stateOverride ?? readJsonSafe(getStatePath());
   if (!st || st.autoDelegate === false || !isFsAuthenticated(st) || isInCooldown(st)) {
     return {};
