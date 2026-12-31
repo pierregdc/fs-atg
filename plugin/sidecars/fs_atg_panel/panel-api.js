@@ -1,3 +1,23 @@
+    const getPanelAuthHeaders = (() => {
+      let token = '';
+      try {
+        if (typeof window !== 'undefined') {
+          const hash = window.location?.hash || '';
+          if (hash.length > 1) {
+            const params = new URLSearchParams(hash.slice(1));
+            const raw = params.get('token');
+            if (raw) {
+              token = raw;
+              params.delete('token');
+              const nextHash = params.toString();
+              const cleanUrl = window.location.pathname + window.location.search + (nextHash ? '#' + nextHash : '');
+              if (window.history?.replaceState) window.history.replaceState(null, '', cleanUrl);
+            }
+          }
+        }
+      } catch { /* ignore */ }
+      return () => (token ? { 'X-FSATG-Token': token } : {});
+    })();
     let panelTrigger;
     if(typeof document!=='undefined')document.addEventListener('click',event=>{
       const trigger=event.target.closest?.('button');
@@ -49,6 +69,10 @@
             const headers = new Headers(opts.headers || {});
             if (sidecarToken && !headers.has('X-Sidecar-Token')) {
               headers.set('X-Sidecar-Token', sidecarToken);
+            }
+            const panelAuth = getPanelAuthHeaders();
+            for (const [k, v] of Object.entries(panelAuth)) {
+              if (v && !headers.has(k)) headers.set(k, v);
             }
             return fetch(url, { ...opts, headers });
           };

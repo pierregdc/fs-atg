@@ -2067,8 +2067,6 @@
     window.addEventListener('message', (e) => { if (e.data?.type === 'theme-change') setTimeout(syncTheme, 0); });
     syncTheme();
 
-
-
     // Écriture réellement réussie ? (HTTP 200 mais `{ ok:false }` = échec métier à traiter comme une erreur)
     function assertOk(json, fallback = 'Opération refusée par le panneau') {
       if (json && json.ok === false) {
@@ -6657,6 +6655,28 @@
           flash(err.message, 'chromeExtToast', true);
         }
       };
+    }
+
+    if ($('chromeExtDownloadBtn')) {
+      $('chromeExtDownloadBtn').addEventListener('click', async (event) => {
+        if (window.sidecar?.fetch) return;
+        const authHeaders = getPanelAuthHeaders();
+        if (!Object.keys(authHeaders).length) return;
+        event.preventDefault();
+        try {
+          const res = await fetch('/api/chrome/download', { method: 'GET', headers: authHeaders });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'fs-atg-chrome-extension.zip';
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        } catch (err) {
+          flash(err?.message || 'Téléchargement impossible', 'chromeExtToast', true);
+        }
+      });
     }
 
     let previousReports;

@@ -3438,7 +3438,7 @@ app.api('/api/session', async (data) => {
   return await panelSession(action);
 });
 
-app.api('/api/diagnostics', async () => await diagnosticsSnapshot());
+app.api('/api/diagnostics', async () => await diagnosticsSnapshot(), 'GET');
 
 app.api('/api/feedback', (data) => {
   const st = loadState();
@@ -3623,6 +3623,11 @@ app.api('/api/image-result', async (data) => {
   }
   return { dataUrl: result.dataUrl, filename: `image-fs-${id}.${extension}` };
 });
+
+app.api('/api/mcp-diagnostics', async () => {
+  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true });
+  return { connectors: connectors.map(({ id, name }) => ({ id, name })) };
+}, 'GET');
 
 app.api('/api/mcp-diagnostics', async (data) => {
   const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true });

@@ -16,29 +16,45 @@ if (!fs.existsSync(SIDECAR_MAIN)) {
 const VIRTUAL_ID = 'virtual:fsatg-sidecar-sdk';
 
 const shimSource = `
-import http from 'node:http';
 import crypto from 'node:crypto';
+import http from 'node:http';
 
-const SIDECAR_TOKEN = crypto.randomBytes(32).toString('hex');
-const COOKIE_NAME = 'fsatg_sid';
+const SESSION_TOKEN = (() => {
+  const fromEnv = typeof process.env.FSATG_PANEL_TOKEN === 'string'
+    ? process.env.FSATG_PANEL_TOKEN.trim()
+    : '';
+  delete process.env.FSATG_PANEL_TOKEN;
+  return fromEnv || crypto.randomBytes(32).toString('hex');
+})();
 
-function safeEqual(a, b) {
-  const ba = Buffer.from(String(a || ''), 'utf8');
-  const bb = Buffer.from(String(b || ''), 'utf8');
-  if (ba.length !== bb.length || ba.length === 0) return false;
-  return crypto.timingSafeEqual(ba, bb);
+function extractRequestToken(req) {
+  const custom = req.headers['x-fsatg-token'];
+  if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  const sidecar = req.headers['x-sidecar-token'];
+  if (typeof sidecar === 'string' && sidecar.trim()) return sidecar.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string') {
+    const m = /^Bearer\\s+(.+)$/i.exec(auth.trim());
+    if (m && m[1].trim()) return m[1].trim();
+  }
+  return '';
 }
 
-function parseCookies(header) {
-  const out = {};
-  for (const part of String(header || '').split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v);
-  }
-  return out;
+function isValidToken(candidate, expected) {
+  if (typeof candidate !== 'string' || !candidate || !expected) return false;
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sendJson(res, status, payload, extraHeaders = {}) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(payload));
 }
 
 export class Response {
@@ -62,79 +78,64 @@ export class SidecarApp {
     const m = String(method || 'POST').toUpperCase();
     this.apis.set(m + ' ' + routePath, handler);
   }
+  allowedMethodsFor(pathname) {
+    const methods = new Set();
+    if (this.pages.has(pathname)) methods.add('GET');
+    for (const key of this.apis.keys()) {
+      const idx = key.indexOf(' ');
+      if (idx > 0 && key.slice(idx + 1) === pathname) {
+        methods.add(key.slice(0, idx));
+      }
+    }
+    return [...methods];
+  }
   run() {
     let boundPort = Number(process.env.FSATG_PANEL_PORT || 0);
-    const isAllowedHost = (hostHeader) => {
-      const h = String(hostHeader || '').trim().toLowerCase();
-      return h === '127.0.0.1:' + boundPort || h === 'localhost:' + boundPort;
-    };
-    const isAllowedOrigin = (originHeader) => {
-      const o = String(originHeader || '').trim().toLowerCase();
-      if (!o) return true;
-      return o === 'http://127.0.0.1:' + boundPort || o === 'http://localhost:' + boundPort;
-    };
-    const isAuthorized = (req) => {
-      const headerTok = String(req.headers['x-sidecar-token'] || '');
-      if (safeEqual(headerTok, SIDECAR_TOKEN)) return true;
-      const cookies = parseCookies(req.headers.cookie);
-      return safeEqual(cookies[COOKIE_NAME] || '', SIDECAR_TOKEN);
-    };
-
     const server = http.createServer(async (req, res) => {
       try {
-        if (!isAllowedHost(req.headers.host)) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'Forbidden host' }));
+        const addr = server.address();
+        const actualPort = typeof addr === 'object' && addr ? addr.port : boundPort;
+        const expectedHost = '127.0.0.1:' + actualPort;
+        const expectedOrigin = 'http://' + expectedHost;
+
+        const hostHeader = typeof req.headers.host === 'string'
+          ? req.headers.host.trim().toLowerCase()
+          : '';
+        if (!actualPort || hostHeader !== expectedHost) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: invalid Host header', code: 'FORBIDDEN_HOST' });
           return;
         }
-        const url = new URL(req.url || '/', 'http://127.0.0.1:' + boundPort);
+
+        if (req.headers.origin !== undefined) {
+          const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+          if (originHeader !== expectedOrigin) {
+            sendJson(res, 403, { ok: false, error: 'Forbidden: untrusted Origin', code: 'FORBIDDEN_ORIGIN' });
+            return;
+          }
+        }
+
+        const url = new URL(req.url || '/', expectedOrigin);
         const pathname = url.pathname;
         const method = (req.method || 'GET').toUpperCase();
-        const origin = String(req.headers.origin || '');
 
-        if (origin && !isAllowedOrigin(origin)) {
-          res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
-          return;
-        }
         if (method === 'OPTIONS') {
-          if (origin && isAllowedOrigin(origin)) {
-            res.setHeader('Access-Control-Allow-Origin', origin);
-            res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-            res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sidecar-Token');
-            res.setHeader('Vary', 'Origin');
-            res.writeHead(204);
-          } else {
-            res.writeHead(403);
-          }
-          res.end();
+          sendJson(res, 405, { ok: false, error: 'Method not allowed', code: 'METHOD_NOT_ALLOWED' });
           return;
-        }
-        if (origin && isAllowedOrigin(origin)) {
-          res.setHeader('Access-Control-Allow-Origin', origin);
-          res.setHeader('Vary', 'Origin');
         }
 
-        // Inject per-process token into /preload.js when serving locally
-        if (method === 'GET' && pathname === '/preload.js') {
-          const js = 'window.__ANTIGRAVITY_SIDECAR_CONFIG__={token:' + JSON.stringify(SIDECAR_TOKEN) + '};';
-          res.writeHead(200, {
-            'Content-Type': 'text/javascript; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'Set-Cookie': COOKIE_NAME + '=' + encodeURIComponent(SIDECAR_TOKEN) + '; HttpOnly; SameSite=Strict; Path=/',
-          });
-          res.end(js);
-          return;
+        if (pathname === '/api' || pathname.startsWith('/api/')) {
+          const token = extractRequestToken(req);
+          if (!isValidToken(token, SESSION_TOKEN)) {
+            sendJson(res, 401, { ok: false, error: 'Unauthorized', code: 'UNAUTHORIZED' });
+            return;
+          }
         }
 
         // Match pages (GET)
         if (method === 'GET' && this.pages.has(pathname)) {
           const out = await this.pages.get(pathname)(Object.fromEntries(url.searchParams));
-          const extraHeaders = pathname === '/'
-            ? { 'Set-Cookie': COOKIE_NAME + '=' + encodeURIComponent(SIDECAR_TOKEN) + '; HttpOnly; SameSite=Strict; Path=/' }
-            : {};
           if (out instanceof Response) {
-            const headers = { 'Content-Type': out.contentType, ...out.headers, ...extraHeaders };
+            const headers = { 'Content-Type': out.contentType, ...out.headers };
             const etag = headers.ETag || headers.etag;
             const inm = String(req.headers['if-none-match'] || '').trim();
             if (etag && inm && inm.split(',').map((s) => s.trim()).includes(etag)) {
@@ -145,22 +146,15 @@ export class SidecarApp {
             res.writeHead(out.status, headers);
             res.end(out.body);
           } else {
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...extraHeaders });
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end(String(out ?? ''));
           }
           return;
         }
 
-        // Match APIs — strictly require valid per-process token or HttpOnly SameSite=Strict cookie
+        // Match APIs (exact method only — never cross-method fallback)
         const apiKey = method + ' ' + pathname;
-        const handler = this.apis.get(apiKey) || this.apis.get('POST ' + pathname) || this.apis.get('GET ' + pathname);
-        if (handler || pathname.startsWith('/api/')) {
-          if (!isAuthorized(req)) {
-            res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-            res.end(JSON.stringify({ ok: false, error: 'Unauthorized: missing or invalid sidecar token', code: 'UNAUTHORIZED' }));
-            return;
-          }
-        }
+        const handler = this.apis.get(apiKey);
         if (handler) {
           let data = {};
           if (method === 'GET') {
@@ -174,13 +168,22 @@ export class SidecarApp {
             }
           }
           const result = await handler(data);
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-          res.end(JSON.stringify(result ?? null));
+          sendJson(res, 200, result ?? null);
           return;
         }
 
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Not found: ' + pathname }));
+        const allowed = this.allowedMethodsFor(pathname);
+        if (allowed.length > 0) {
+          sendJson(
+            res,
+            405,
+            { ok: false, error: 'Method not allowed: ' + method + ' ' + pathname, code: 'METHOD_NOT_ALLOWED' },
+            { Allow: allowed.join(', ') },
+          );
+          return;
+        }
+
+        sendJson(res, 404, { ok: false, error: 'Not found: ' + pathname, code: 'NOT_FOUND' });
       } catch (err) {
         const status = Number(err?.status) || 500;
         const payload = {

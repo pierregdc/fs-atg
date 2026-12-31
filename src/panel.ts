@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn, ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -17,7 +17,8 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   private attached: string[] = [];
   private sidecarProc?: ChildProcess;
   private sidecarUrl?: string;
-  private sidecarStarting?: Promise<string>;
+  private sidecarToken?: string;
+  private sidecarStarting?: Promise<{ url: string; token: string }>;
 
   constructor(
     private readonly client: FranceStudentClient,
@@ -37,10 +38,13 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       this.sidecarProc = undefined;
     }
     this.sidecarUrl = undefined;
+    this.sidecarToken = undefined;
   }
 
-  private async ensureSidecarUrl(): Promise<string> {
-    if (this.sidecarUrl && this.sidecarProc && !this.sidecarProc.killed) return this.sidecarUrl;
+  private async ensureSidecarUrl(): Promise<{ url: string; token: string }> {
+    if (this.sidecarUrl && this.sidecarToken && this.sidecarProc && !this.sidecarProc.killed) {
+      return { url: this.sidecarUrl, token: this.sidecarToken };
+    }
     if (this.sidecarStarting) return this.sidecarStarting;
 
     const hostScript = this.extensionPath ? path.join(this.extensionPath, 'sidecar_host.mjs') : '';
@@ -48,12 +52,13 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       throw new Error(`sidecar_host.mjs introuvable : ${hostScript}`);
     }
 
-    this.sidecarStarting = new Promise<string>((resolve, reject) => {
+    const token = randomBytes(32).toString('hex');
+    this.sidecarStarting = new Promise<{ url: string; token: string }>((resolve, reject) => {
       const nodeBin = process.platform === 'win32' ? 'node.exe' : 'node';
       const proc = spawn(nodeBin, [hostScript], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: { ...process.env },
+        env: { ...process.env, FSATG_PANEL_TOKEN: token },
       });
       this.sidecarProc = proc;
 
@@ -75,8 +80,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
           settled = true;
           clearTimeout(timer);
           this.sidecarUrl = m[1];
+          this.sidecarToken = token;
           this.sidecarStarting = undefined;
-          resolve(m[1]);
+          resolve({ url: m[1], token });
         }
       });
 
@@ -87,6 +93,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       proc.on('exit', (code) => {
         this.sidecarProc = undefined;
         this.sidecarUrl = undefined;
+        this.sidecarToken = undefined;
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -99,19 +106,21 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     return this.sidecarStarting;
   }
 
-  private renderIframeHtml(url: string): string {
+  private renderIframeHtml(url: string, token: string): string {
+    const frameOrigin = new URL(url).origin;
+    const iframeSrc = `${url}#token=${encodeURIComponent(token)}`;
     return `<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src http://127.0.0.1:*; style-src 'unsafe-inline';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src ${frameOrigin}; style-src 'unsafe-inline';" />
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1016; }
     iframe { border: none; width: 100%; height: 100%; display: block; }
   </style>
 </head>
 <body>
-  <iframe src="${url}" allow="clipboard-read; clipboard-write"></iframe>
+  <iframe src="${iframeSrc}" allow="clipboard-read; clipboard-write"></iframe>
 </body>
 </html>`;
   }
@@ -141,9 +150,9 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   private async mountModernPanel(view: vscode.WebviewView) {
     view.webview.html = this.renderStatusHtml('Chargement de France Student [ATG] v2.20.1…');
     try {
-      const url = await this.ensureSidecarUrl();
+      const { url, token } = await this.ensureSidecarUrl();
       if (this.view === view) {
-        view.webview.html = this.renderIframeHtml(url);
+        view.webview.html = this.renderIframeHtml(url, token);
       }
     } catch (err) {
       const msg = (err as Error)?.message || String(err);
