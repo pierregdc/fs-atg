@@ -110,8 +110,8 @@
       </div>
     </footer>
 
-    <div id="guide" class="modal" hidden>
-      <div class="modal-card guide-card" role="dialog" aria-labelledby="gd-title">
+    <dialog id="guide" class="modal" aria-labelledby="gd-title">
+      <div class="modal-card guide-card">
         <div class="gd-dots" id="gd-dots"></div>
         <h3 id="gd-title"></h3>
         <div id="gd-body"></div>
@@ -120,10 +120,10 @@
           <button id="gd-skip" class="btn">Passer</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <div id="auto-warn" class="modal" hidden>
-      <div class="modal-card" role="alertdialog" aria-labelledby="aw-title">
+    <dialog id="auto-warn" class="modal" role="alertdialog" aria-labelledby="aw-title">
+      <div class="modal-card">
         <h3 id="aw-title">Activer le mode automatique ?</h3>
         <p>L’agent peut naviguer et interagir avec les pages. Les actions identifiées comme sensibles demandent ta confirmation.</p>
         <p>Les champs mot de passe et carte bancaire restent interdits. Tu peux tout arrêter avec le bouton Arrêter.</p>
@@ -132,15 +132,15 @@
           <button id="aw-cancel" class="btn">Annuler</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
-    <aside id="history" class="drawer" hidden>
-      <div class="drawer-head"><strong>Historique</strong><button id="history-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <dialog id="history" class="drawer" aria-labelledby="history-title">
+      <div class="drawer-head"><strong id="history-title">Historique</strong><button id="history-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
       <div id="history-list"></div>
-    </aside>
+    </dialog>
 
-    <aside id="settings" class="drawer" hidden>
-      <div class="drawer-head"><strong>Réglages</strong><button id="settings-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
+    <dialog id="settings" class="drawer" aria-labelledby="settings-title">
+      <div class="drawer-head"><strong id="settings-title">Réglages</strong><button id="settings-close" class="icon" aria-label="Fermer"><svg class="ic"><use href="#i-close"/></svg></button></div>
       <div class="form">
         <label class="check"><input type="checkbox" id="s-readonly"> Lecture seule : l'agent ne peut faire aucune action
         </label>
@@ -173,7 +173,7 @@
         </div>
         <p id="s-msg" class="hint"></p>
       </div>
-    </aside>
+    </dialog>
   </div>
 
   <script type="module" src="sidepanel.js"></script>

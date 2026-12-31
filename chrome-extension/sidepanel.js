@@ -131,6 +131,38 @@ function setGreeting(name) {
   el.greeting.append("Salut", ...(f ? [" ", Object.assign(document.createElement("em"), { textContent: f })] : []));
 }
 
+// ---------- Dialogues natifs (focus et fermeture) ----------
+
+const dialogTriggers = new WeakMap();
+const boundDialogs = new WeakSet();
+
+function isVisibleTrigger(node) {
+  if (!(node instanceof HTMLElement) || !node.isConnected) return false;
+  if (node === document.body || node === document.documentElement) return false;
+  if (node.matches(":disabled") || node.closest("[hidden], [inert], dialog:not([open])")) return false;
+  return node.getClientRects().length > 0;
+}
+
+function openDialog(dialog, trigger = document.activeElement) {
+  if (!dialog) return;
+  if (!boundDialogs.has(dialog)) {
+    boundDialogs.add(dialog);
+    dialog.addEventListener("close", () => {
+      const target = dialogTriggers.get(dialog);
+      dialogTriggers.delete(dialog);
+      if (!document.querySelector("dialog[open]") && isVisibleTrigger(target)) target.focus();
+    });
+  }
+  dialogTriggers.set(dialog, trigger);
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(dialog, { restoreFocus = true } = {}) {
+  if (!dialog) return;
+  if (!restoreFocus) dialogTriggers.delete(dialog);
+  if (dialog.open) dialog.close();
+}
+
 // ---------- Guide de démarrage et aide ----------
 
 const GUIDE_STEPS = [
@@ -147,8 +179,8 @@ function renderGuide() {
   $("gd-dots").replaceChildren(...GUIDE_STEPS.map((_, i) => Object.assign(document.createElement("i"), { className: i <= guideStep ? "on" : "" })));
   $("gd-next").textContent = guideStep === GUIDE_STEPS.length - 1 ? "Terminer" : "Suivant";
 }
-function openGuide() { guideStep = 0; renderGuide(); $("guide").hidden = false; }
-function closeGuide() { $("guide").hidden = true; chrome.storage.local.set({ guideSeen: true }); }
+function openGuide(trigger = document.activeElement) { guideStep = 0; renderGuide(); openDialog($("guide"), trigger); }
+function closeGuide() { closeDialog($("guide")); chrome.storage.local.set({ guideSeen: true }); }
 async function maybeShowGuide() {
   const { guideSeen } = await chrome.storage.local.get({ guideSeen: false });
   if (!guideSeen) openGuide();
@@ -267,7 +299,11 @@ function openModelPop() {
   list_scroll_to_selected();
 }
 function list_scroll_to_selected() { $("model-list").querySelector(".sel")?.scrollIntoView({ block: "center" }); }
-function closeModelPop() { $("model-pop").hidden = true; $("model-btn").setAttribute("aria-expanded", "false"); }
+function closeModelPop({ restoreFocus = true } = {}) {
+  $("model-pop").hidden = true;
+  $("model-btn").setAttribute("aria-expanded", "false");
+  if (restoreFocus && isVisibleTrigger($("model-btn"))) $("model-btn").focus();
+}
 
 async function loadAgents() {
   let agents = await listAgents();
@@ -719,8 +755,8 @@ async function prepareSend(text, googleQuery) {
 
 // ---------- Historique ----------
 
-async function openHistory() {
-  $("history").hidden = false;
+async function openHistory(trigger = document.activeElement) {
+  openDialog($("history"), trigger);
   const box = $("history-list");
   box.textContent = "Chargement…";
   try {
@@ -743,7 +779,7 @@ async function openHistory() {
 }
 
 async function loadChat(id) {
-  $("history").hidden = true;
+  closeDialog($("history"));
   clearChat();
   try {
     const c = await getChat(id);
@@ -764,7 +800,7 @@ async function loadChat(id) {
 
 // ---------- Réglages (tiroir) ----------
 
-function openSettings() {
+function openSettings(trigger = document.activeElement) {
   const s = state.settings;
   $("s-readonly").checked = s.readonly;
   const rv = $("s-reviewer");
@@ -781,7 +817,7 @@ function openSettings() {
   }).catch(() => {});
   refreshAtgBadge();
   $("s-msg").textContent = "";
-  $("settings").hidden = false;
+  openDialog($("settings"), trigger);
 }
 
 async function saveSettingsForm() {
@@ -852,17 +888,32 @@ function renderMode() {
   document.querySelectorAll("#mode-bar [data-mode]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === state.settings.mode)));
 }
 
-function askAutoWarning() {
+function askAutoWarning(trigger = document.activeElement) {
   return new Promise((resolve) => {
     const box = $("auto-warn");
-    box.hidden = false;
-    $("aw-ok").onclick = () => { box.hidden = true; resolve(true); };
-    $("aw-cancel").onclick = () => { box.hidden = true; resolve(false); };
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      box.removeEventListener("cancel", onCancel);
+      box.removeEventListener("close", onClose);
+      $("aw-ok").onclick = null;
+      $("aw-cancel").onclick = null;
+      closeDialog(box);
+      resolve(ok);
+    };
+    const onCancel = (e) => { e.preventDefault(); finish(false); };
+    const onClose = () => finish(false);
+    box.addEventListener("cancel", onCancel);
+    box.addEventListener("close", onClose);
+    $("aw-ok").onclick = () => finish(true);
+    $("aw-cancel").onclick = () => finish(false);
+    openDialog(box, trigger);
   });
 }
 
-async function setMode(m) {
-  if (m === "auto" && !(await askAutoWarning())) return;
+async function setMode(m, trigger = document.activeElement) {
+  if (m === "auto" && !(await askAutoWarning(trigger))) return;
   await saveSettings({ mode: m });
   renderMode();
 }
@@ -940,7 +991,7 @@ async function init() {
   el.tPage.checked = el.tPage.checked && has;
   el.tAgent.checked = false; // le mode agent se réactive à la main à chaque ouverture
   if (state.settings.mode === "auto") await saveSettings({ mode: "semi" }); // l'auto n'est jamais restauré
-  document.querySelectorAll("#mode-bar [data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  document.querySelectorAll("#mode-bar [data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode, b)));
   renderMode();
   await connect();
 
@@ -955,8 +1006,8 @@ async function init() {
   el.input.addEventListener("input", autosize);
   $("model-btn").onclick = () => ($("model-pop").hidden ? openModelPop() : closeModelPop());
   $("model-q").addEventListener("input", (e) => renderModelList(e.target.value));
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("model-pop").hidden) closeModelPop(); });
-  document.addEventListener("pointerdown", (e) => { if (!$("model-pop").hidden && !e.target.closest("#model-pop, #model-btn")) closeModelPop(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("model-pop").hidden && !document.querySelector("dialog[open]")) { e.preventDefault(); closeModelPop(); } });
+  document.addEventListener("pointerdown", (e) => { if (!$("model-pop").hidden && !e.target.closest("#model-pop, #model-btn")) closeModelPop({ restoreFocus: false }); });
   el.model.onchange = () => {
     renderLogo();
     saveSettings({ agentId: Number(el.model.value) });
@@ -966,17 +1017,18 @@ async function init() {
   el.tPage.onchange = onTogglePage;
   el.tAgent.onchange = onToggleAgent;
   $("btn-new").onclick = () => { if (!state.busy) clearChat(); };
-  $("btn-history").onclick = openHistory;
-  $("history-close").onclick = () => ($("history").hidden = true);
-  $("btn-settings").onclick = openSettings;
+  $("btn-history").onclick = (e) => openHistory(e.currentTarget);
+  $("history-close").onclick = () => closeDialog($("history"));
+  $("btn-settings").onclick = (e) => openSettings(e.currentTarget);
   if ($("btn-atg-push")) $("btn-atg-push").onclick = () => void pushToAtgFromUi("page");
   if ($("s-atg-debug")) $("s-atg-debug").onclick = () => void pushToAtgFromUi("debug_page");
   refreshAtgBadge();
   setInterval(refreshAtgBadge, 6000);
-  $("settings-close").onclick = () => ($("settings").hidden = true);
+  $("settings-close").onclick = () => closeDialog($("settings"));
   $("s-save").onclick = saveSettingsForm;
   $("s-remove-block").onclick = removeBlock;
-  $("s-guide").onclick = () => { $("settings").hidden = true; openGuide(); };
+  $("s-guide").onclick = () => { closeDialog($("settings"), { restoreFocus: false }); openGuide($("btn-settings")); };
+  $("guide").addEventListener("cancel", (e) => { e.preventDefault(); closeGuide(); });
   $("gd-skip").onclick = closeGuide;
   $("gd-next").onclick = () => { if (guideStep >= GUIDE_STEPS.length - 1) closeGuide(); else { guideStep++; renderGuide(); } };
   $("btn-login").onclick = () => chrome.tabs.create({ url: WEB_ORIGIN });
