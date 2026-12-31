@@ -130,6 +130,7 @@ const MAX_FALLBACK_CONTEXTS = 3;
 const MAX_FALLBACK_CONTEXT_CHARS = 128 * 1024;
 const MAX_FALLBACK_FILE_CHARS = 48 * 1024;
 const MAX_COMPACT_DIFF_CHARS = 18 * 1024;
+const SESSION_STATUS_TTL_MS = 25_000;
 
 interface FallbackContextCache {
   files: Map<string, string>;
@@ -177,6 +178,8 @@ export class Orchestrator implements vscode.Disposable {
   private history: Job[];
   private heartbeat?: NodeJS.Timeout;
   private modelCache?: { ids: string[]; at: number };
+  private sessionStatusCache?: { chatId: string; usagePercent?: number; at: number };
+  private readonly sessionInFlight = new Map<string, Promise<{ chatId: string; usagePercent?: number }>>();
   private readonly changeJournal = new ChangeJournal();
   private readonly pendingReviews = new Map<string, FileBlock[]>();
   // Used only by the no-client-tool fallback and only after a direct chat
@@ -206,6 +209,16 @@ export class Orchestrator implements vscode.Disposable {
   private sessionKey(): string | undefined { return vscode.workspace.workspaceFolders?.[0]?.uri.toString(); }
   private sessions() { return this.ctx.workspaceState.get<Record<string, string>>('fsatg.directChats', {}); }
 
+  private invalidateSessionCache(chatId?: string) {
+    if (!chatId) {
+      this.sessionStatusCache = undefined;
+      this.sessionInFlight.clear();
+      return;
+    }
+    if (this.sessionStatusCache?.chatId === chatId) this.sessionStatusCache = undefined;
+    this.sessionInFlight.delete(chatId);
+  }
+
   private async prepareDirectChat(): Promise<{ key?: string; chatId?: string }> {
     if (!this.cfg().get<boolean>('reuseChat', true)) return {};
     const key = this.sessionKey();
@@ -218,10 +231,14 @@ export class Orchestrator implements vscode.Disposable {
       const threshold = this.cfg().get<number>('contextCompactPercent', 80);
       if (typeof context.usagePercent === 'number' && context.usagePercent >= threshold) {
         await this.client.compactChatContext(chatId);
+        this.invalidateSessionCache(chatId);
         this.log.write(`${ATG} contexte du chat compacté automatiquement (${context.usagePercent.toFixed(0)} %).`);
+      } else {
+        this.sessionStatusCache = { chatId, usagePercent: context.usagePercent, at: Date.now() };
       }
       return { key, chatId };
     } catch (e) {
+      this.invalidateSessionCache(chatId);
       if (e instanceof FsError && e.status === 404) {
         const next = this.sessions();
         delete next[key];
@@ -237,10 +254,14 @@ export class Orchestrator implements vscode.Disposable {
 
   private async rememberDirectChat(key: string | undefined, chatId: string | undefined) {
     if (!key || !chatId) return;
-    await this.ctx.workspaceState.update('fsatg.directChats', { ...this.sessions(), [key]: chatId });
+    const current = this.sessions();
+    const previousChatId = current[key];
+    await this.ctx.workspaceState.update('fsatg.directChats', { ...current, [key]: chatId });
+    if (previousChatId && previousChatId !== chatId) this.invalidateSessionCache(previousChatId);
+    this.invalidateSessionCache(chatId);
   }
 
-  async session(action: 'status' | 'compact' | 'new' = 'status') {
+  async session(action: 'status' | 'compact' | 'new' = 'status', force = false) {
     const key = this.sessionKey();
     const chatId = key ? this.sessions()[key] : undefined;
     if (action === 'new') {
@@ -248,13 +269,40 @@ export class Orchestrator implements vscode.Disposable {
         const next = this.sessions();
         delete next[key];
         await this.ctx.workspaceState.update('fsatg.directChats', next);
+        this.invalidateSessionCache(chatId);
       }
       return { chatId: undefined, usagePercent: undefined };
     }
     if (!chatId) return { chatId: undefined, usagePercent: undefined };
-    if (action === 'compact') await this.client.compactChatContext(chatId);
-    const context = await this.client.chatContext(chatId).catch((): { usagePercent?: number } => ({}));
-    return { chatId, usagePercent: context.usagePercent };
+    if (action === 'compact') {
+      this.invalidateSessionCache(chatId);
+      await this.client.compactChatContext(chatId);
+    } else if (!force) {
+      if (this.sessionStatusCache && this.sessionStatusCache.chatId === chatId && Date.now() - this.sessionStatusCache.at < SESSION_STATUS_TTL_MS) {
+        return { chatId, usagePercent: this.sessionStatusCache.usagePercent };
+      }
+      const inFlight = this.sessionInFlight.get(chatId);
+      if (inFlight) return inFlight;
+    }
+
+    const pending = this.client.chatContext(chatId).then(
+      context => {
+        if (this.sessionInFlight.get(chatId) === pending) {
+          this.sessionStatusCache = { chatId, usagePercent: context.usagePercent, at: Date.now() };
+        }
+        return { chatId, usagePercent: context.usagePercent };
+      },
+      () => {
+        if (this.sessionStatusCache?.chatId === chatId) this.sessionStatusCache = undefined;
+        return { chatId, usagePercent: undefined };
+      },
+    ).finally(() => {
+      if (this.sessionInFlight.get(chatId) === pending) {
+        this.sessionInFlight.delete(chatId);
+      }
+    });
+    this.sessionInFlight.set(chatId, pending);
+    return pending;
   }
 
   async models(): Promise<string[]> {
@@ -324,7 +372,8 @@ export class Orchestrator implements vscode.Disposable {
     } catch (error) {
       this.noteApiError('diagnostics', error);
     }
-    return this.diagnostics();
+    const session = await this.session('status', true).catch(() => ({ chatId: undefined, usagePercent: undefined }));
+    return this.diagnostics(session);
   }
 
   private noteApiError(scope: string, error: unknown) {

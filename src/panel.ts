@@ -14,6 +14,10 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   private view?: vscode.WebviewView;
   private pending?: NodeJS.Timeout;
   private autoQuotaTimer?: NodeJS.Timeout;
+  private sidecarMode = false;
+  private pushing = false;
+  private pushDirty = false;
+  private readonly disposables: vscode.Disposable[] = [];
   private attached: string[] = [];
   private sidecarProc?: ChildProcess;
   private sidecarUrl?: string;
@@ -25,13 +29,31 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
     private readonly orch: Orchestrator,
     private readonly extensionPath?: string,
   ) {
-    orch.onDidChange(() => this.push());
-    quota.onDidChange(() => this.push());
-    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('francestudent')) { orch.pump(); this.push(); } });
+    this.disposables.push(
+      orch.onDidChange(() => this.push()),
+      quota.onDidChange(() => this.push()),
+      vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('francestudent')) { orch.pump(); this.push(); } }),
+    );
+  }
+
+  private clearPending() {
+    if (this.pending) {
+      clearTimeout(this.pending);
+      this.pending = undefined;
+    }
+  }
+
+  private canPush(): boolean {
+    return Boolean(this.view && this.view.visible && !this.sidecarMode);
   }
 
   dispose() {
+    this.clearPending();
+    this.pushDirty = false;
+    this.view = undefined;
     if (this.autoQuotaTimer) { clearInterval(this.autoQuotaTimer); this.autoQuotaTimer = undefined; }
+    for (const d of this.disposables) d?.dispose?.();
+    this.disposables.length = 0;
     if (this.sidecarProc) {
       try { this.sidecarProc.kill(); } catch { /* ignore */ }
       this.sidecarProc = undefined;
@@ -154,6 +176,8 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
   }
 
   resolveWebviewView(view: vscode.WebviewView) {
+    this.clearPending();
+    this.pushDirty = false;
     this.view = view;
     view.webview.options = { enableScripts: true };
     view.webview.onDidReceiveMessage(m => {
@@ -163,34 +187,84 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       }
       return this.onMessage(m);
     });
+    view.onDidDispose(() => {
+      if (this.view === view) {
+        this.clearPending();
+        this.pushDirty = false;
+        this.view = undefined;
+      }
+      if (this.autoQuotaTimer) { clearInterval(this.autoQuotaTimer); this.autoQuotaTimer = undefined; }
+    });
     const hostScript = this.extensionPath ? path.join(this.extensionPath, 'sidecar_host.mjs') : '';
     if (hostScript && fs.existsSync(hostScript)) {
+      this.sidecarMode = true;
+      if (this.autoQuotaTimer) { clearInterval(this.autoQuotaTimer); this.autoQuotaTimer = undefined; }
       void this.mountModernPanel(view);
       return;
     }
+    this.sidecarMode = false;
+    view.onDidChangeVisibility(() => {
+      if (this.view !== view) return;
+      if (view.visible) {
+        this.push();
+      } else {
+        this.clearPending();
+      }
+    });
     view.webview.html = panelHtml(randomUUID().replace(/-/g, ''));
     if (!this.autoQuotaTimer) {
       this.autoQuotaTimer = setInterval(() => {
         if (this.view?.visible) this.quota.snapshot().catch(() => undefined);
       }, 25_000);
-      view.onDidDispose(() => {
-        if (this.autoQuotaTimer) { clearInterval(this.autoQuotaTimer); this.autoQuotaTimer = undefined; }
-      });
     }
   }
 
   private push() {
+    if (!this.canPush()) return;
+    if (this.pushing) {
+      this.pushDirty = true;
+      return;
+    }
     if (this.pending) return;
-    this.pending = setTimeout(async () => {
+    this.pending = setTimeout(() => {
       this.pending = undefined;
-      this.view?.webview.postMessage(await this.state());
+      void this.flushPush();
     }, 120);
+  }
+
+  private async flushPush() {
+    if (!this.canPush()) {
+      this.pushDirty = false;
+      return;
+    }
+    if (this.pushing) {
+      this.pushDirty = true;
+      return;
+    }
+    this.pushing = true;
+    try {
+      do {
+        this.pushDirty = false;
+        const view = this.view;
+        if (!view || !view.visible || this.sidecarMode) break;
+        const payload = await this.state();
+        if (this.view !== view || !view.visible || this.sidecarMode) break;
+        view.webview.postMessage(payload);
+      } while (this.pushDirty && this.canPush());
+    } catch {
+      /* ignore */
+    } finally {
+      this.pushing = false;
+    }
   }
 
   private async state() {
     const c = vscode.workspace.getConfiguration('francestudent');
     const cfg = routeConfig();
-    const routedModels = await this.orch.models().catch(() => []);
+    const [routedModels, session] = await Promise.all([
+      this.orch.models().catch(() => [] as string[]),
+      this.orch.session('status').catch(() => ({ chatId: undefined, usagePercent: undefined })),
+    ]);
     // Local routing defaults may be useful when the API is temporarily down,
     // but presenting them as live availability would be misleading.
     const modelsVerified = this.client.modelsVerified();
@@ -207,11 +281,10 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       const meta = this.client.getModelMeta(id);
       tierModels[classifyTier(id, cfg)].push({ ...meta, blocked });
     }
-    const session = await this.orch.session('status').catch(() => ({ chatId: undefined, usagePercent: undefined }));
     const diagnostics = await this.orch.diagnostics(session);
     return {
       type: 'state',
-      hasKey: await this.client.hasKey(),
+      hasKey: diagnostics.credential.configured,
       quota: this.quota.last ?? null,
       cutoff: c.get('cutoffPercent', 15),
       mode: c.get('mode', 'eco'),
@@ -319,7 +392,7 @@ export class PanelProvider implements vscode.WebviewViewProvider, vscode.Disposa
       case 'refreshDiagnostics': await this.orch.refreshDiagnostics(); this.push(); break;
       case 'refresh': await this.quota.snapshot(true).catch(e => vscode.window.showWarningMessage(String(e.message))); break;
       case 'session':
-        await this.orch.session(m.action === 'compact' || m.action === 'new' ? m.action : 'status');
+        await this.orch.session(m.action === 'compact' || m.action === 'new' ? m.action : 'status', true);
         this.push();
         break;
       case 'log': await vscode.commands.executeCommand('fsatg.openLog'); break;
