@@ -29,7 +29,7 @@ function isPrivateIp(ip) {
   return true;
 }
 
-async function validatePublicHttpUrl(rawUrl) {
+export async function validatePublicHttpUrl(rawUrl, { allowUnresolvedDns = false, allowLocalHosts = [] } = {}) {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || '').trim());
@@ -40,10 +40,19 @@ async function validatePublicHttpUrl(rawUrl) {
     throw new Error(`Protocole refusé (${parsed.protocol}) : seuls http:// et https:// sont autorisés.`);
   }
   const host = parsed.hostname.toLowerCase();
+  const normalizedHost = host.replace(/^\[|\]$/g, '');
+  const allowedLocalSet = new Set(
+    (Array.isArray(allowLocalHosts) ? allowLocalHosts : [])
+      .map((h) => String(h || '').trim().toLowerCase().replace(/^\[|\]$/g, ''))
+      .filter(Boolean),
+  );
+  if (normalizedHost && allowedLocalSet.has(normalizedHost)) {
+    return parsed;
+  }
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') {
     throw new Error(`Accès hôte local/interne bloqué (SSRF) : ${host}`);
   }
-  if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+  if (net.isIP(normalizedHost)) {
     if (isPrivateIp(host)) throw new Error(`Accès IP privée/locale bloqué (SSRF) : ${host}`);
     return parsed;
   }
@@ -51,6 +60,9 @@ async function validatePublicHttpUrl(rawUrl) {
   try {
     records = await lookup(host, { all: true });
   } catch (err) {
+    if (allowUnresolvedDns && (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN')) {
+      return parsed;
+    }
     throw new Error(`Impossible de résoudre l'hôte "${host}" : ${err.message}`);
   }
   if (!records?.length || records.some((r) => isPrivateIp(r.address))) {

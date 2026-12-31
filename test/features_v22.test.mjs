@@ -33,6 +33,9 @@ import {
   MCP_HUB_CATALOG,
   MCP_HUB_CATEGORIES,
   executeMcpHubAction,
+  queryHttpMcpServer,
+  queryStdioMcpServer,
+  validateStdioCommand,
 } from '../plugin/mcp_hub.mjs';
 import {
   executeArenaAction,
@@ -173,8 +176,8 @@ test('v2.3.0 : executeSystemAction overview retourne les métriques CPU/RAM/OS',
 });
 
 test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/SSE, IDE auto-detect)', async (t) => {
-  assert.ok(MCP_HUB_CATALOG.length >= 14 && MCP_HUB_CATALOG.length <= 22, `Attendu 14..22 connecteurs productivité, reçu ${MCP_HUB_CATALOG.length}`);
-  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 4);
+  assert.ok(MCP_HUB_CATALOG.length >= 25 && MCP_HUB_CATALOG.length <= 32, `Attendu 25..32 connecteurs productivité, reçu ${MCP_HUB_CATALOG.length}`);
+  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 5);
   const ids = MCP_HUB_CATALOG.map((c) => c.id);
   for (const mustHave of ['git', 'fetch', 'documents', 'sqlite', 'context7', 'sequential-thinking', 'github', 'postgres']) {
     assert.ok(ids.includes(mustHave), `Connecteur productivité manquant : ${mustHave}`);
@@ -187,21 +190,23 @@ test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/
   t.after(() => rm(dir, { recursive: true, force: true }));
   const configFilePath = join(dir, 'mcp_hub.json');
 
-  const code = await executeMcpHubAction({ action: 'list', category: 'code', configFilePath });
+  const hubOpts = { filePath: configFilePath };
+  const code = await executeMcpHubAction({ action: 'list', category: 'code' }, hubOpts);
   assert.equal(code.ok, true);
   assert.ok(code.count >= 4);
+  const baseEnabled = code.enabledCount;
 
-  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'github', configFilePath });
+  const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'github' }, hubOpts);
   assert.equal(en1.enabled, true);
-  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 7);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled + 1);
 
   // Ajout d'un serveur MCP Streamable HTTP personnalisé + garde-fous anti-SSRF et anti-shell
   await assert.rejects(
-    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Meta', url: 'http://169.254.169.254/latest', configFilePath }),
+    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Meta', url: 'http://169.254.169.254/latest' }, hubOpts),
     /privée|métadonnées/i
   );
   await assert.rejects(
-    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Shell', command: 'powershell.exe', configFilePath }),
+    () => executeMcpHubAction({ action: 'add_custom', name: 'Bad Shell', command: 'powershell.exe' }, hubOpts),
     /shell refusé/i
   );
   const httpCfg = await executeMcpHubAction({
@@ -210,12 +215,11 @@ test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/
     name: 'Remote HTTP MCP',
     transport: 'http',
     url: 'https://mcp.example.com/v1',
-    configFilePath,
-  });
+  }, hubOpts);
   assert.equal(httpCfg.ok, true);
   assert.equal(httpCfg.connector.bridgeType, 'http');
 
-  const exported = await executeMcpHubAction({ action: 'export_config', configFilePath });
+  const exported = await executeMcpHubAction({ action: 'export_config' }, hubOpts);
   // export_config n'exporte que les serveurs externes (non natifs) : context7, sequential-thinking, github, custom-remote
   assert.equal(exported.count, 4);
   assert.ok(exported.config.mcpServers.github);
@@ -223,18 +227,124 @@ test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/
   assert.ok(exported.config.mcpServers['sequential-thinking']);
   assert.equal(exported.config.mcpServers['custom-remote'].url, 'https://mcp.example.com/v1');
 
-  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'github', configFilePath });
+  const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'github' }, hubOpts);
   assert.equal(dis1.enabled, false);
-  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 7);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled + 1);
 
-  const rm1 = await executeMcpHubAction({ action: 'remove_custom', connectorId: 'custom-remote', configFilePath });
+  const rm1 = await executeMcpHubAction({ action: 'remove_custom', connectorId: 'custom-remote' }, hubOpts);
   assert.equal(rm1.ok, true);
   assert.equal(rm1.removed, true);
-  assert.equal((await executeMcpHubAction({ action: 'list', configFilePath })).enabledCount, 6);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled);
 
-  const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir, configFilePath });
+  const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir }, hubOpts);
   assert.equal(localScan.ok, true);
   assert.ok(localScan.sourcesScanned >= 7);
+});
+
+test('sécurité Hub MCP : permissionMode, liste blanche stdio, SSRF et ignorance de configFilePath', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'fs-atg-hub-sec-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const configFilePath = join(dir, 'mcp_hub.json');
+  const injectedConfigPath = join(dir, 'injected.json');
+
+  // 1. Mode plan : lecture seule autorisée, mutations et exécutions bloquées
+  for (const readAction of ['status', 'list', 'search', 'export_config']) {
+    const res = await executeMcpHubAction({ action: readAction }, { filePath: configFilePath, permissionMode: 'plan' });
+    assert.equal(res.ok, true, `Action lecture seule "${readAction}" doit rester autorisée en mode plan`);
+  }
+  for (const blocked of [
+    { action: 'configure', connectorId: 'test-http', transport: 'http', url: 'https://mcp.example.com/v1' },
+    { action: 'add_custom', name: 'Test HTTP', transport: 'http', url: 'https://mcp.example.com/v1' },
+    { action: 'remove_custom', connectorId: 'test-http' },
+    { action: 'enable', connectorId: 'github' },
+    { action: 'disable', connectorId: 'context7' },
+    { action: 'import_local', workspaceRoot: dir },
+    { action: 'ping', connectorId: 'context7' },
+    { action: 'tools', connectorId: 'context7' },
+    { action: 'call', connectorId: 'context7', toolName: 'resolve-library-id' },
+    { action: 'resources', connectorId: 'context7' },
+    { action: 'read_resource', connectorId: 'context7', uri: 'file:///test' },
+    { action: 'prompts', connectorId: 'context7' },
+  ]) {
+    await assert.rejects(
+      () => executeMcpHubAction(blocked, { filePath: configFilePath, permissionMode: 'plan' }),
+      /plan|Lecture seule/i,
+      `Action "${blocked.action}" doit être bloquée en mode plan`,
+    );
+  }
+
+  // 2. Mode acceptEdits : stdio nécessite full ou approved: true
+  await assert.rejects(
+    () => executeMcpHubAction({ action: 'ping', connectorId: 'context7' }, { filePath: configFilePath, permissionMode: 'acceptEdits' }),
+    /full|approbation/i,
+  );
+
+  // 3. params.configFilePath fourni par l'appelant est ignoré
+  await executeMcpHubAction(
+    { action: 'enable', connectorId: 'github', configFilePath: injectedConfigPath },
+    { filePath: configFilePath, permissionMode: 'acceptEdits' },
+  );
+  const { existsSync } = await import('node:fs');
+  assert.equal(existsSync(injectedConfigPath), false, 'params.configFilePath ne doit jamais être écrit');
+  assert.equal(existsSync(configFilePath), true);
+
+  // 4. Liste blanche des commandes stdio : rejette chemins arbitraires, shells, interpréteurs et flags d'évaluation
+  for (const bad of [
+    { command: process.execPath, args: ['-e', 'console.log(1)'] },
+    { command: '/bin/sh', args: ['-c', 'id'] },
+    { command: 'bash', args: ['-c', 'id'] },
+    { command: 'node', args: ['-e', 'process.exit(0)'] },
+    { command: 'python3', args: ['-c', 'print(1)'] },
+    { command: 'npx', args: ['-c', 'id'] },
+    { command: 'npx', args: ['-y', 'mcp-server', '-e', '1'] },
+    { command: 'npx', args: ['-y', 'mcp-server', '-p', '1'] },
+    { command: 'npx', args: ['-y', 'node', 'script.js'] },
+    { command: 'npx', args: ['-y', './local-script.js'] },
+    { command: 'uvx', args: ['--eval', '1', 'blender-mcp'] },
+  ]) {
+    assert.throws(() => validateStdioCommand(bad.command, bad.args), /refusée|non autorisée|interdit|invalide|requis/i);
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'bad-stdio', transport: 'stdio', command: bad.command, args: bad.args },
+        { filePath: configFilePath, permissionMode: 'full' },
+      ),
+      /refusée|non autorisée|interdit|invalide|requis/i,
+    );
+    await assert.rejects(
+      () => queryStdioMcpServer({ id: 'bad-stdio', command: bad.command, args: bad.args }),
+      /refusée|non autorisée|interdit|invalide|requis/i,
+    );
+  }
+
+  // Tous les connecteurs stdio du catalogue restent valides
+  for (const c of MCP_HUB_CATALOG.filter((item) => item.command)) {
+    assert.doesNotThrow(() => validateStdioCommand(c.command, c.args), `Catalogue invalide: ${c.id}`);
+  }
+
+  // 5. Protection SSRF sur les connecteurs HTTP/SSE (configure et queryHttpMcpServer)
+  for (const ssrfUrl of [
+    'http://127.0.0.1:8080/internal',
+    'http://localhost:3000/mcp',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5/mcp',
+    'http://192.168.1.10/mcp',
+    'http://[::1]:8080/mcp',
+    'file:///etc/passwd',
+  ]) {
+    await assert.rejects(
+      () => executeMcpHubAction(
+        { action: 'configure', connectorId: 'bad-http', transport: 'http', url: ssrfUrl },
+        { filePath: configFilePath, permissionMode: 'full' },
+      ),
+      /SSRF|Protocole refusé|bloqué/i,
+      `configure doit rejeter ${ssrfUrl}`,
+    );
+    await assert.rejects(
+      () => queryHttpMcpServer({ id: 'bad-http', url: ssrfUrl }),
+      /SSRF|Protocole refusé|bloqué/i,
+      `queryHttpMcpServer doit rejeter ${ssrfUrl}`,
+    );
+  }
 });
 
 test('v2.5.0 : Suite IA Classique (fs_data, fs_canvas, fs_vision, fs_arena, fs_doc, fs_voice, fs_schedule)', async (t) => {

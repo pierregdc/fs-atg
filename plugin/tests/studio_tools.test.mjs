@@ -1,5 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -296,50 +297,56 @@ test('Studio Suite régressions P0/P1/P2: process_runner, agentcad MCP, wasd tie
     toolName: 'wasd_project_info',
     toolArgs: { projectPath: join(WORK_DIR, 'does-not-exist-godot-dir') },
     workspaceRoot: WORK_DIR,
-    configFilePath: cfgPath,
-  });
+  }, { filePath: cfgPath });
   assert.equal(missingGodot.ok, false, 'fs_mcp_hub doit propager ok:false quand l’outil échoue');
 
-  // 8. Mode plan bloque les appels mutatifs sur un connecteur externe (stdio factice)
-  const mockServer = join(TMP_STATE_DIR, 'mock_mcp.mjs');
-  writeFileSync(mockServer, `
-    import readline from 'node:readline';
-    const rl = readline.createInterface({ input: process.stdin });
-    rl.on('line', (line) => {
-      if (!line.trim()) return;
-      const m = JSON.parse(line);
-      if (m.id === 1) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'mock', version: '1.0' } } }) + '\\n');
-      if (m.id === 2) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, reason: 'boom' }) }], isError: true } }) + '\\n');
+  // 8. Mode plan bloque les appels sur un connecteur externe et propage isError:true en ok:false
+  const mockServer = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const m = raw.trim() ? JSON.parse(raw) : {};
+      res.setHeader('Content-Type', 'application/json');
+      if (m.id === 1) {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'mock', version: '1.0' } } }));
+        return;
+      }
+      if (m.id === 2) {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: JSON.stringify({ ok: false, reason: 'boom' }) }], isError: true } }));
+        return;
+      }
+      res.end(JSON.stringify({ jsonrpc: '2.0', result: {} }));
     });
-  `, 'utf8');
-  await executeMcpHubAction({
-    action: 'add_custom',
-    name: 'mockext',
-    command: process.execPath,
-    args: [mockServer],
-    transport: 'stdio',
-    configFilePath: cfgPath,
   });
-  const extCfg = loadHubConfig(cfgPath);
-  const customId = extCfg.customConnectors.find((c) => c.name === 'mockext').id;
-  await assert.rejects(
-    () => executeMcpHubAction({
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  const { port } = mockServer.address();
+  try {
+    const trustedOpts = { filePath: cfgPath, allowLocalHttpHosts: ['127.0.0.1'] };
+    await executeMcpHubAction({
+      action: 'add_custom',
+      name: 'mockext',
+      url: `http://127.0.0.1:${port}/mcp`,
+      transport: 'http',
+    }, trustedOpts);
+    const extCfg = loadHubConfig(cfgPath);
+    const customId = extCfg.customConnectors.find((c) => c.name === 'mockext').id;
+    await assert.rejects(
+      () => executeMcpHubAction({
+        action: 'call',
+        connectorId: customId,
+        toolName: 'delete_everything',
+        toolArgs: {},
+      }, { ...trustedOpts, permissionMode: 'plan' }),
+      /plan/i,
+    );
+    const extFail = await executeMcpHubAction({
       action: 'call',
       connectorId: customId,
-      toolName: 'delete_everything',
+      toolName: 'get_fail',
       toolArgs: {},
-      permissionMode: 'plan',
-      configFilePath: cfgPath,
-    }),
-    /plan/i,
-  );
-  const extFail = await executeMcpHubAction({
-    action: 'call',
-    connectorId: customId,
-    toolName: 'get_fail',
-    toolArgs: {},
-    permissionMode: 'plan',
-    configFilePath: cfgPath,
-  });
-  assert.equal(extFail.ok, false, 'fs_mcp_hub doit propager isError:true d’un serveur stdio');
+    }, { ...trustedOpts, permissionMode: 'acceptEdits' });
+    assert.equal(extFail.ok, false, 'fs_mcp_hub doit propager isError:true d’un serveur MCP externe');
+  } finally {
+    await new Promise((resolve) => mockServer.close(resolve));
+  }
 });

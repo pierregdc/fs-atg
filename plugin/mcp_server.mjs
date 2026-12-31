@@ -2181,8 +2181,11 @@ server.registerTool('fs_mcp_hub', {
 }, async (params) => {
   const st = loadState();
   const ws = params.workspaceRoot || st.lastWorkspaceRoot || '';
-  const permissionMode = st.permissionMode === 'plan' ? 'plan' : 'acceptEdits';
-  return asCompactText(await executeMcpHubAction({ ...params, workspaceRoot: ws, permissionMode, mediaToolsEnabled: st.mediaToolsEnabled !== false }));
+  const res = await executeMcpHubAction(
+    { ...params, workspaceRoot: ws, mediaToolsEnabled: st.mediaToolsEnabled !== false },
+    { permissionMode: st.permissionMode || 'acceptEdits' },
+  );
+  return asCompactText(res);
 });
 
 const __mcpDir = dirname(fileURLToPath(import.meta.url));

@@ -3625,19 +3625,25 @@ app.api('/api/image-result', async (data) => {
 });
 
 app.api('/api/mcp-diagnostics', async (data) => {
-  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true });
+  state = loadState();
+  const permissionMode = state.permissionMode || 'acceptEdits';
+  const { connectors } = await executeMcpHubAction({ action: 'list', onlyEnabled: true }, { permissionMode });
   if (!data?.connectorId) {
     return { connectors: connectors.map(({ id, name }) => ({ id, name })) };
   }
   if (!connectors.some(({ id }) => id === data.connectorId)) {
     throw new ApiError(404, 'MCP_NOT_ENABLED', 'Ce connecteur MCP est indisponible ou désactivé.');
   }
-  return executeMcpHubAction({ action: 'ping', connectorId: data.connectorId });
+  return executeMcpHubAction({ action: 'ping', connectorId: data.connectorId }, { permissionMode });
 });
 
 app.api('/api/mcp-hub', async (data) => {
+  state = loadState();
   const ws = String(data?.workspaceRoot || state.lastWorkspaceRoot || '').trim();
-  return await executeMcpHubAction({ ...(data || {}), workspaceRoot: ws });
+  return await executeMcpHubAction(
+    { ...(data || {}), workspaceRoot: ws },
+    { permissionMode: state.permissionMode || 'acceptEdits' },
+  );
 });
 
 app.api('/api/mcp/consent', (data) => connectorConsent.manage(data));
@@ -4226,7 +4232,11 @@ app.api('/api/guided/install', async (data) => {
   }
   if (setupInstalls.has(id)) return setupInstalls.get(id);
   const pending = (async () => {
-    const result = await executeMcpHubAction({ action: 'set_decision', connectorId: id, decision: 'allow' });
+    state = loadState();
+    const result = await executeMcpHubAction(
+      { action: 'set_decision', connectorId: id, decision: 'allow' },
+      { permissionMode: state.permissionMode || 'acceptEdits' },
+    );
     setupItems.delete(id);
     return { ok: Boolean(result?.ok), message: result?.message || result?.error || result?.connectionStatus || 'Activé' };
   })();
@@ -4272,6 +4282,8 @@ app.api('/api/mcp/inspect', (data) => {
 });
 
 app.api('/api/mcp/decision', async (data) => {
+  state = loadState();
+  const permissionMode = state.permissionMode || 'acceptEdits';
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   const decision = String(data?.decision || 'allow').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
@@ -4282,8 +4294,8 @@ app.api('/api/mcp/decision', async (data) => {
     decision,
     apiKeys,
     verifyLive: Boolean(data?.verifyLive),
-  });
-  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false });
+  }, { permissionMode });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false }, { permissionMode });
   if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
   return { ...res, scan };
 });
@@ -4298,12 +4310,17 @@ app.api('/api/mcp/list', async (data) => {
 }, 'GET');
 
 app.api('/api/mcp/toggle', async (data) => {
+  state = loadState();
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
-  return await executeMcpHubAction({ action: data?.enabled ? 'enable' : 'disable', connectorId });
+  return await executeMcpHubAction(
+    { action: data?.enabled ? 'enable' : 'disable', connectorId },
+    { permissionMode: state.permissionMode || 'acceptEdits' },
+  );
 });
 
 app.api('/api/mcp/configure', async (data) => {
+  state = loadState();
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
   return await executeMcpHubAction({
@@ -4322,10 +4339,11 @@ app.api('/api/mcp/configure', async (data) => {
     allowPrivateNetwork: data?.allowPrivateNetwork,
     confirmShellCommand: data?.confirmShellCommand,
     enable: data?.enable !== false,
-  });
+  }, { permissionMode: state.permissionMode || 'acceptEdits' });
 });
 
 app.api('/api/mcp/add-custom', async (data) => {
+  state = loadState();
   return await executeMcpHubAction({
     action: 'add_custom',
     name: data?.name,
@@ -4341,13 +4359,17 @@ app.api('/api/mcp/add-custom', async (data) => {
     apiKeys: data?.apiKeys,
     allowPrivateNetwork: data?.allowPrivateNetwork,
     confirmShellCommand: data?.confirmShellCommand,
-  });
+  }, { permissionMode: state.permissionMode || 'acceptEdits' });
 });
 
 app.api('/api/mcp/remove-custom', async (data) => {
+  state = loadState();
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
-  return await executeMcpHubAction({ action: 'remove_custom', connectorId });
+  return await executeMcpHubAction(
+    { action: 'remove_custom', connectorId },
+    { permissionMode: state.permissionMode || 'acceptEdits' },
+  );
 });
 
 app.api('/api/compatibility', async () => {
@@ -4355,36 +4377,45 @@ app.api('/api/compatibility', async () => {
 }, 'GET');
 
 app.api('/api/mcp/test-connector', async (data) => {
+  state = loadState();
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant du connecteur manquant.');
   return await executeMcpHubAction({
     action: 'test',
     connectorId,
-    workspaceRoot: loadState().lastWorkspaceRoot || '',
-  });
+    workspaceRoot: state.lastWorkspaceRoot || '',
+  }, { permissionMode: state.permissionMode || 'acceptEdits' });
 });
 
 app.api('/api/mcp/verify-all', async (data) => {
+  state = loadState();
+  const permissionMode = state.permissionMode || 'acceptEdits';
   const res = await executeMcpHubAction({
     action: 'verify_all',
     selected: Array.isArray(data?.selected) ? data.selected : undefined,
-    workspaceRoot: loadState().lastWorkspaceRoot || '',
-  });
-  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false });
+    workspaceRoot: state.lastWorkspaceRoot || '',
+  }, { permissionMode });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: false }, { permissionMode });
   if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
   return { ...res, scan };
 });
 
 app.api('/api/mcp/launch-app', async (data) => {
+  state = loadState();
   const connectorId = String(data?.connectorId || '').trim().toLowerCase();
   if (!connectorId) throw new ApiError(400, 'MISSING_CONNECTOR', 'Identifiant de l’application manquant.');
-  return await executeMcpHubAction({ action: 'launch_app', connectorId });
+  return await executeMcpHubAction(
+    { action: 'launch_app', connectorId },
+    { permissionMode: state.permissionMode || 'acceptEdits' },
+  );
 });
 
 app.api('/api/mcp/install-runtime', async (data) => {
+  state = loadState();
+  const permissionMode = state.permissionMode || 'acceptEdits';
   const runtime = String(data?.runtime || 'uvx').trim().toLowerCase();
-  const res = await executeMcpHubAction({ action: 'install_runtime', runtime });
-  const scan = await executeMcpHubAction({ action: 'scan_pc', force: true });
+  const res = await executeMcpHubAction({ action: 'install_runtime', runtime }, { permissionMode });
+  const scan = await executeMcpHubAction({ action: 'scan_pc', force: true }, { permissionMode });
   if (scan?.ok) pcScanCacheSummary = buildPcScanSummary(scan);
   return { ...res, scan };
 });
