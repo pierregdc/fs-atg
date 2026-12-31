@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const source = dirname(fileURLToPath(import.meta.url));
-const protectedEntry = /^(?:node_modules$|\.git$|tests$|\.fsatg|\.env|mcp_config\.json(?:\.|$)|mcp_registry_snapshot\.json$)/i;
+const protectedEntry = /^(?:node_modules$|\.git$|tests$|mockups$|ui-offline-fixture$|\.fsatg|\.env|mcp_config\.json(?:\.|$)|mcp_registry_snapshot\.json$|patch-.*\.cjs$|.*\.before-.*$|GEMINI_GUIDE\.md$)/i;
 
 // Skills removed in v4.0.0 to eliminate prompt bloat & overlap with Antigravity built-ins/plugins.
 export const OBSOLETE_SKILLS = Object.freeze([
@@ -18,7 +18,11 @@ export const OBSOLETE_SKILLS = Object.freeze([
 ]);
 
 function assertPlain(path) {
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`Lien refusé : ${path}`);
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new Error(`Lien refusé : ${path}`);
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
 }
 
 function configuration(target) {
@@ -79,7 +83,7 @@ export function installFiles(destination, from = source) {
   for (const name of [
     'plugin.json', 'package.json', 'hooks.json', 'hooks/auto_delegate_hook.mjs',
     'mcp_server.mjs', 'tools_engine.mjs',
-    'fs_core.mjs', 'mcp_hub.mjs', 'deferred_work.mjs', 'agents_store.mjs',
+    'fs_core.mjs', 'computer_use.mjs', 'mcp_hub.mjs', 'studio_tools.mjs', 'process_runner.mjs', 'deferred_work.mjs', 'agents_store.mjs', 'agent_orchestrator.mjs', 'persistent_conversations.mjs', 'france_student_adapter.mjs', 'manual_missions.mjs', 'scripts/computer_worker.ps1',
     'sidecars/fs_atg_panel/main.mjs', 'sidecars/fs_atg_panel/index.html',
     'sidecars/fs_atg_panel/panel.css', 'sidecars/fs_atg_panel/panel-api.js',
     'sidecars/fs_atg_panel/setup.css', 'sidecars/fs_atg_panel/setup.js',
@@ -103,6 +107,7 @@ export function installFiles(destination, from = source) {
     for (const name of OBSOLETE_SKILLS) {
       const candidate = resolve(installedSkillRoot, name);
       if (candidate.startsWith(`${installedSkillRoot}${sep}`) && existsSync(candidate)) {
+        assertPlain(candidate);
         rmSync(candidate, { recursive: true, force: true });
       }
     }

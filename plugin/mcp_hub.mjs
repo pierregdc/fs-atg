@@ -28,6 +28,14 @@ import {
 import { executeGitAction } from './git_tools.mjs';
 import { executeWebFetch } from './web_fetch.mjs';
 import { executeDocRead } from './doc_tools.mjs';
+import { assertSafeProcessArgs, resolveCmdExecution } from './process_runner.mjs';
+import {
+  STUDIO_IDS,
+  STUDIO_NATIVE_TOOLS,
+  STUDIO_REGISTRY,
+  executeStudioTool,
+  getStudioToolStatus,
+} from './studio_tools.mjs';
 import {
   clearPcScanCache,
   detectAntigravityPlugins,
@@ -147,6 +155,7 @@ export const MCP_HUB_CATEGORIES = Object.freeze({
   web: 'Web & Recherche',
   data: 'Données & Bases',
   notes: 'Notes & Organisation',
+  studio: 'Studio & Création',
 });
 
 export const DEFAULT_ENABLED_MCPS = Object.freeze([
@@ -156,6 +165,7 @@ export const DEFAULT_ENABLED_MCPS = Object.freeze([
   'sqlite',
   'context7',
   'sequential-thinking',
+  ...STUDIO_IDS,
 ]);
 
 /**
@@ -364,6 +374,22 @@ export const MCP_HUB_CATALOG = Object.freeze([
     repo: 'https://linear.app/docs/mcp',
     envKeys: ['LINEAR_API_KEY'],
   },
+
+  // --- Studio & Création (11 connecteurs natifs zero-bloat) ---
+  ...STUDIO_IDS.map((id) => {
+    const s = STUDIO_REGISTRY[id];
+    return {
+      id: s.id,
+      name: s.name,
+      category: 'studio',
+      description: `${s.role} (natif FS-ATG).`,
+      command: '',
+      args: [],
+      bridgeType: 'native',
+      repo: s.repo,
+      envKeys: [],
+    };
+  }),
 ]);
 
 const CATALOG_IDS = new Set(MCP_HUB_CATALOG.map((c) => c.id));
@@ -451,6 +477,7 @@ const NATIVE_TOOLS = Object.freeze({
       inputSchema: { type: 'object', required: ['dbPath', 'sql'], properties: { dbPath: { type: 'string' }, sql: { type: 'string' }, workspaceRoot: { type: 'string' } } },
     },
   ],
+  ...STUDIO_NATIVE_TOOLS,
 });
 
 function resolveDbPath(dbPath, workspaceRoot = '') {
@@ -492,11 +519,14 @@ async function runNativeSqliteTool(toolName, args = {}, workspaceRoot = '') {
   }
 }
 
-async function queryNativeConnector(connector, { method = 'tools/list', params = {}, workspaceRoot = '' } = {}) {
+async function queryNativeConnector(connector, { method = 'tools/list', params = {}, workspaceRoot = '', permissionMode = 'acceptEdits', mediaToolsEnabled = true } = {}) {
   const id = connector.id;
   if (method === 'ping') {
     if (id === 'sqlite') {
       await import('node:sqlite');
+    } else if (STUDIO_IDS.includes(id)) {
+      const st = await getStudioToolStatus(id, workspaceRoot);
+      return { ok: true, native: true, installed: st.installed, usableNow: st.usableNow, binPath: st.binPath || null };
     }
     return { ok: true, native: true };
   }
@@ -527,10 +557,12 @@ async function queryNativeConnector(connector, { method = 'tools/list', params =
       data = await executeDocRead({ ...args, workspaceRoot: ws });
     } else if (id === 'sqlite') {
       data = await runNativeSqliteTool(toolName, args, ws);
+    } else if (STUDIO_IDS.includes(id)) {
+      data = await executeStudioTool(id, toolName, args, { workspaceRoot: ws, permissionMode, mediaToolsEnabled });
     } else {
       throw new Error(`Connecteur natif non géré : ${id}`);
     }
-    return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };
+    return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   }
   throw new Error(`Méthode MCP non supportée sur le connecteur natif ${id} : ${method}`);
 }
@@ -562,10 +594,11 @@ export function loadHubConfig(filePath = MCP_HUB_CONFIG_PATH) {
     ? [...new Set(rawEnabled.filter((id) => allowedIds.has(id)))]
     : [...DEFAULT_ENABLED_MCPS];
 
-  // If upgrading from a legacy v3 config whose enabled list became empty or missed core native tools, seed defaults gently.
-  const effectiveEnabled = (parsed && parsed.v4Migrated)
-    ? filteredEnabled
-    : [...new Set([...filteredEnabled, ...DEFAULT_ENABLED_MCPS.filter((id) => id === 'git' || id === 'fetch' || id === 'documents' || id === 'sqlite')])];
+  // If upgrading from a legacy v3 config or pre-Studio config, seed native core + Studio tools gently.
+  const seedBase = (parsed && parsed.v4Migrated) ? filteredEnabled : [...filteredEnabled, 'git', 'fetch', 'documents', 'sqlite'];
+  const effectiveEnabled = (parsed && parsed.studioSuiteMigrated)
+    ? [...new Set(seedBase)]
+    : [...new Set([...seedBase, ...STUDIO_IDS])];
 
   const mergedDecisions = { ...vaultDecisions, ...((parsed?.scanDecisions && typeof parsed.scanDecisions === 'object') ? parsed.scanDecisions : {}) };
   const cleanDecisions = {};
@@ -580,6 +613,7 @@ export function loadHubConfig(filePath = MCP_HUB_CONFIG_PATH) {
 
   return {
     v4Migrated: true,
+    studioSuiteMigrated: true,
     enabled: effectiveEnabled,
     overrides: cleanOverrides,
     customConnectors,
@@ -596,6 +630,7 @@ export function saveHubConfig(config, filePath = MCP_HUB_CONFIG_PATH) {
   }
   const clean = {
     v4Migrated: true,
+    studioSuiteMigrated: true,
     enabled: [...new Set((config?.enabled || []).map((s) => String(s).trim().toLowerCase()).filter((id) => id && allowedIds.has(id)))],
     overrides: cleanOverrides,
     customConnectors,
@@ -859,16 +894,13 @@ export async function queryHttpMcpServer(connector, { method = 'tools/list', par
  */
 export async function queryStdioMcpServer(connector, { method = 'tools/list', params = {}, timeoutMs = 15_000, workspaceRoot = '' } = {}) {
   const validated = validateStdioCommand(connector.command, connector.args || []);
-  const isWinBatch = process.platform === 'win32' && validated.command === 'npx';
   const validWs = workspaceRoot && existsSync(workspaceRoot) ? workspaceRoot : '';
   const rawArgs = validated.args.map((a) => (
     connector.id === 'filesystem' && a === '.' && validWs ? validWs : a
   ));
-  const quoteWin = (s) => (/[\s"&|<>^()]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
-  const cmd = isWinBatch ? (process.env.ComSpec || 'cmd.exe') : validated.command;
-  const spawnArgs = isWinBatch
-    ? ['/d', '/s', '/c', [validated.command, ...rawArgs].map(quoteWin).join(' ')]
-    : rawArgs;
+  const execution = resolveCmdExecution(validated.command, assertSafeProcessArgs(rawArgs));
+  const cmd = execution.command;
+  const spawnArgs = execution.args;
 
   const secretEnv = await resolveConnectorSecrets(connector);
   const missing = (connector.envKeys || []).filter((k) => !secretEnv[k] && !process.env[k]);
@@ -884,6 +916,7 @@ export async function queryStdioMcpServer(connector, { method = 'tools/list', pa
         env: { ...safeChildEnv(), ...secretEnv },
         ...(validWs ? { cwd: validWs } : {}),
         windowsHide: true,
+        windowsVerbatimArguments: Boolean(execution.verbatimArgs),
       });
     } catch (err) {
       reject(err);
@@ -1048,11 +1081,28 @@ export async function executeMcpHubAction(
 
   const connectors = allHubConnectors(effectivePath);
 
+  if (action === 'launch_app' || action === 'install_runtime') {
+    return {
+      ok: false,
+      deprecated: true,
+      action,
+      message: 'Cette action héritée v3 n’est plus requise en v4 : active ou teste directement le connecteur dans le Hub MCP.',
+    };
+  }
+
   if (action === 'status') {
-    const enabledCount = connectors.filter((c) => c.enabled).length;
-    const nativeCount = connectors.filter((c) => c.enabled && c.nativeBridge).length;
-    const remoteEnabledCount = connectors.filter((c) => c.enabled && c.url && /^https?:\/\//i.test(c.url)).length;
-    return { ok: true, action: 'status', totalCatalog: connectors.length, enabledCount, nativeCount, remoteEnabledCount };
+    const schemaCache = loadSchemaCache();
+    const enabledList = connectors.filter((c) => c.enabled);
+    const enabledCount = enabledList.length;
+    const nativeCount = enabledList.filter((c) => c.nativeBridge).length;
+    const remoteEnabledCount = enabledList.filter((c) => c.url && /^https?:\/\//i.test(c.url)).length;
+    const readyToolsCount = enabledList.reduce((acc, c) => {
+      const tools = Array.isArray(schemaCache?.[c.id]?.tools)
+        ? schemaCache[c.id].tools
+        : (Array.isArray(NATIVE_TOOLS[c.id]) ? NATIVE_TOOLS[c.id] : []);
+      return acc + tools.length;
+    }, 0);
+    return { ok: true, action: 'status', totalCatalog: connectors.length, enabledCount, nativeCount, remoteEnabledCount, readyToolsCount };
   }
 
   if (action === 'compatibility') {
@@ -1244,14 +1294,30 @@ export async function executeMcpHubAction(
       command: validatedStdio ? validatedStdio.command : '',
       args: validatedStdio ? validatedStdio.args : [],
       url,
-      headers: (params.headers && typeof params.headers === 'object') ? params.headers : null,
+      headers: (params.headers && typeof params.headers === 'object' && !Array.isArray(params.headers)) ? params.headers : null,
       bridgeType: transport,
-      envKeys: Array.isArray(params.envKeys) ? params.envKeys.map(String).filter(Boolean) : [],
+      allowPrivateNetwork: Boolean(params.allowPrivateNetwork),
+      envKeys: Array.isArray(params.envKeys) ? params.envKeys.map((k) => String(k).trim()).filter(Boolean) : [],
     };
     cfg.customConnectors = cfg.customConnectors.filter((c) => c.id !== id);
     cfg.customConnectors.push(entry);
+    const secrets = params.apiKeys || params.env || null;
+    if (secrets && typeof secrets === 'object' && !Array.isArray(secrets)) {
+      const ov = { ...(cfg.overrides?.[id] || {}) };
+      ov.env = { ...(ov.env || {}) };
+      for (const [k, v] of Object.entries(secrets)) {
+        const cleanKey = String(k || '').trim();
+        const cleanVal = String(v ?? '').trim();
+        if (!cleanKey || !cleanVal) continue;
+        await writeCredential(cleanVal, `${CREDENTIAL_TARGET}.MCP.${id}.${cleanKey}`).catch(() => {});
+        ov.env[cleanKey] = 'stored-in-keychain';
+        if (!entry.envKeys.includes(cleanKey)) entry.envKeys.push(cleanKey);
+      }
+      cfg.overrides[id] = ov;
+    }
     if (!cfg.enabled.includes(id)) cfg.enabled.push(id);
     saveHubConfig(cfg, effectivePath);
+    clearPcScanCache();
     return { ok: true, action: 'add_custom', connector: entry };
   }
 
@@ -1294,6 +1360,7 @@ export async function executeMcpHubAction(
     if (!id) throw new Error('Paramètre "connectorId" requis.');
     const cfg = loadHubConfig(effectivePath);
     const existingConnector = connectors.find((c) => c.id === id);
+    const customIdx = cfg.customConnectors.findIndex((c) => c.id === id);
     const transport = ['stdio', 'http', 'sse'].includes(params.transport) ? params.transport : (params.url ? 'http' : 'stdio');
     const allowLocalHosts = resolveAllowedLocalHttpHosts(allowLocalHttpHosts);
 
@@ -1303,6 +1370,10 @@ export async function executeMcpHubAction(
       throw new Error(`Connecteur "${id}" inconnu : fournis "url" valide pour un transport ${transport}.`);
     }
 
+    const parsedArgs = Array.isArray(params.args)
+      ? params.args.map(String)
+      : (typeof params.args === 'string' && params.args.trim() ? params.args.trim().split(/\s+/) : null);
+
     let validatedStdio = null;
     const touchesStdio = transport === 'stdio' && (
       !existingConnector
@@ -1311,14 +1382,12 @@ export async function executeMcpHubAction(
     );
     if (touchesStdio) {
       const candidateCommand = params.command !== undefined ? params.command : existingConnector?.command;
-      const candidateArgs = Array.isArray(params.args)
-        ? params.args.map(String)
-        : (existingConnector?.args || []);
+      const candidateArgs = parsedArgs !== null ? parsedArgs : (existingConnector?.args || []);
       validatedStdio = validateStdioCommand(candidateCommand, candidateArgs);
     } else if (params.command !== undefined && String(params.command).trim() !== '') {
       validatedStdio = validateStdioCommand(
         params.command,
-        Array.isArray(params.args) ? params.args.map(String) : (existingConnector?.args || []),
+        parsedArgs !== null ? parsedArgs : (existingConnector?.args || []),
       );
     }
 
@@ -1332,17 +1401,30 @@ export async function executeMcpHubAction(
         command: validatedStdio ? validatedStdio.command : '',
         args: validatedStdio ? validatedStdio.args : [],
         url: params.url ? String(params.url).trim() : null,
-        headers: params.headers && typeof params.headers === 'object' ? params.headers : null,
+        headers: (params.headers && typeof params.headers === 'object' && !Array.isArray(params.headers)) ? params.headers : null,
         bridgeType: transport,
-        envKeys: [],
+        envKeys: Array.isArray(params.envKeys) ? params.envKeys.map((k) => String(k).trim()).filter(Boolean) : [],
       });
+    } else if (customIdx >= 0) {
+      const cur = { ...cfg.customConnectors[customIdx] };
+      if (typeof params.name === 'string' && params.name.trim()) cur.name = params.name.trim().slice(0, 80);
+      if (params.category && MCP_HUB_CATEGORIES[params.category]) cur.category = params.category;
+      if (typeof params.description === 'string') cur.description = params.description.trim().slice(0, 180);
+      if (validatedStdio && params.command !== undefined) cur.command = validatedStdio.command;
+      if (validatedStdio && params.args !== undefined) cur.args = validatedStdio.args;
+      if (params.url !== undefined) cur.url = String(params.url || '').trim() || null;
+      if (params.headers && typeof params.headers === 'object' && !Array.isArray(params.headers)) cur.headers = params.headers;
+      if (Array.isArray(params.envKeys)) cur.envKeys = params.envKeys.map((k) => String(k).trim()).filter(Boolean);
+      if (cur.url) cur.bridgeType = params.transport === 'sse' ? 'sse' : 'http';
+      else if (cur.command) cur.bridgeType = 'stdio';
+      cfg.customConnectors[customIdx] = cur;
     }
     const ov = { ...(cfg.overrides?.[id] || {}) };
     if (validatedStdio && params.command !== undefined) ov.command = validatedStdio.command;
-    if (validatedStdio && Array.isArray(params.args)) ov.args = validatedStdio.args;
+    if (validatedStdio && parsedArgs !== null) ov.args = validatedStdio.args;
     if (params.url !== undefined) ov.url = String(params.url).trim() || null;
     if (params.transport !== undefined) ov.transport = transport;
-    if (params.headers && typeof params.headers === 'object') ov.headers = params.headers;
+    if (params.headers && typeof params.headers === 'object' && !Array.isArray(params.headers)) ov.headers = params.headers;
     const secrets = params.apiKeys || params.env || null;
     if (secrets && typeof secrets === 'object') {
       ov.env = { ...(ov.env || {}) };
@@ -1610,16 +1692,30 @@ export async function executeMcpHubAction(
     }
 
     if (action === 'tools') {
+      const enrichTools = (list) => (Array.isArray(list) ? list : []).map((t) => {
+        const req = Array.isArray(t?.inputSchema?.required) ? t.inputSchema.required : [];
+        const props = t?.inputSchema?.properties && typeof t.inputSchema.properties === 'object'
+          ? Object.keys(t.inputSchema.properties)
+          : [];
+        return {
+          ...t,
+          requiredParams: req,
+          paramNames: props,
+        };
+      });
       const cache = loadSchemaCache();
       const cached = cache[id];
       if (!conn.nativeBridge && !params.forceRefresh && cached && (Date.now() - Number(cached.at || 0) < CACHE_TTL_MS)) {
-        return { ok: true, connectorId: id, cached: true, tools: cached.tools || [] };
+        const enriched = enrichTools(cached.tools || []);
+        return { ok: true, connectorId: id, name: conn.name, transport: conn.transport, cached: true, count: enriched.length, tools: enriched };
       }
+      const t0 = Date.now();
       const res = await queryMcpServer(conn, { ...queryOpts, method: 'tools/list', params: {} });
-      const tools = res?.tools || [];
-      cache[id] = { at: Date.now(), tools };
+      const rawTools = res?.tools || [];
+      cache[id] = { at: Date.now(), tools: rawTools };
       saveSchemaCache(cache);
-      return { ok: true, connectorId: id, cached: false, tools };
+      const enriched = enrichTools(rawTools);
+      return { ok: true, connectorId: id, name: conn.name, transport: conn.transport, cached: false, latencyMs: Date.now() - t0, count: enriched.length, tools: enriched };
     }
 
     if (action === 'resources') {
@@ -1641,13 +1737,26 @@ export async function executeMcpHubAction(
 
     const toolName = String(params.toolName || '').trim();
     if (!toolName) throw new Error('Paramètre "toolName" requis pour call.');
+    const isExternalConnector = conn.transport !== 'native' && conn.bridgeType !== 'native';
+    const READ_ONLY_EXTERNAL_TOOL_RE = /^(?:get|list|read|search|query|find|fetch|show|status|ping|inspect|snapshot|view|describe|check|docs|resolve|diff|log|branch|stash|tables|schema|info|capabilities|help|outline|validate)/i;
+    if (effectivePermissionMode === 'plan' && isExternalConnector && !READ_ONLY_EXTERNAL_TOOL_RE.test(toolName)) {
+      throw new Error(`Appel externe "${id}.${toolName}" bloqué en mode "plan" (lecture seule).`);
+    }
     const res = await queryMcpServer(conn, {
       ...queryOpts,
       method: 'tools/call',
       params: { name: toolName, arguments: params.toolArgs || {} },
       workspaceRoot: params.workspaceRoot || '',
+      permissionMode: effectivePermissionMode,
+      mediaToolsEnabled: params.mediaToolsEnabled !== false,
     });
-    return { ok: true, connectorId: id, toolName, result: res };
+    let parsedPayload = null;
+    const firstText = res?.content?.[0]?.text;
+    if (typeof firstText === 'string' && firstText.trim().startsWith('{')) {
+      try { parsedPayload = JSON.parse(firstText); } catch { /* non-JSON text */ }
+    }
+    const failed = Boolean(res?.isError) || (parsedPayload && parsedPayload.ok === false);
+    return { ok: !failed, connectorId: id, toolName, result: res };
   }
 
   throw new Error(`Action fs_mcp_hub inconnue : "${action}".`);

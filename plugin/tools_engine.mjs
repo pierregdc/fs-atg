@@ -233,13 +233,11 @@ export function toolsForPermissionMode(permissionMode = 'acceptEdits', execution
     const allowWrite = capabilities.writeFiles === true && !READ_ONLY_EXECUTION_MODES.has(executionMode) && permissionMode !== 'plan';
     const allowShell = capabilities.runCommands === true && !READ_ONLY_EXECUTION_MODES.has(executionMode) && permissionMode !== 'plan';
     if (allowWrite) {
-      for (const t of EDIT_TOOLS) out.add(t);
+      out.add('edit_file');
+      out.add('write_file');
     }
     if (allowShell) {
-      for (const t of FULL_TOOLS) {
-        if (t === 'edit_file' || t === 'write_file') continue;
-        out.add(t);
-      }
+      out.add('run_command');
     }
     return [...out];
   }
@@ -851,12 +849,12 @@ function matchGlobSimple(relPath, pattern) {
 }
 
 /** Creates an isolated, permission-enforced workspace tool runner for one delegation job. */
-export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', capabilities = null, jobId = null, onMutation, onCommand, onChecklist }) {
+export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acceptEdits', executionMode = 'generate', capabilities = null, jobId = null, signal = null, onMutation, onCommand, onChecklist }) {
   const freshness = new FreshnessTracker();
   const mutations = new Map();
   const commandsRun = [];
   const todoItems = [];
-  const allowedTools = new Set(toolsForPermissionMode(permissionMode, 'generate', capabilities));
+  const allowedTools = new Set(toolsForPermissionMode(permissionMode, executionMode, capabilities));
 
   async function runMatchingPostHooks(toolName, relPath) {
     if (permissionMode !== 'full') return '';
@@ -881,10 +879,10 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
         let code = 0;
         let text = '';
         try {
-          const { stdout, stderr } = await execFileAsync(target, args, { cwd: policy.cwd, shell: false, windowsHide: true, timeout, maxBuffer: 512 * 1024, env: safeChildEnv() });
+          const { stdout, stderr } = await execFileAsync(target, args, { cwd: policy.cwd, shell: false, windowsHide: true, timeout, maxBuffer: 512 * 1024, env: safeChildEnv(), ...(signal ? { signal } : {}) });
           text = [stdout, stderr].filter(Boolean).join('\n');
         } catch (err) {
-          code = Number.isInteger(err?.code) ? err.code : 1;
+          code = err?.name === 'AbortError' || signal?.aborted ? 130 : (Number.isInteger(err?.code) ? err.code : 1);
           text = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n');
         }
         reports.push(`[PostToolUse hook exit=${code}] ${expanded}\n${clipText(redactSecrets(text.trim() || '(ok)'), 2000)}`);
@@ -1161,11 +1159,13 @@ export function createWorkspaceToolRunner({ workspaceRoot, permissionMode = 'acc
         timeout,
         maxBuffer: 2 * 1024 * 1024,
         env: safeChildEnv(),
+        ...(signal ? { signal } : {}),
       });
       combined = [stdout, stderr].filter(Boolean).join('\n');
     } catch (err) {
-      exitCode = Number.isInteger(err?.code) ? err.code : (err?.killed ? 124 : 1);
-      combined = [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n');
+      const aborted = err?.name === 'AbortError' || Boolean(signal?.aborted);
+      exitCode = aborted ? 130 : (Number.isInteger(err?.code) ? err.code : (err?.killed ? 124 : 1));
+      combined = aborted ? 'Commande annulée.' : [err?.stdout, err?.stderr, err?.message].filter(Boolean).join('\n');
     }
     const durationMs = Date.now() - t0;
     const digested = redactSecrets(digestCommandOutput(combined, 12_000));

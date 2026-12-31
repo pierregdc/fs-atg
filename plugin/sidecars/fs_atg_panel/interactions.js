@@ -1,21 +1,71 @@
 (()=>{
   const input=$('quickAskInput'),more=$('moreAsk'),send=$('quickAskSendBtn');
-  const duration=()=>document.body.dataset.motion==='lively'?330:190;
+  const duration=()=>document.body.dataset.motion==='lively'?320:200;
   const animations=new Set();
-  function play(el,frames,ms=duration()){
-    if(!el||motionDisabled()||document.hidden)return;
-    const animation=el.animate(frames,{duration:ms,easing:'cubic-bezier(.2,.8,.25,1)'});
+  const SPOTLIGHT_SEL='.hero,#quickAskCard,.ag-brief,.ag-conv-box,.mcp-v4-status';
+  let activeSpot=null,spotRaf=0,spotX=0,spotY=0;
+  function clearSpotlight(){
+    if(activeSpot){activeSpot.style.removeProperty('--mx');activeSpot.style.removeProperty('--my');activeSpot=null;}
+  }
+  const isMotionOff=()=>motionDisabled()||document.documentElement.hasAttribute('data-fsp-eco');
+  function play(el,frames,ms=duration(),easing='cubic-bezier(.22,1,.36,1)'){
+    if(!el||isMotionOff()||document.hidden||typeof el.animate!=='function')return;
+    const animation=el.animate(frames,{duration:ms,easing});
     animations.add(animation);
     animation.finished.catch(()=>{}).finally(()=>animations.delete(animation));
     return animation;
   }
-  function stopMotion(){if(motionDisabled())for(const a of animations)a.cancel()}
+  function stopMotion(){
+    if(isMotionOff()){
+      for(const a of animations)a.cancel();
+      clearSpotlight();
+    }
+  }
+  // Progressive MDN View Transitions helper (synchronous fallback when unavailable or eco/reduced-motion)
+  window.fsTransition=fn=>{
+    if(isMotionOff()||document.hidden||typeof document.startViewTransition!=='function'){fn();return;}
+    try{document.startViewTransition(fn);}catch{fn();}
+  };
   systemMotion.addEventListener('change',stopMotion);
   new MutationObserver(stopMotion).observe(document.body,{attributes:true,attributeFilter:['data-motion']});
+  new MutationObserver(stopMotion).observe(document.documentElement,{attributes:true,attributeFilter:['data-fsp-eco']});
+  // Subtle rAF-throttled specular pointer spotlight on primary cards (fine pointers only)
+  document.addEventListener('pointermove',e=>{
+    if(e.pointerType==='touch'||isMotionOff()||document.hidden)return;
+    const card=e.target?.closest?.(SPOTLIGHT_SEL)||null;
+    if(card!==activeSpot){clearSpotlight();activeSpot=card;}
+    if(!card)return;
+    spotX=e.clientX;spotY=e.clientY;
+    if(spotRaf)return;
+    spotRaf=requestAnimationFrame(()=>{
+      spotRaf=0;
+      if(!activeSpot||isMotionOff())return;
+      const r=activeSpot.getBoundingClientRect();
+      activeSpot.style.setProperty('--mx',Math.round(spotX-r.left)+'px');
+      activeSpot.style.setProperty('--my',Math.round(spotY-r.top)+'px');
+    });
+  },{passive:true});
+  document.addEventListener('pointerleave',clearSpotlight,{passive:true});
   document.addEventListener('click',e=>{
     const button=e.target.closest('button:not(:disabled),.starter-pill');
-    if(!button||motionDisabled())return;
-    play(button,[{scale:'.96'},{scale:'1.01'},{scale:'1'}]);
+    if(!button||isMotionOff())return;
+    // Productive rule (Apple HIG / Carbon / Animations.dev): no rubber-band bounce on routine utility buttons.
+    const isFocal=button.matches('#quickAskSendBtn,#agQuickOrchestrateBtn,#mcpVerifyAllBtn,.ag-mission-btn');
+    if(isFocal||document.body.dataset.motion==='lively'){
+      play(button,[{scale:'.97'},{scale:'1.016'},{scale:'1'}],170,'cubic-bezier(.34,1.35,.64,1)');
+    }
+    if(isFocal){
+      const existing=document.querySelectorAll('.fs-ripple');
+      if(existing.length>=2)existing[0].remove();
+      const rect=button.getBoundingClientRect();
+      const ring=document.createElement('i');
+      ring.className='fs-ripple';ring.setAttribute('aria-hidden','true');
+      ring.style.left=(e.detail?e.clientX:rect.left+rect.width/2)+'px';
+      ring.style.top=(e.detail?e.clientY:rect.top+rect.height/2)+'px';
+      document.body.append(ring);
+      ring.addEventListener('animationend',()=>ring.remove(),{once:true});
+      setTimeout(()=>ring.remove(),600);
+    }
     if(document.body.dataset.motion!=='lively'||!button.matches('.starter-pill,.team-preset-btn,#quickAskSendBtn'))return;
     const rect=button.getBoundingClientRect();
     for(let i=0;i<6;i++){
@@ -25,24 +75,26 @@
       dot.style.top=(e.detail?e.clientY:rect.top+rect.height/2)+'px';
       document.body.append(dot);
       const angle=Math.PI*i/3;
-      const a=play(dot,[{opacity:.65,translate:'0px 0px'},{opacity:0,translate:Math.cos(angle)*24+'px '+Math.sin(angle)*24+'px',scale:'.25'}],380);
+      const a=play(dot,[{opacity:.72,translate:'0px 0px'},{opacity:0,translate:Math.cos(angle)*26+'px '+Math.sin(angle)*26+'px',scale:'.2'}],360);
       if(a)a.finished.catch(()=>{}).finally(()=>dot.remove());else dot.remove();
     }
   },true);
-  if(input)input.addEventListener('focus',()=>play($('quickAskCard'),[{translate:'0 2px'},{translate:'0 0'}]));
+  if(input)input.addEventListener('focus',()=>play($('quickAskCard'),[{translate:'0 2px',scale:'.997'},{translate:'0 0',scale:'1'}],180,'cubic-bezier(0,0,0,1)'));
   for(const id of ['pct','qtxt','toast','reviewStatus','workQueueStatus','memToast','currentRoute','pageInfo','diagnosticsBody']){
     const el=$(id);if(!el)continue;
     let last=el.textContent;
     new MutationObserver(()=>{
       if(el.textContent===last)return;
       last=el.textContent;
-      if(last&&el.getClientRects().length) play(el,[{opacity:.4,translate:'0 3px'},{opacity:1,translate:'0 0'}]);
+      // Subtle Animations.dev text swap cross-fade with light blur (compositor-friendly, zero layout shift)
+      if(last&&el.getClientRects().length) play(el,[{opacity:.4,translate:'0 3px',filter:'blur(1.5px)'},{opacity:1,translate:'0 0',filter:'blur(0)'}],160,'cubic-bezier(0,0,0,1)');
     }).observe(el,{childList:true,subtree:true,characterData:true});
   }
   document.addEventListener('toggle',e=>{
-    if(!e.target.open||!e.target.matches('details'))return;
-    const buttons=e.target.querySelectorAll('.starter-pill,.team-preset-btn');
-    [...buttons].slice(0,8).forEach((el,i)=>play(el,[{translate:'0 6px',opacity:.1},{translate:'0 0',opacity:1}],duration()+i*20));
+    if(!e.target.open||!e.target.matches('details')||isMotionOff())return;
+    const items=e.target.querySelectorAll('.starter-pill,.team-preset-btn,.ag-conv-row,.mcp-v4-native-row');
+    // Compact Carbon productive stagger (<= 5 items × 18ms, never invisible flash)
+    [...items].slice(0,6).forEach((el,i)=>play(el,[{translate:'0 4px',opacity:.28},{translate:'0 0',opacity:1}],150+Math.min(i,5)*18,'cubic-bezier(0,0,0,1)'));
   },true);
   window.panelLimits=()=>({quotaPct:Number($('limitQuota')?.value||0),minutes:Number($('limitMinutes')?.value||20),turns:Number($('limitTurns')?.value||24),attempts:Number($('limitAttempts')?.value||3)});
   window.requestContext=()=>({allowCostIncrease:Boolean($('allowCostIncrease')?.checked),taskNote:($('taskNote')?.value||'').trim(),reviewOnly:Boolean($('reviewOnly')?.checked),skipMemory:Boolean($('skipMemory')?.checked),limits:window.panelLimits(),account:S.activeAccountId||'default'});
@@ -110,18 +162,22 @@
   doc.id='documentCompare';
   doc.innerHTML='<div class="fs-controls"><input id="leftDoc" aria-label="Premier fichier" placeholder="Fichier du projet ou chemin absolu"><input id="rightDoc" aria-label="Second fichier" placeholder="Seconde version facultative"><label>Page, feuille ou diapositive <input type="number" min="1" id="docSection"></label><label>Dernière page PDF <input id="docEnd" type="number" min="1"></label><label><input type="checkbox" id="docOCR"> OCR local sur PDF sans texte</label><button class="btn ghost sm" id="compareDocuments">Afficher</button><div class="fs-output" role="status" hidden></div></div>';
   fileToolsEl.append(doc);
+  let compareSeq=0;
   $('compareDocuments').onclick=async e=>{
     const b=e.currentTarget,output=doc.querySelector('.fs-output');
-    b.disabled=true;output.hidden=false;output.textContent='Extraction locale…';
+    if(b.disabled)return;
+    const seq=++compareSeq;
+    b.disabled=true;b.setAttribute('aria-busy','true');output.hidden=false;output.textContent='Extraction locale…';
     try {
       const left=$('leftDoc').value.trim(),right=$('rightDoc').value.trim();
       if(!left)throw Error('Indiquez le fichier à lire.');
       const approved=[left,right].filter(name=>/^(?:[a-z]:|[\\/])/i.test(name));
       if(approved.length&&!await panelDecision('Autoriser cette lecture locale ?',approved.join('\n')+'\nAccès limité à cette lecture, sans envoi au modèle.'))throw Error('Lecture annulée');
       const result=await api('/api/documents/compare',{root:wsConfirmedRoot(),left,right,approved,endPage:Number($('docEnd').value)||undefined,section:Number($('docSection').value)||undefined,ocr:$('docOCR').checked});
+      if(seq!==compareSeq)return;
       if(result.content!==undefined){output.textContent=(result.partial?'Extrait tronqué\n':'')+result.content;return}
       output.textContent=(result.partial?'Extraction partielle · ':'')+result.changes.length+' différence(s)\n'+result.changes.map(c=>[c.before.section||'', 'Ligne '+c.before.line+' → '+c.after.line,'− '+c.removed,'+ '+c.added].join('\n')).join('\n');
-    }catch(error){output.textContent=error.message}finally{b.disabled=false}
+    }catch(error){if(seq===compareSeq)output.textContent=error.message}finally{if(seq===compareSeq){b.disabled=false;b.removeAttribute('aria-busy')}}
   };
   }
   const nav=$('mainTabs');
@@ -219,31 +275,48 @@
  el.oninput=e=>{reset();if(e.target!==$('projectJson'))$('projectJson').value=''};
  for(const id of ['limitQuota','limitMinutes','limitTurns','limitAttempts','skipMemory'])$(id).addEventListener('input',()=>{reset();$('projectJson').value=''});
  $('profileReview').onclick=safe(async()=>{
-   reset();const raw=$('projectJson').value.trim(),r=await request({profile:raw?JSON.parse(raw):form()});
-   proposal=r.next;info('Enregistré\n'+JSON.stringify(r.current,null,2)+'\nProposé\n'+JSON.stringify(proposal,null,2));$('profileSave').hidden=false;
+   const btn=$('profileReview');if(btn.disabled)return;btn.disabled=true;btn.setAttribute('aria-busy','true');
+   try{
+     reset();const raw=$('projectJson').value.trim(),r=await request({profile:raw?JSON.parse(raw):form()});
+     proposal=r.next;info('Enregistré\n'+JSON.stringify(r.current,null,2)+'\nProposé\n'+JSON.stringify(proposal,null,2));$('profileSave').hidden=false;
+   }finally{btn.disabled=false;btn.removeAttribute('aria-busy')}
  });
- $('profileSave').onclick=safe(async()=>{if(!proposal)return;const r=await request({profile:proposal,save:true});render(r);reset();info('Profil enregistré pour ce projet.')});
+ $('profileSave').onclick=safe(async()=>{
+   const btn=$('profileSave');if(!proposal||btn.disabled)return;btn.disabled=true;btn.setAttribute('aria-busy','true');
+   try{
+     const r=await request({profile:proposal,save:true});render(r);reset();info('Profil enregistré pour ce projet.');
+   }finally{btn.disabled=false;btn.removeAttribute('aria-busy')}
+ });
 })();
 
 (()=>{
+ let bridgeSeq=0;
  if($('checkBridges'))$('checkBridges').onclick=async()=>{
-  const results=$('bridgeResults');if(!results)return;results.textContent='Vérification en cours…';
+  const btn=$('checkBridges'),results=$('bridgeResults');if(!results||btn.disabled)return;
+  const seq=++bridgeSeq;btn.disabled=true;btn.setAttribute('aria-busy','true');results.textContent='Vérification en cours…';
   try{
    const {items}=await api('/api/bridge-diagnostics',{});
+   if(seq!==bridgeSeq)return;
    results.replaceChildren(...items.map(item=>{
     const row=document.createElement('p'),title=document.createElement('strong');
     title.textContent=item.name+' · '+item.status;
     row.append(title,document.createElement('br'),item.version,document.createElement('br'),item.expected);
     return row;
    }));
-  }catch(e){results.textContent=e.message}
+  }catch(e){if(seq===bridgeSeq)results.textContent=e.message}
+  finally{if(seq===bridgeSeq){btn.disabled=false;btn.removeAttribute('aria-busy')}}
  };
  const select=$('desktopTarget'),out=$('desktopStatus');
  if(!select||!out||!$('desktopScope'))return;
+ let desktopSeq=0;
+ const desktopBtns=['desktopList','desktopAllow','desktopEnd'].map(id=>$(id)).filter(Boolean);
  async function send(op){
+   const seq=++desktopSeq;
+   if(op!=='status')desktopBtns.forEach(b=>{b.disabled=true;b.setAttribute('aria-busy','true')});
    try{
     const pid=Number(select.value),hwnd=Number(select.selectedOptions[0]?.dataset.hwnd);
     const r=await api('/api/desktop-access',{op,pid,hwnd,minutes:Number($('desktopDuration').value),shots:$('desktopShots').checked,allowInput:$('desktopInput').checked});
+    if(seq!==desktopSeq)return;
     if(r.error)throw Error(r.error);
     if(r.windows){
       select.replaceChildren(new Option('Choisir une fenêtre',''));
@@ -251,7 +324,8 @@
     }
     const g=r.grant||r;
     out.textContent=g.until?'PID '+g.pid+' · fin à '+new Date(g.until).toLocaleTimeString()+(g.shots?' · captures autorisées':' · sans capture')+(g.allowInput?' · contrôle':' · consultation'):'Aucune session en cours';
-   }catch(e){out.textContent=e.message}
+   }catch(e){if(seq===desktopSeq)out.textContent=e.message}
+   finally{if(seq===desktopSeq)desktopBtns.forEach(b=>{b.disabled=false;b.removeAttribute('aria-busy')})}
  }
  $('desktopScope').ontoggle=()=>{if($('desktopScope').open)send('status')};
  $('desktopList').onclick=()=>send('list');$('desktopAllow').onclick=()=>send('allow');$('desktopEnd').onclick=()=>send('stop');
@@ -291,10 +365,17 @@
    add('pre',row.response||row.error||'Sans réponse');
    if(row.response){
     const button=add('button','Choisir et copier');button.className='btn ghost sm';
-    button.onclick=async()=>{button.textContent=await copyText(row.response)?'Réponse copiée':'Copie indisponible'};
+    let copyTimer=null;
+    button.onclick=async()=>{
+      const ok=await copyText(row.response);
+      button.textContent=ok?'✓ Réponse copiée':'Copie indisponible';
+      button.classList.toggle('is-copied',ok);
+      clearTimeout(copyTimer);
+      copyTimer=setTimeout(()=>{button.textContent='Choisir et copier';button.classList.remove('is-copied');},1600);
+    };
    }
    grid.append(col);
   }
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
  });
 })();

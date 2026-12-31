@@ -1,6 +1,15 @@
 # Changelog
 
-Historique des versions de **France Student [ATG]** (s-atg).
+Historique des versions de **France Student [ATG]** (`fs-atg`).
+
+## v4.0.0
+
+- **Empreinte Antigravity minimale** : consolidation à **7 outils MCP** (`fs_delegate`, `fs_job_status`, `fs_mcp_hub`, `fs_memory`, `fs_status`, `fs_team`, `fs_undo`), **6 skills** (`/fs`, `/plan`, `/patch`, `/undo`, `/quota`, `/mcp`), règles compactes et purge automatique des anciennes entrées `fs-scan-*`.
+- **Orchestre & multi-agents** : ajout de `agent_orchestrator.mjs` (DAG multi-agents avec preuve QA corroborée en écriture et synthèse honnête en lecture seule), `manual_missions.mjs` (suivi local des missions humaines) et `persistent_conversations.mjs` (registre par compte/projet/agent).
+- **Hub MCP productivité & Suite Studio (11 moteurs)** : refonte de `mcp_hub.mjs` et ajout de `studio_tools.mjs` (`Sculta 3D`, `OpenPencil`, `OfficeCLI`, `HyperFrames`, `AgentCAD`, `Clipen`, `AgentDraw`, `WASD Engine`, `OpenKatana`, `Agent Browser`, `Jolteon`) avec `process_runner.mjs` et garde-fou `permissionMode: "plan"`.
+- **Routage intelligent & hook auto-délégation** : escalade `exempt → light → medium → heavy` prête pour les futurs modèles, filtrage des questions méta et auto-synchronisation du projet Antigravity.
+- **Panneau latéral v4 & sécurité** : nouveaux layouts `mcp-layout-v4` et `settings-layout-v4`, refonte **Agents** (`agents-panel.js`/`agents-panel.css`), frontière d’autorisation explicite (`france_student_adapter.mjs`), worker Computer Use (`scripts/computer_worker.ps1`), et auto-updater basé sur releases taguées avec vérification SHA-256.
+- **Page de présentation GitHub** : nouvelle bannière `docs/banner.svg`, refonte complète du `README.md` dans l’esprit de `fs-plus`, et ajout de `docs/fonctionnalites.md`, `docs/guide.md` et `docs/faq.md`.
 
 ## v2.20.1
 

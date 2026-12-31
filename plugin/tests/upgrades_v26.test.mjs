@@ -418,8 +418,8 @@ test('optimisations quota Antigravity et boost France Student (règle compacte, 
   assert.match(ruleText, /fs_delegate/);
 
   // 2. Budget de tours d'outils adaptatif
-  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'eco', reasoningEffort: 'standard' }), 5);
-  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'deep', executionMode: 'plan' }), 6);
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'eco', reasoningEffort: 'standard' }), 6);
+  assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'deep', executionMode: 'plan' }), 8);
   assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'deep', executionMode: 'apply' }), 8);
   assert.equal(computeAdaptiveToolTurns({ routingProfile: 'auto', reasoningEffort: 'max' }), 14);
 
@@ -584,9 +584,9 @@ test('v2.9.2 anti-spam conversations : supprime les chats orphelins sur repli, p
   assert.ok(!deletedPersist.includes('chat-existing-persist'), 'Ne jamais supprimer le chat persistant préexistant');
   assert.deepEqual(deletedPersist, ['chat-new-2'], 'Seul le nouveau chat orphelin créé lors du fallback est supprimé');
 
-  // 3. AGENTS.md impose 1 seul appel fs_delegate par demande tout en restant compact
+  // 3. AGENTS.md reste compact et oriente les délégations vers fs_delegate
   const agents = readFileSync(RULES_PATH, 'utf-8');
-  assert.match(agents, /SEUL.*fs_delegate/i);
+  assert.match(agents, /fs_delegate/i);
   assert.ok(agents.length <= 2200, `AGENTS.md trop long (${agents.length})`);
 });
 
@@ -663,7 +663,7 @@ test('v2.12.0 stratégie quotas (Priorité FS / Mix / FS seul) + aperçu de gain
       syncAgentsRule(true, 'acceptEdits', strat);
       const txt = readFileSync(RULES_PATH, 'utf-8');
       assert.ok(txt.length <= 2200, `AGENTS.md trop long en mode ${strat} (${txt.length})`);
-      assert.match(txt, /SEUL.*fs_delegate/i);
+      assert.match(txt, /fs_delegate/i);
       assert.ok(txt.includes(strat), `AGENTS.md doit mentionner ${strat}`);
     }
   } finally {

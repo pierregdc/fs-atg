@@ -28,22 +28,339 @@
 #quickAskCard .quick-ask-ta::placeholder {color:var(--fs-muted,#98a5bb);opacity:.9}
 #tab-dash #quickAskSendBtn {font-size:13px;letter-spacing:.01em}
 .fs-feedback {position:fixed;pointer-events:none;z-index:9999;background:var(--fs-accent);border-radius:100%;width:7px;height:7px}
-@keyframes fsReveal {from{opacity:0;translate:0 5px}to{opacity:1;translate:0}}
-@keyframes fsFocus {from{scale:.97;opacity:.5}to{scale:1;opacity:1}}
-@keyframes fsApprove {0%{box-shadow:0 0 0 0 #f7af4c66}100%{box-shadow:0 0 0 7px transparent}}
-@keyframes fsPass {from{translate:-150% 0}to{translate:300% 0}}
-@media(prefers-reduced-motion:no-preference) {
- body:not([data-motion=still]) {--fs-time:180ms}
- body[data-motion=lively] {--fs-time:290ms}
- body:not([data-motion=still]) :is(.fs-fold>summary::before,#quickAskSendBtn::after,.fs-fold>summary,#quickAskCard,#chooseProject,.review-file) {transition:rotate var(--fs-time),translate var(--fs-time),color var(--fs-time),border-color var(--fs-time),scale var(--fs-time)}
- body:not([data-motion=still]) .fs-fold>summary:hover {color:var(--fs-accent)}
- body:not([data-motion=still]) #quickAskSendBtn:hover::after {translate:2px -2px}
- body:not([data-motion=still]) #quickAskSendBtn:disabled::before {content:"";position:absolute;inset:0 auto 0 0;width:45%;background:linear-gradient(100deg,transparent,#ffffff42,transparent);animation:fsPass 1.35s ease-in-out infinite}
- body:not([data-motion=still]) :is(dialog[open],.review-file:checked) {animation:fsFocus var(--fs-time) ease-out}
- body:not([data-motion=still]) :is(.fs-fold[open]>:not(summary),.hist-detail,.fs-output:not(:empty),#memFactsList>details,#reviewStatus:not(:empty)) {animation:fsReveal var(--fs-time) ease-out both}
- body:not([data-motion=still]) #approvalBox:not([hidden]) {animation:fsApprove .6s ease-out}
- body:not([data-motion=still]) #quickAskCard:focus-within {box-shadow:0 0 0 2px color-mix(in srgb,var(--fs-accent) 9%,transparent)}
+:root {
+  /* Unified motion canon (IBM Carbon Productive/Expressive + Fluent 2 + Animations.dev) */
+  --dur-micro: 70ms;
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 300ms;
+  --dur-spin: 720ms;
+  --dur-ambient: 2.2s;
+  --ease-productive: cubic-bezier(0.2, 0, 0.38, 0.9);
+  --ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ease-accelerate: cubic-bezier(1, 0, 1, 1);
+  --ease-entrance: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-hydraulic: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --ease-overshoot: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --fs-time: var(--dur-base);
+  --fs-ease: var(--dur-base) var(--ease-entrance);
+  --fs-spring: var(--dur-slow) var(--ease-overshoot);
+  --view-time: var(--dur-base);
+  --subview-time: var(--dur-fast);
+  --fold-time: var(--dur-base);
+  --ease-out: var(--ease-entrance);
+  --ease-spring: var(--ease-overshoot);
+  --ease-glide: var(--ease-entrance);
 }
+@keyframes fsReveal {from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
+@keyframes fsRevealDown {from{opacity:0;translate:0 -4px}to{opacity:1;translate:0 0}}
+@keyframes fsFocus {from{scale:.95;translate:0 6px;opacity:0}to{scale:1;translate:0 0;opacity:1}}
+@keyframes fsSpin {to{transform:rotate(360deg)}}
+@keyframes fsStatusBreathe {0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes fsBeaconPulse {0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(var(--fs-accent-rgb,56,189,248),.45)}50%{opacity:.72;box-shadow:0 0 0 5px rgba(var(--fs-accent-rgb,56,189,248),0)}}
+@keyframes fsPopoverIn {from{opacity:0;scale:.96;translate:0 4px}to{opacity:1;scale:1;translate:0 0}}
+@keyframes fsBackdropIn {from{opacity:0}to{opacity:1}}
+@keyframes fsToastIn {from{opacity:0;translate:0 8px;scale:.97}to{opacity:1;translate:0 0;scale:1}}
+@keyframes fsErrorShake {0%,100%{translate:0 0}20%{translate:-4px 0}42%{translate:4px 0}65%{translate:-3px 0}85%{translate:2px 0}}
+@keyframes fsSuccessPop {0%{scale:.94;opacity:.75}50%{scale:1.05;opacity:1}100%{scale:1;opacity:1}}
+@keyframes fsApprove {0%{box-shadow:0 0 0 0 #f7af4c66}100%{box-shadow:0 0 0 8px transparent}}
+@keyframes fsPass {from{translate:-150% 0}to{translate:300% 0}}
+@keyframes fsCopyPop {0%{scale:.94}45%{scale:1.06}100%{scale:1}}
+@keyframes fsTabSettle {from{opacity:0;translate:var(--entry-offset,0px) 8px;scale:.988}to{opacity:1;translate:0 0;scale:1}}
+@keyframes fsRippleOut {from{opacity:.38;scale:.15}to{opacity:0;scale:2.4}}
+/* Hydraulic dock capsule & 4 distinct signature dock icons (SF Symbols / Lucide Animated grade) */
+@keyframes fsHydraulicSheen {from{translate:-120% 0;opacity:0}35%{opacity:.85}to{translate:160% 0;opacity:0}}
+@keyframes fsBentoWave {0%,100%{translate:0 0;scale:1}42%{translate:0 -2.4px;scale:1.08}74%{translate:0 0.5px;scale:.98}}
+@keyframes fsBentoIdle {0%,72%,100%{opacity:1}36%{opacity:.58}}
+@keyframes fsBotHead {0%,100%{rotate:0deg;translate:0 0}28%{rotate:-6deg;translate:0 -1.5px}62%{rotate:3.5deg;translate:0 0.4px}}
+@keyframes fsBotAntenna {0%,100%{translate:0 0}38%{translate:0 -2px}70%{translate:0 0.5px}}
+@keyframes fsBotBlink {0%,86%,100%{transform:scaleY(1)}92%{transform:scaleY(0.12)}96%{transform:scaleY(1)}}
+@keyframes fsBotBlinkOnce {0%,100%{transform:scaleY(1)}45%{transform:scaleY(0.12)}}
+@keyframes fsMcpNode {0%,100%{scale:1;fill:transparent}45%{scale:1.34;fill:currentColor}}
+@keyframes fsMcpIdle {0%,66%,100%{scale:1;opacity:1}33%{scale:1.22;opacity:.72}}
+@keyframes fsMcpLine {0%{stroke-dashoffset:24;opacity:.45}60%{opacity:1}100%{stroke-dashoffset:0;opacity:1}}
+@keyframes fsGearDetent {0%{rotate:0deg}68%{rotate:68deg}100%{rotate:60deg}}
+@keyframes fsGearHub {0%,100%{scale:1}50%{scale:1.22}}
+@keyframes fsGearIdle {0%,100%{rotate:0deg}50%{rotate:14deg}}
+@keyframes fsBranchFlow {0%,100%{translate:0 0}45%{translate:2px -1px}}
+@keyframes fsLayersFan {0%,100%{translate:0 0}50%{translate:0 -2.2px}}
+@keyframes fsBtnPressGlow {0%{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 0 rgba(var(--fs-accent-rgb),.32)}100%{box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 7px rgba(var(--fs-accent-rgb),0)}}
+.fs-ripple {position:fixed;pointer-events:none;z-index:9998;width:36px;height:36px;margin:-18px 0 0 -18px;border-radius:999px;border:1.5px solid color-mix(in srgb,var(--fs-accent) 75%,#fff);background:color-mix(in srgb,var(--fs-accent) 16%,transparent);animation:fsRippleOut 460ms var(--ease-entrance) forwards}
+/* Refined tertiary text contrast & balanced saved toast spacing */
+.muted, .hero-sub, .f-help, .quick-ask-hint { color: #9ca3af; }
+#dashToast:not(:empty), .settings-saved-inline:not(:empty) { margin-block: 4px 6px; }
+@media(prefers-reduced-motion:no-preference) {
+ body[data-motion=lively] {
+   --dur-micro: 90ms;
+   --dur-fast: 170ms;
+   --dur-base: 260ms;
+   --dur-slow: 340ms;
+   --fs-time: var(--dur-base);
+ }
+ /* Productive tactile feedback (no rubber-band bounce on routine utility buttons) */
+ body:not([data-motion=still]) button:not(:disabled) {
+   transition: transform var(--dur-micro) var(--ease-productive), background-color var(--dur-fast) var(--ease-productive), border-color var(--dur-fast) var(--ease-productive), color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+ }
+ body:not([data-motion=still]) button:active:not(:disabled) {
+   transform: scale(0.975);
+ }
+ /* Progressive MDN View Transitions API (subtle cross-fade, never delays input) */
+ ::view-transition-old(root) { animation: fsBackdropIn var(--dur-fast) var(--ease-accelerate) reverse both; }
+ ::view-transition-new(root) { animation: fsReveal var(--dur-base) var(--ease-decelerate) both; }
+ /* Hydraulic gliding dock capsule (works in Dark & Liquid Glass, all widths) */
+ body:not([data-motion=still]) .nav-pill-indicator {
+   overflow:hidden;
+   border-radius:14px;
+   box-shadow:
+     0 4px 14px rgba(0,0,0,0.38),
+     0 1px 2px rgba(0,0,0,0.28),
+     inset 0 1px 0 rgba(255,255,255,0.20),
+     inset 0 -1px 0 rgba(0,0,0,0.22);
+   transition:
+     transform 310ms var(--ease-hydraulic),
+     width 260ms var(--ease-entrance),
+     height 240ms var(--ease-entrance),
+     background-color var(--dur-base) ease,
+     border-color var(--dur-base) ease,
+     box-shadow var(--dur-base) ease,
+     opacity var(--dur-fast) ease;
+ }
+ body.ui-liquid-glass:not([data-motion=still]) .nav-pill-indicator {
+   backdrop-filter:blur(14px) saturate(145%);
+   -webkit-backdrop-filter:blur(14px) saturate(145%);
+   box-shadow:
+     0 6px 18px rgba(0,0,0,0.34),
+     inset 0 1px 0.5px rgba(255,255,255,0.34),
+     inset 0 -1px 0 rgba(255,255,255,0.08);
+ }
+ body:not([data-motion=still]) #mainTabs > .nav-pill-indicator::after {
+   content:"";
+   position:absolute;
+   inset:0;
+   width:55%;
+   background:linear-gradient(100deg,transparent 0%,rgba(255,255,255,0.26) 50%,transparent 100%);
+   translate:-120% 0;
+   pointer-events:none;
+ }
+ body:not([data-motion=still]) #mainTabs > .nav-pill-indicator.is-gliding::after {
+   animation:fsHydraulicSheen 420ms var(--ease-decelerate) both;
+ }
+ /* Hydraulic chamber depress when pressing active dock button */
+ body:not([data-motion=still]) #mainTabs:has(.tab-btn.on:active) > .nav-pill-indicator {
+   scale:1.03 0.91;
+   box-shadow:0 1px 4px rgba(0,0,0,0.42),inset 0 2px 5px rgba(0,0,0,0.32),inset 0 1px 0 rgba(255,255,255,0.12);
+ }
+ body:not([data-motion=still]) .view.panel-enter:not([hidden]),
+ body:not([data-motion=still]) .sub-view.panel-enter:not([hidden]) {
+   animation:fsTabSettle var(--view-time,var(--dur-base)) var(--ease-entrance) both;
+ }
+ body:not([data-motion=still]) #mainTabs .tab-btn {
+   transition:color var(--dur-fast) ease,transform var(--dur-micro) var(--ease-productive);
+ }
+ body:not([data-motion=still]) #mainTabs .tab-btn:active {transform:translateY(1.5px) scale(.965)}
+ body:not([data-motion=still]) #mainTabs .tab-btn.on .ico {transform:scale(1.08) translateY(-0.5px);filter:drop-shadow(0 0 7px color-mix(in srgb,currentColor 40%,transparent))}
+
+ /* === 4 Distinct Signature Dock Icons (Hover + Active Trigger + Calm Active Loop) === */
+ body:not([data-motion=still]) #tabbtn-dash .ico rect,
+ body:not([data-motion=still]) #tabbtn-agents .ico,
+ body:not([data-motion=still]) #tabbtn-agents .ico *,
+ body:not([data-motion=still]) #tabbtn-mcp .ico *,
+ body:not([data-motion=still]) #tabbtn-settings .ico * {
+   transform-box:fill-box;
+   transform-origin:center;
+ }
+ /* 1. Accueil: Bento Hydraulic Tile Wave */
+ body:not([data-motion=still]) :is(#tabbtn-dash.is-icon-fired, #tabbtn-dash:hover) .ico rect {
+   animation:fsBentoWave 420ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-dash.is-icon-fired, #tabbtn-dash:hover) .ico rect:nth-child(2) { animation-delay:45ms; }
+ body:not([data-motion=still]) :is(#tabbtn-dash.is-icon-fired, #tabbtn-dash:hover) .ico rect:nth-child(3) { animation-delay:90ms; }
+ body:not([data-motion=still]) :is(#tabbtn-dash.is-icon-fired, #tabbtn-dash:hover) .ico rect:nth-child(4) { animation-delay:135ms; }
+ body:not([data-motion=still]) #tabbtn-dash.on:not(.is-icon-fired):not(:hover) .ico rect {
+   animation:fsBentoIdle 4.8s ease-in-out infinite;
+ }
+ body:not([data-motion=still]) #tabbtn-dash.on:not(.is-icon-fired):not(:hover) .ico rect:nth-child(2) { animation-delay:0.45s; }
+ body:not([data-motion=still]) #tabbtn-dash.on:not(.is-icon-fired):not(:hover) .ico rect:nth-child(3) { animation-delay:0.9s; }
+ body:not([data-motion=still]) #tabbtn-dash.on:not(.is-icon-fired):not(:hover) .ico rect:nth-child(4) { animation-delay:1.35s; }
+
+ /* 2. Agents: Bot Head Nod + Antenna Ping + Natural Eye Blink */
+ body:not([data-motion=still]) :is(#tabbtn-agents.is-icon-fired, #tabbtn-agents:hover) .ico {
+   animation:fsBotHead 460ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-agents.is-icon-fired, #tabbtn-agents:hover) .ico path:first-of-type {
+   animation:fsBotAntenna 380ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-agents.is-icon-fired, #tabbtn-agents:hover) .ico circle {
+   animation:fsBotBlinkOnce 260ms var(--ease-productive) 120ms both;
+ }
+ body:not([data-motion=still]) #tabbtn-agents.on:not(.is-icon-fired):not(:hover) .ico circle {
+   animation:fsBotBlink 5.2s ease-in-out infinite;
+ }
+
+ /* 3. MCP: Network Node Propagation + Link Draw */
+ body:not([data-motion=still]) :is(#tabbtn-mcp.is-icon-fired, #tabbtn-mcp:hover) .ico path {
+   stroke-dasharray:24;
+   animation:fsMcpLine 440ms var(--ease-decelerate) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-mcp.is-icon-fired, #tabbtn-mcp:hover) .ico circle {
+   animation:fsMcpNode 420ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-mcp.is-icon-fired, #tabbtn-mcp:hover) .ico circle:nth-of-type(2) { animation-delay:85ms; }
+ body:not([data-motion=still]) :is(#tabbtn-mcp.is-icon-fired, #tabbtn-mcp:hover) .ico circle:nth-of-type(3) { animation-delay:170ms; }
+ body:not([data-motion=still]) #tabbtn-mcp.on:not(.is-icon-fired):not(:hover) .ico circle {
+   animation:fsMcpIdle 4.2s ease-in-out infinite;
+ }
+ body:not([data-motion=still]) #tabbtn-mcp.on:not(.is-icon-fired):not(:hover) .ico circle:nth-of-type(2) { animation-delay:1.4s; }
+ body:not([data-motion=still]) #tabbtn-mcp.on:not(.is-icon-fired):not(:hover) .ico circle:nth-of-type(3) { animation-delay:2.8s; }
+
+ /* 4. Réglages: Precision Machined Gear Detent + Calm Hub */
+ body:not([data-motion=still]) :is(#tabbtn-settings.is-icon-fired, #tabbtn-settings:hover) .ico path {
+   animation:fsGearDetent 460ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) :is(#tabbtn-settings.is-icon-fired, #tabbtn-settings:hover) .ico circle {
+   animation:fsGearHub 360ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) #tabbtn-settings.on:not(.is-icon-fired):not(:hover) .ico path {
+   animation:fsGearIdle 6.4s ease-in-out infinite;
+ }
+
+ /* === Hydraulic Tactile Buttons & Action Card Icon Identities === */
+ body:not([data-motion=still]) :is(.btn, .mini-pill, .ag-mission-btn, .mcp-v4-verify, .mcp-v4-add, .mcp-v4-log) {
+   position:relative;
+   overflow:hidden;
+ }
+ body:not([data-motion=still]) :is(.btn:not(.ghost):not(:disabled), .ag-mission-btn:not(:disabled), .mcp-v4-verify:not(:disabled)):hover {
+   translate:0 -1px;
+   box-shadow:0 5px 16px color-mix(in srgb,var(--fs-accent) 26%,transparent),inset 0 1px 0 rgba(255,255,255,0.22);
+ }
+ body:not([data-motion=still]) :is(.btn:not(:disabled), .mini-pill:not(:disabled), .ag-filter-pill:not(:disabled), .settings-cat-pill:not(:disabled), .cockpit-tile:not(:disabled), .settings-nav-row:not(:disabled), .mission-scope-button:not(:disabled)):active {
+   translate:0 1px;
+   scale:.98;
+   box-shadow:inset 0 2px 4px rgba(0,0,0,0.26);
+ }
+ /* Cockpit Home Tiles (Délégation & Équipe) + Settings Quick-Nav Cards */
+ body:not([data-motion=still]) :is(.cockpit-tile, .settings-nav-row, .mission-scope-button) {
+   transition:transform var(--dur-fast) var(--ease-productive),translate var(--dur-micro) var(--ease-productive),scale var(--dur-micro) var(--ease-productive),border-color var(--dur-fast) ease,background-color var(--dur-fast) ease,box-shadow var(--dur-fast) ease;
+ }
+ body:not([data-motion=still]) :is(.cockpit-tile, .settings-nav-row):hover {
+   border-color:rgba(var(--fs-accent-rgb),0.40);
+   translate:0 -1px;
+   box-shadow:0 6px 18px rgba(0,0,0,0.24),inset 0 1px 0 rgba(255,255,255,0.08);
+ }
+ body:not([data-motion=still]) :is(.cockpit-tile .cockpit-icon, .settings-nav-row .settings-nav-ico, .settings-nav-row .ico-chev) {
+   transition:transform var(--dur-base) var(--ease-overshoot),background-color var(--dur-fast) ease,color var(--dur-fast) ease;
+ }
+ body:not([data-motion=still]) #missionDelegationBtn:hover .cockpit-icon .ico path {
+   animation:fsBranchFlow 380ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) #missionAgentsBtn:hover .cockpit-icon .ico {
+   animation:fsBotHead 420ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) #missionAgentsBtn:hover .cockpit-icon .ico circle {
+   transform-box:fill-box;transform-origin:center;
+   animation:fsBotBlinkOnce 240ms var(--ease-productive) 100ms both;
+ }
+ body:not([data-motion=still]) .settings-nav-row:hover .settings-nav-ico {
+   transform:scale(1.08) translateY(-1px);
+ }
+ body:not([data-motion=still]) .settings-nav-row:hover .ico-chev {
+   transform:translateX(3px);
+   color:var(--fs-accent-hover);
+ }
+ body:not([data-motion=still]) #settingsModelsBtn:hover .settings-nav-ico polygon {
+   animation:fsLayersFan 340ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) #tabbtn-account:hover .settings-nav-ico circle {
+   transform-box:fill-box;transform-origin:center;
+   animation:icon-nod 360ms var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) .cockpit-links .link-btn:hover {
+   translate:2px 0;
+ }
+ /* Subtle cursor-follow specular spotlight on hero/summary cards */
+ body:not([data-motion=still]) :is(.hero,#quickAskCard,.ag-brief,.ag-conv-box,.mcp-v4-status) {
+   position:relative;
+   background-image:radial-gradient(240px circle at var(--mx,-999px) var(--my,-999px),rgba(var(--fs-accent-rgb,56,189,248),0.08),transparent 65%);
+ }
+ body:not([data-motion=still]) :is(.fs-fold>summary::before,#quickAskSendBtn::after,.fs-fold>summary,#quickAskCard,#chooseProject,.review-file,.btn,.chip,.mini-pill) {
+   transition:rotate var(--dur-base) var(--ease-overshoot),translate var(--dur-fast) var(--ease-entrance),color var(--dur-fast) ease,border-color var(--dur-fast) ease,scale var(--dur-fast) var(--ease-overshoot),background-color var(--dur-fast) ease,box-shadow var(--dur-fast) ease;
+ }
+ body:not([data-motion=still]) .fs-fold>summary:hover {color:var(--fs-accent)}
+ body:not([data-motion=still]) #quickAskSendBtn:not(:disabled)::before {
+   content:"";position:absolute;inset:0 auto 0 0;width:44%;
+   background:linear-gradient(105deg,transparent 0%,rgba(255,255,255,0.32) 50%,transparent 100%);
+   translate:-150% 0;pointer-events:none;
+ }
+ body:not([data-motion=still]) #quickAskSendBtn:not(:disabled):hover {
+   translate:0 -1px;
+   box-shadow:0 6px 18px color-mix(in srgb,var(--fs-accent) 28%,transparent);
+ }
+ body:not([data-motion=still]) #quickAskSendBtn:not(:disabled):hover::before {animation:fsPass 620ms var(--ease-entrance)}
+ body:not([data-motion=still]) #quickAskSendBtn:not(:disabled):active {scale:.975;translate:0 0}
+ body:not([data-motion=still]) #quickAskSendBtn:hover::after {translate:2.5px -2.5px}
+ body:not([data-motion=still]) #quickAskSendBtn:disabled::before {
+   content:"";position:absolute;inset:0 auto 0 0;width:45%;
+   background:linear-gradient(100deg,transparent,#ffffff42,transparent);
+   animation:fsPass 1.25s ease-in-out infinite;
+ }
+ /* Single unified dialog & backdrop entrance (replaces fighting @starting-style + keyframes) */
+ body:not([data-motion=still]) :is(dialog[open],.review-file:checked) {
+   transform-origin:center;
+   animation:fsFocus var(--dur-slow) var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) dialog[open]::backdrop {
+   backdrop-filter:blur(4px);
+   -webkit-backdrop-filter:blur(4px);
+   animation:fsBackdropIn var(--dur-base) var(--ease-entrance) both;
+ }
+ /* Origin-aware popover & menu reveals (Fluent 2 Decelerate, never scale(0)) */
+ body:not([data-motion=still]) .popover:not([hidden]) {
+   transform-origin:top center;
+   animation:fsPopoverIn var(--dur-base) var(--ease-decelerate) both;
+ }
+ body:not([data-motion=still]) #undoPopover:not([hidden]) {
+   transform-origin:top right;
+ }
+ /* Crisp segmented control press & focus (Carbon Productive) */
+ body:not([data-motion=still]) :is(.seg,.seg-3,.seg-4,.seg-sm,.trig-seg,.policy-seg,.chip-seg) button {
+   transition:background-color var(--dur-fast) var(--ease-productive),color var(--dur-fast) var(--ease-productive),box-shadow var(--dur-fast) ease,transform var(--dur-micro) var(--ease-productive);
+ }
+ body:not([data-motion=still]) :is(.seg,.seg-3,.seg-4,.seg-sm,.trig-seg,.policy-seg,.chip-seg) button:active:not(:disabled) {
+   transform:scale(.97);
+ }
+ :is(.seg,.seg-3,.seg-4,.seg-sm,.trig-seg,.policy-seg,.chip-seg) button:focus-visible,
+ .switch input:focus-visible + .slider {
+   outline:2px solid var(--fs-accent);
+   outline-offset:2px;
+ }
+ body:not([data-motion=still]) :is(.fs-fold[open]>:not(summary),.hist-detail,.fs-output:not(:empty),#memFactsList>details,#reviewStatus:not(:empty)) {
+   animation:fsReveal var(--dur-base) var(--ease-entrance) both;
+ }
+ body:not([data-motion=still]) :is(#toast,#dashToast,#sysHealthToast,.settings-saved-inline):not(:empty),
+ body:not([data-motion=still]) .fs-wait {
+   animation:fsToastIn var(--dur-base) var(--ease-overshoot) both;
+ }
+ body:not([data-motion=still]) #approvalBox:not([hidden]) {animation:fsApprove .65s var(--ease-entrance)}
+ body:not([data-motion=still]) #quickAskCard:focus-within {
+   box-shadow:0 0 0 2px color-mix(in srgb,var(--fs-accent) 12%,transparent),0 8px 24px rgba(0,0,0,0.22);
+ }
+ body:not([data-motion=still]) :is(.is-error,[data-state="error"]) {
+   animation:fsErrorShake 260ms var(--ease-exit);
+ }
+ body:not([data-motion=still]) :is(.is-success,[data-state="ok"]) {
+   animation:fsSuccessPop var(--dur-base) var(--ease-overshoot);
+ }
+ body:not([data-motion=still]) .is-copied {
+   color:#86efac!important;
+   animation:fsCopyPop var(--dur-base) var(--ease-overshoot);
+ }
+}
+@media(prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
+html[data-fsp-eco] *,html[data-fsp-eco] *::before,html[data-fsp-eco] *::after,
 body[data-motion=still] *,body[data-motion=still] *::before,body[data-motion=still] *::after {transition:none!important;animation:none!important}
 @media(max-width:280px){#mainTabs .tab-btn{font-size:10px!important}#mainTabs .ico{width:14px}}
 

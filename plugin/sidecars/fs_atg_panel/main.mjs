@@ -6,8 +6,9 @@ import { browserConsent, connectorConsent } from '../../browser_consent.mjs';
 import { projectActions } from './project_actions.mjs';
 import { deferredStore, publicDeferredItems } from '../../deferred_work.mjs';
 import { accountActions, executeAccountAction } from './account.mjs';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
@@ -134,6 +135,7 @@ import {
   readUpdateMeta,
 } from '../../updater.mjs';
 import { executeMediaAction } from '../../media_tools.mjs';
+import { detectStudioCapabilities } from '../../studio_tools.mjs';
 import { checkBetaModules } from '../../beta_checks.mjs';
 import { clientStatus, installForTargets } from '../../cli.mjs';
 import { clearLogs, countRecentErrors, logEvent, readLogs } from '../../logger.mjs';
@@ -164,17 +166,55 @@ import {
   toolsForPermissionMode,
   undoLastChange,
 } from '../../tools_engine.mjs';
-import { desktopAccess, executeComputerAction, getComputerControlProfile } from '../../computer_use.mjs';
+import {
+  desktopAccess,
+  executeComputerAction,
+  getComputerControlProfile,
+  listDesktopActionApprovals,
+  readDesktopAudit,
+  requestDesktopActionApproval,
+  resolveDesktopActionApproval,
+} from '../../computer_use.mjs';
+import { inspectFsAtgEnvironment, updateFsAtgDefaults } from '../../fsatg_defaults.mjs';
 import {
   AGENT_ICON_GALLERY,
+  AGENT_QUICK_PROMPTS,
+  AGENT_ROLE_TEMPLATES,
+  MAX_PROMPT_LEN,
   buildAgentExecutionBrief,
   deleteAgent,
+  duplicateAgent,
   getAgent,
+  getAgentsStoreMeta,
   listAgents,
   resetAgent,
   saveAgent,
   toggleAgent,
 } from '../../agents_store.mjs';
+import { runOrchestratedMission } from '../../agent_orchestrator.mjs';
+import {
+  DEFAULT_ROLE_IDS,
+  clearStaleConversationLock,
+  inspectConversationRegistry,
+} from '../../persistent_conversations.mjs';
+import {
+  getAuthorizationStatus,
+  inspectAccountChatQuotaReadOnly,
+  resolveCanonicalProjectScope,
+  resolveStableAccountScope,
+} from '../../france_student_adapter.mjs';
+import {
+  MAX_RESPONSE_BYTES,
+  archiveManualMission,
+  buildManualStepBrief,
+  cancelManualMission,
+  createManualMission,
+  getManualStepDetail,
+  importManualStepResponse,
+  listManualMissions,
+  manualMissionsRegistryPath,
+  reviewManualStep,
+} from '../../manual_missions.mjs';
 import { executeCanvasAction } from '../../canvas_tools.mjs';
 import { executeThinkingAction, getThinkingSnapshot } from '../../thinking_tools.mjs';
 import { executeMcpHubAction, MCP_HUB_CATALOG } from '../../mcp_hub.mjs';
@@ -363,6 +403,68 @@ function inspectWorkspacePath(raw) {
 }
 
 /** Vue publique du workspace mémorisé (exposée par /api/state, /api/settings, /api/workspace). */
+function normalizeWsKeyPanel(p) {
+  const s = resolve(String(p || '').trim());
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
+function mergeRecentWorkspacesPanel(list, ws, max = 12) {
+  if (!ws || !String(ws).trim()) return Array.isArray(list) ? list.slice(0, max) : [];
+  const clean = resolve(String(ws).trim());
+  const seen = new Set([normalizeWsKeyPanel(clean)]);
+  const out = [clean];
+  for (const item of (Array.isArray(list) ? list : [])) {
+    const raw = String(item || '').trim();
+    if (!raw) continue;
+    const norm = normalizeWsKeyPanel(raw);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(resolve(raw));
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+function cleanupDeadLiveFilesPanel() {
+  try {
+    for (const name of readdirSync(__dirname)) {
+      const m = /^\.fsatg_live_(\d+)\.json$/.exec(name);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+      let alive = true;
+      try { process.kill(pid, 0); } catch (e) { alive = e?.code !== 'ESRCH'; }
+      if (!alive) {
+        try { unlinkSync(join(__dirname, name)); } catch { /* ignore */ }
+      }
+    }
+  } catch { /* ignore */ }
+}
+
+function isMcpReloadNeeded() {
+  try {
+    const coreFiles = ['mcp_server.mjs', 'agent_orchestrator.mjs', 'agents_store.mjs', 'fs_core.mjs'];
+    const pluginRoot = resolve(__dirname, '..', '..');
+    const latestCodeMs = Math.max(0, ...coreFiles.map((f) => {
+      try { return statSync(join(pluginRoot, f)).mtimeMs; } catch { return 0; }
+    }));
+    const liveFiles = readdirSync(__dirname).filter((n) => /^\.fsatg_live_(\d+)\.json$/.test(n));
+    let oldestLiveMs = Infinity;
+    for (const n of liveFiles) {
+      const m = /^\.fsatg_live_(\d+)\.json$/.exec(n);
+      const pid = Number(m?.[1] || 0);
+      if (!Number.isInteger(pid) || pid <= 0) continue;
+      try { process.kill(pid, 0); } catch (e) { if (e?.code === 'ESRCH') continue; }
+      try { oldestLiveMs = Math.min(oldestLiveMs, statSync(join(__dirname, n)).birthtimeMs || statSync(join(__dirname, n)).mtimeMs); } catch { /* ignore */ }
+    }
+    return Number.isFinite(oldestLiveMs) && latestCodeMs > oldestLiveMs + 1000;
+  } catch {
+    return false;
+  }
+}
+
+cleanupDeadLiveFilesPanel();
+
 function workspaceView(st, { permissionMode, useClientTools } = {}) {
   const stored = String(st?.lastWorkspaceRoot || '').trim();
   const info = stored ? inspectWorkspacePath(stored) : null;
@@ -373,6 +475,10 @@ function workspaceView(st, { permissionMode, useClientTools } = {}) {
     undefined,
     useClientTools ?? (st?.useClientTools !== false),
   );
+  const recentWorkspaces = (Array.isArray(st?.recentWorkspaces) ? st.recentWorkspaces : [])
+    .map((p) => String(p || '').trim())
+    .filter((p) => p && existsSync(p))
+    .slice(0, 12);
   return {
     workspaceRoot: stored || null,
     workspaceName: stored ? (basename(stored.replace(/[\\/]+$/, '')) || stored) : null,
@@ -381,6 +487,7 @@ function workspaceView(st, { permissionMode, useClientTools } = {}) {
     workspaceRootSource: confirmed ? (st?.workspaceRootSource || 'panel') : null,
     workspaceRootConfirmedAt: confirmed ? (st?.workspaceRootConfirmedAt ?? null) : null,
     workspaceWriteBlocked: writeMode && !confirmed,
+    recentWorkspaces,
   };
 }
 
@@ -389,6 +496,7 @@ function persistWorkspace(st, root, source = 'panel') {
   st.workspaceRootConfirmed = true;
   st.workspaceRootSource = source;
   st.workspaceRootConfirmedAt = Date.now();
+  st.recentWorkspaces = mergeRecentWorkspacesPanel(st.recentWorkspaces, root);
 }
 
 function clearWorkspace(st) {
@@ -451,14 +559,19 @@ function resolveTargetWorkspace(explicitRaw, st, { requireForWrite = false } = {
   return { root: view.workspaceRootValid ? resolve(view.workspaceRoot) : '', explicit: false, confirmed: false };
 }
 
-function panelModelKey(modelId, projectId) {
+function panelModelKey(modelId, projectId, agentId = null) {
   const m = String(modelId || '').trim().toLowerCase();
-  return projectId ? `panel::project::${projectId}::${m}` : (m ? `panel::${m}` : 'panel');
+  const ag = String(agentId || '').trim().toLowerCase();
+  const parts = ['panel'];
+  if (ag) parts.push('agent', ag);
+  if (projectId) parts.push('project', projectId);
+  if (m) parts.push(m);
+  return parts.join('::');
 }
 
-async function preparePanelChat(st, modelId, projectId, onCompacted) {
+async function preparePanelChat(st, modelId, projectId, onCompacted, agentId = null) {
   if (st.reuseChat === false) return undefined;
-  const fullKey = panelModelKey(modelId, projectId);
+  const fullKey = panelModelKey(modelId, projectId, agentId);
   const chatId = st.directChats?.[fullKey];
   if (!chatId) return undefined;
   try {
@@ -479,13 +592,19 @@ async function preparePanelChat(st, modelId, projectId, onCompacted) {
   }
 }
 
-function rememberPanelChat(chatId, modelId, projectId) {
+function rememberPanelChat(chatId, modelId, projectId, agentId = null) {
   if (!chatId) return;
   const st = loadState();
   if (st.reuseChat === false) return;
-  const fullKey = panelModelKey(modelId, projectId);
-  st.directChats = { ...(st.directChats || {}), [fullKey]: chatId, panel: chatId };
-  st.directChatTimestamps = { ...(st.directChatTimestamps || {}), [fullKey]: Date.now(), panel: Date.now() };
+  const fullKey = panelModelKey(modelId, projectId, agentId);
+  const nextChats = { ...(st.directChats || {}), [fullKey]: chatId };
+  const nextTimes = { ...(st.directChatTimestamps || {}), [fullKey]: Date.now() };
+  if (!agentId) {
+    nextChats.panel = chatId;
+    nextTimes.panel = Date.now();
+  }
+  st.directChats = nextChats;
+  st.directChatTimestamps = nextTimes;
   saveState(st);
 }
 
@@ -717,6 +836,9 @@ function publicView(j) {
     status: j.status,
     model: j.model,
     requestedModel: j.explicitModel ?? null,
+    routedModel: j.routedModel ?? null,
+    reportedModel: j.reportedModel ?? null,
+    modelEvidence: j.reportedModel ? 'stream-result-model-field' : 'unconfirmed',
     route: j.routeReason,
     plainReason: j.plainReason ?? null,
     category: j.category ?? null,
@@ -766,7 +888,83 @@ function publicView(j) {
     canvasDocuments: j.canvasDocuments ?? [],
     canvasPreview: j.canvasPreview ?? null,
     computerSteps: j.computerSteps ?? null,
+    stopReason: j.stopReason ?? null,
+    needsConfirmation: Boolean(j.needsConfirmation),
+    agentId: j.agentId ?? null,
+    agentName: j.agentName ?? null,
+    agentPromptVersion: j.agentPromptVersion ?? null,
+    orchestraPlan: j.orchestraPlan ?? null,
+    orchestraVerdict: j.orchestraVerdict ?? null,
+    orchestraStatus: j.orchestraStatus ?? null,
+    orchestraErrorCode: j.orchestraErrorCode ?? null,
+    orchestraSteps: j.orchestraSteps ?? null,
     antigravitySavings: j.antigravitySavings ?? null,
+  };
+}
+
+const jobDoneWaiters = new Map();
+const orchestraControllers = new Map();
+const recentAgentRequests = new Map();
+
+function waitForJobDone(jobId, signal) {
+  return new Promise((resolveDone) => {
+    const current = jobs.get(jobId);
+    if (!current) {
+      const hist = loadState().history?.find((h) => String(h?.jobId || h?.id || '') === String(jobId));
+      resolveDone(hist || { id: jobId, jobId, status: 'error', error: 'Job introuvable.' });
+      return;
+    }
+    const onDone = (finishedJob) => {
+      signal?.removeEventListener('abort', onAbort);
+      resolveDone(finishedJob);
+    };
+    const onAbort = () => {
+      const list = jobDoneWaiters.get(jobId) || [];
+      jobDoneWaiters.set(jobId, list.filter((fn) => fn !== onDone));
+      const j = jobs.get(jobId);
+      if (j) {
+        if (j.status === 'queued') {
+          const qi = queue.indexOf(j);
+          if (qi >= 0) queue.splice(qi, 1);
+          finishJob(j, 'cancelled');
+        } else {
+          if (j.chatId && (!j.agentGuard || agentPolicyFingerprint(loadState()) === j.agentGuard.policy)) void cancelRemoteChatStream(fsJson, loadState(), j.chatId);
+          running.get(jobId)?.abort();
+        }
+      }
+      resolveDone({ id: jobId, jobId, status: 'cancelled', response: '', error: 'Annulé.' });
+    };
+    const waiters = jobDoneWaiters.get(jobId) || [];
+    waiters.push(onDone);
+    jobDoneWaiters.set(jobId, waiters);
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+function getDesktopGrantView() {
+  const g = desktopAccess('status');
+  const now = Date.now();
+  const active = Boolean(g?.until && g.until > now);
+  const mode = active ? (g.mode || (g.allowInput ? 'session' : 'observation')) : null;
+  return {
+    active,
+    grantId: active ? (g.grantId || null) : null,
+    mode,
+    pid: active ? g.pid : null,
+    hwnd: active ? g.hwnd : null,
+    processName: active ? (g.processName || null) : null,
+    windowTitle: active ? (g.windowTitle || null) : null,
+    zone: active ? (g.zone || null) : null,
+    allowInput: active ? Boolean(g.allowInput) : false,
+    allowClipboard: active ? Boolean(g.allowClipboard) : false,
+    confirmEachAction: active ? Boolean(g.confirmEachAction || mode === 'confirm') : false,
+    shots: active ? Boolean(g.shots) : false,
+    until: active ? g.until : 0,
+    remainingSec: active ? Math.max(0, Math.ceil((g.until - now) / 1000)) : 0,
+    fsConnectorAuthorized: getAuthorizationStatus().authorized,
   };
 }
 
@@ -813,13 +1011,17 @@ function finishJob(job, status) {
     logEvent('warn', 'panel', 'panel.job.cancelled', `Job panneau ${job.id} annulé.`, { jobId: job.id });
   }
   if (job.teamId) {
-    void deferred.recordMember(job.teamId, publicDeferredItems([{
+    void deferred.recordMember(job.teamId, {
       jobId: job.id,
       status,
+      agentId: job.agentId ?? null,
+      agentName: job.agentName ?? null,
       model: job.model || null,
+      startedAt: job.startedAt,
+      endedAt: job.endedAt,
       summary: String(job.summary || job.response || '').slice(0, 220),
       error: job.error ? String(job.error).slice(0, 200) : undefined,
-    }])[0]).catch(() => {});
+    }).catch(() => {});
   }
   const stored = {
     ...job,
@@ -829,7 +1031,58 @@ function finishJob(job, status) {
   };
   state.history = [stored, ...(state.history || []).filter((h) => String(h?.jobId || h?.id || '') !== String(job.id))].slice(0, HISTORY_LIMIT);
   saveState(state);
+  const waiters = jobDoneWaiters.get(job.id);
+  if (waiters?.length) {
+    jobDoneWaiters.delete(job.id);
+    for (const fn of waiters) {
+      try { fn(stored); } catch { /* ignore */ }
+    }
+  }
   pump();
+}
+
+function agentDispatchFingerprint(agent) {
+  return JSON.stringify([agent?.id, agent?.enabled === true, agent?.name, agent?.model,
+    agent?.routingProfile, agent?.prompt, agent?.description, agent?.outputContract,
+    agent?.promptVersion, agent?.permissions?.readFiles, agent?.permissions?.writeFiles,
+    agent?.permissions?.runCommands, agent?.permissions?.webSearch, agent?.permissions?.pcAccess]);
+}
+function agentPolicyFingerprint(st) {
+  return JSON.stringify([st?.credentialVersion, st?.permissionMode, st?.computerUseEnabled !== false,
+    st?.useClientTools !== false]);
+}
+function agentDispatchProblem(guard, currentAgent, currentState, workspaceInfo, workspaceConfirmed) {
+  if (!guard) return null;
+  if (!currentAgent || currentAgent.enabled !== true || agentDispatchFingerprint(currentAgent) !== guard.agent)
+    return 'Profil agent supprimé, désactivé ou modifié depuis la demande.';
+  if (agentPolicyFingerprint(currentState) !== guard.policy)
+    return 'Compte ou politique globale modifié depuis la demande.';
+  if (guard.workspaceRoot && (!workspaceInfo?.valid || workspaceInfo.root !== guard.workspaceRoot))
+    return 'Le dossier cible de la mission est devenu indisponible.';
+  if (guard.workspaceRoot && !guard.explicitWorkspace &&
+      (!workspaceConfirmed || currentState.lastWorkspaceRoot !== guard.workspaceRoot))
+    return 'La confirmation du dossier cible a changé.';
+  if (guard.mutates && !guard.workspaceRoot) return 'Une action de modification exige un dossier cible confirmé.';
+  return null;
+}
+function makeAgentDispatchGuard(agent, st, target, mutates) {
+  return { agent: agentDispatchFingerprint(agent), policy: agentPolicyFingerprint(st),
+    workspaceRoot: target.root || '', explicitWorkspace: target.explicit === true, mutates: Boolean(mutates) };
+}
+function assertAgentDispatch(job) {
+  if (!job.agentGuard) return;
+  const st = loadState(), g = job.agentGuard;
+  if (job.orchestraGuard && agentDispatchFingerprint(getAgent(job.orchestraGuard.id)) !== job.orchestraGuard.fingerprint)
+    throw new Error('Profil Orchestre modifié depuis la mise en file.');
+  if (job.liveComputerMode && (!getDesktopGrantView().active || !getDesktopGrantView().allowInput))
+    throw new Error('Autorisation de contrôle PC expirée.');
+  const reason = agentDispatchProblem(g, getAgent(job.agentId), st,
+    g.workspaceRoot ? inspectWorkspacePath(g.workspaceRoot) : null, workspaceView(st).workspaceRootConfirmed);
+  if (reason) throw new Error(reason);
+}
+function panelParallelLimit(st) {
+  if (st.mode === 'eco') return 1;
+  return Math.max(1, Math.min(20, Number.isInteger(st.maxParallel) ? st.maxParallel : 3));
 }
 
 async function runJob(job) {
@@ -844,16 +1097,16 @@ async function runJob(job) {
   };
 
   try {
-    state = profileState(loadState(), job.routingProfile);
+    assertAgentDispatch(job); state = profileState(loadState(), job.routingProfile);
     const q = await fetchQuota();
     const [{ ids, agentMap, metaMap }, imgBundle] = await Promise.all([
       fetchModels(),
       fetchImageModelsCached().catch(() => ({ models: DEFAULT_IMAGE_MODELS })),
     ]);
-    state = profileState(loadState(), job.routingProfile);
+    assertAgentDispatch(job); state = profileState(loadState(), job.routingProfile);
     const effectiveEffort = normalizeReasoningEffort(job.reasoningEffort || state.reasoningEffort, 'auto');
     state.reasoningEffort = effectiveEffort;
-    const wsRoot = job.imageJob ? '' : (job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || '');
+    const wsRoot = job.imageJob ? '' : (job.agentGuard ? job.agentGuard.workspaceRoot : (job.workspaceRoot || (workspaceView(state).workspaceRootConfirmed ? state.lastWorkspaceRoot : '') || ''));
     const preUseTools = Boolean(state.useClientTools !== false && wsRoot && job.executionMode !== 'patch');
     const hasImages = Boolean(job.attachScreenshot || job.imagePaths?.length || job.liveComputerMode);
     if (job.requestedImageModel && !imgBundle.models?.some((model) => model.id === job.requestedImageModel)) {
@@ -882,7 +1135,7 @@ async function runJob(job) {
     }
     if (route.needsApproval) {
       // Sécurité : ne jamais transformer « À demander » en erreur technique.
-      job.model = route.model;
+      job.routedModel = route.model; job.model = route.model;
       job.routeReason = route.reason;
       Object.assign(job, buildApprovalFields(route, state));
       job.approvalPrompt = job.rawTask ?? job.task;
@@ -890,7 +1143,7 @@ async function runJob(job) {
       finishJob(job, 'needs_approval');
       return;
     }
-    job.model = route.model;
+    job.routedModel = route.model; job.model = route.model;
     job.category = route.category || 'general';
     job.categoryLabel = route.categoryLabel || null;
     job.imageGenerationModel = route.imageGenerationModel || null;
@@ -943,32 +1196,35 @@ async function runJob(job) {
       ? createWorkspaceToolRunner({
         workspaceRoot: wsRoot,
         permissionMode: job.permissionMode,
+        executionMode: job.executionMode,
         capabilities: job.capabilities || null,
         jobId: job.id,
+        signal: ac.signal,
         onMutation: (list) => { recordActivity(job, 'Fichier modifié'); job.filesWritten = list; job.activityPhase = 'file_done'; },
         onCommand: (list) => { recordActivity(job, 'Fin de commande · code ' + (list.at(-1)?.exitCode ?? 'inconnu')); job.commandsRun = list; job.activityPhase = 'command_done'; },
         onChecklist: (list) => { job.checklist = list; job.activityPhase = 'plan'; },
       })
       : null;
 
-    logEvent('info', 'panel', 'panel.job.start', `Démarrage job panneau ${job.id} (${route.model}).`, { jobId: job.id, model: route.model, tools: clientTools.length, reasoningEffort: job.reasoningEffort, triggers: job.triggeredCapabilities });
+    logEvent('info', 'panel', 'panel.job.start', `Démarrage job panneau ${job.id} (${route.model}).`, { jobId: job.id, agentId: job.agentId || null, model: route.model, tools: clientTools.length, reasoningEffort: job.reasoningEffort, triggers: job.triggeredCapabilities });
 
-    const explicitChat = job.resumeChatId && state.directChats?.[panelModelKey(route.model, job.projectId)] === job.resumeChatId
+    const baseAgentInstr = String(job.agentInstructions || '').trim();
+    const explicitChat = job.resumeChatId && state.directChats?.[panelModelKey(route.model, job.projectId, job.agentId)] === job.resumeChatId
       ? job.resumeChatId : undefined;
     if (job.resumeChatId && !explicitChat) {
       throw new Error('La conversation ne correspond plus au modèle retenu. Reprends-la ou démarre une nouvelle session.');
     }
-    const usePersistent = !job.imageJob && job.executionMode !== 'dry-run' && state.reuseChat !== false;
+    const usePersistent = !job.imageJob && !job.parentOrchestraId && job.executionMode !== 'dry-run' && state.reuseChat !== false;
     const chatId = explicitChat || (usePersistent
-      ? await preparePanelChat(state, route.model, job.projectId, () => job.thoughts.push('Contexte de session compacté.'))
+      ? await preparePanelChat(state, route.model, job.projectId, () => job.thoughts.push('Contexte de session compacté.'), job.agentId)
       : undefined);
     if (chatId) job.chatId = chatId;
 
     let finalPrompt = route.prompt;
-    if (wsRoot && !chatId) {
+    if (wsRoot && (!chatId || baseAgentInstr)) {
       try { observePromptSignals(wsRoot, route.prompt); } catch { /* ignore */ }
-      const annex = buildTurn1Annex(wsRoot, { includeShortContext: Boolean(clientTools.length) });
-      if (annex) finalPrompt += `\n\n${annex}`;
+      const annex = buildTurn1Annex(wsRoot, { includeShortContext: Boolean(clientTools.length), task: route.prompt });
+      if (annex && !chatId) finalPrompt += `\n\n${annex}`;
     }
     let visionFileIds = job.fsFileIds || [];
     if (job.attachScreenshot || job.imagePaths?.length) {
@@ -1008,17 +1264,23 @@ async function runJob(job) {
         }
       }
 
-      if (job.liveComputerMode && job.permissionMode !== 'plan') {
+      if (job.liveComputerMode && (job.permissionMode !== 'plan' || job.pcAccess === 'autonomous')) {
+        const activeGrant = getDesktopGrantView();
+        if (!activeGrant.active || !activeGrant.allowInput) {
+          throw new Error('Contrôle PC autonome refusé : autorise d’abord une fenêtre cible (clavier/souris) avant de lancer une session PC.');
+        }
         const screenIdx = Number.isInteger(job.screenIndex) ? job.screenIndex : (Number(state.selectedScreenIndex ?? 0) || 0);
         const loopRes = await runAutonomousComputerLoop({
           state,
           goal: route.prompt,
+          agentInstructions: baseAgentInstr || undefined,
           model: route.model,
           chatId,
           screenIndex: screenIdx,
           maxSteps: job.maxComputerSteps || 6,
           permissionMode: job.permissionMode || state.permissionMode || 'acceptEdits',
           reasoningEffort: job.reasoningEffort || 'standard',
+          enforceGrant: true,
           signal: ac.signal,
           executeComputerAction,
           uploadFile: uploadFileToFs,
@@ -1031,6 +1293,7 @@ async function runJob(job) {
             quotaRemainingPct: q?.remainingPct ?? null,
             agentMap,
             instructions: req.instructions,
+            alwaysSendInstructions: Boolean(req.alwaysSendInstructions),
             prompt: req.prompt,
             fileIds: req.fileIds,
             chatId: req.chatId,
@@ -1039,7 +1302,7 @@ async function runJob(job) {
             onChatId: (cid) => {
               if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
               job.chatId = cid;
-              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId, job.agentId);
             },
             onText: (d) => {
               job.activityPhase = 'response';
@@ -1057,18 +1320,47 @@ async function runJob(job) {
         flushThought();
         job.chatId = loopRes.chatId ?? job.chatId;
         job.model = loopRes.model ?? job.model;
-        if (usePersistent && loopRes.chatId) rememberPanelChat(loopRes.chatId, job.model || route.model, job.projectId);
+        if (usePersistent && loopRes.chatId) rememberPanelChat(loopRes.chatId, job.model || route.model, job.projectId, job.agentId);
         job.computerSteps = loopRes.steps;
         job.toolTurns = loopRes.stepsCount;
+        job.stopReason = loopRes.stopReason || (loopRes.finished ? 'done' : 'incomplete');
+        job.needsConfirmation = Boolean(loopRes.needsConfirmation);
         job.response = String(loopRes.text || '').slice(0, 160_000);
         job.summary = job.response.slice(0, 400);
         quotaCache = null;
         void fetchQuota(true).catch(() => null);
-        finishJob(job, 'done');
+        if (loopRes.needsConfirmation) {
+          job.approvalMessage = loopRes.confirmationReason || 'Confirmation requise pour une action PC sensible.';
+          finishJob(job, 'needs_approval');
+        } else if (!loopRes.finished) {
+          job.error = `Boucle PC incomplète (${job.stopReason}) après ${loopRes.stepsCount} étape(s).`;
+          finishJob(job, 'error');
+        } else {
+          finishJob(job, 'done');
+        }
         return;
       }
+      const fallbackRoleInstr = [
+        baseAgentInstr,
+        panelInstructions(job.executionMode, {
+          reasoningEffort: job.reasoningEffort,
+          enableCanvas: Boolean(route.enableCanvas),
+          enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
+          complexityLevel: route.complexity?.level || 'medium',
+          category: route.category || 'general',
+          promptText: route.prompt,
+        }) + visionSuffix,
+      ].filter(Boolean).join('\n\n');
+      const primaryRoleInstr = clientTools.length
+        ? [
+          baseAgentInstr,
+          buildToolInstructions({ clientTools, workspaceRoot: wsRoot, files: job.files, maxToolTurns })
+            + buildComplexityDirective({ complexityLevel: route.complexity?.level || 'medium', category: route.category, executionMode: job.executionMode, hasTools: true })
+            + visionSuffix,
+        ].filter(Boolean).join('\n\n')
+        : fallbackRoleInstr;
       try {
-        result = await streamGenerationWithRefusalFallback({
+        assertAgentDispatch(job); result = await streamGenerationWithRefusalFallback({
           state,
           model: route.model,
           fallbackChain: route.fallbackChain,
@@ -1079,25 +1371,9 @@ async function runJob(job) {
           quotaBypass: Boolean(route.quotaBypass),
           quotaRemainingPct: q?.remainingPct ?? null,
           agentMap,
-          instructions: (clientTools.length
-            ? buildToolInstructions({ clientTools, workspaceRoot: wsRoot, files: job.files, maxToolTurns })
-              + buildComplexityDirective({ complexityLevel: route.complexity?.level || 'medium', category: route.category, executionMode: job.executionMode, hasTools: true })
-            : panelInstructions(job.executionMode, {
-              reasoningEffort: job.reasoningEffort,
-              enableCanvas: Boolean(route.enableCanvas),
-              enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
-              complexityLevel: route.complexity?.level || 'medium',
-              category: route.category || 'general',
-              promptText: route.prompt,
-            })) + visionSuffix,
-          fallbackInstructions: panelInstructions(job.executionMode, {
-            reasoningEffort: job.reasoningEffort,
-            enableCanvas: Boolean(route.enableCanvas),
-            enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
-            complexityLevel: route.complexity?.level || 'medium',
-            category: route.category || 'general',
-            promptText: route.prompt,
-          }) + visionSuffix,
+          instructions: primaryRoleInstr,
+          fallbackInstructions: fallbackRoleInstr,
+          alwaysSendInstructions: Boolean(baseAgentInstr),
           fileIds: visionFileIds,
           projectId: job.projectId,
           prompt: finalPrompt,
@@ -1158,7 +1434,7 @@ async function runJob(job) {
           onChatId: (cid) => {
             if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
             job.chatId = cid;
-            if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+            if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId, job.agentId);
           },
           onText: (d) => {
             job.activityPhase = 'response';
@@ -1190,7 +1466,7 @@ async function runJob(job) {
         const status = Number(err?.status ?? 0);
         if (!clientTools.length && !explicitChat && !err?.noPlanB && !ac.signal.aborted && status !== 401 && status !== 403 && Boolean(chatId)) {
           job.thoughts.push('Plan B automatique : nouvel essai sur session neuve isolée…');
-          result = await streamGenerationWithRefusalFallback({
+          assertAgentDispatch(job); result = await streamGenerationWithRefusalFallback({
             state,
             model: route.model,
             fallbackChain: route.fallbackChain,
@@ -1201,13 +1477,10 @@ async function runJob(job) {
             quotaBypass: Boolean(route.quotaBypass),
             quotaRemainingPct: q?.remainingPct ?? null,
             agentMap,
-            instructions: panelInstructions(job.executionMode, {
-              reasoningEffort: job.reasoningEffort,
-              enableCanvas: Boolean(route.enableCanvas),
-              enableWebSearch: Boolean(route.enableWebSearch && (route.category === 'web_research' || job.webSearchMode === 'on')),
-            }) + visionSuffix,
+            instructions: fallbackRoleInstr,
+            alwaysSendInstructions: Boolean(baseAgentInstr),
             fileIds: visionFileIds,
-            prompt: route.prompt,
+            prompt: finalPrompt,
             chatId: undefined,
             projectId: job.projectId,
             clientTools: [],
@@ -1222,7 +1495,7 @@ async function runJob(job) {
             onChatId: (cid) => {
               if (job.chatId && cid && job.chatId !== cid) forgetPanelChat(job.chatId);
               job.chatId = cid;
-              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId);
+              if (usePersistent && cid) rememberPanelChat(cid, job.model || route.model, job.projectId, job.agentId);
             },
             onText: (d) => {
               job.activityPhase = 'response';
@@ -1246,9 +1519,9 @@ async function runJob(job) {
     }
     flushThought();
     job.chatId = result.chatId ?? job.chatId;
-    job.model = result.model ?? job.model;
+    job.reportedModel = result.model ?? null; job.model = result.model ?? job.model;
     if (usePersistent && !result.toolLimitReached && result.chatId) {
-      rememberPanelChat(result.chatId, job.model || route.model, job.projectId);
+      rememberPanelChat(result.chatId, job.model || route.model, job.projectId, job.agentId);
       if (state.autoSyncFsProject && wsRoot) {
         void syncWorkspaceToFsProject(fsJson, state, { workspaceRoot: wsRoot, chatId: result.chatId }).catch(() => null);
       }
@@ -1317,9 +1590,7 @@ async function runJob(job) {
 
 function pump() {
   state = loadState();
-  const hasTeamOrDuel = queue.some((j) => Boolean(j.teamId || /^\[ATG\]\s*\[Duel/.test(String(j.title || ''))));
-  const baseLimit = state.mode === 'eco' ? 1 : (state.maxParallel ?? 3);
-  const limit = state.mode === 'eco' ? 1 : Math.max(baseLimit, hasTeamOrDuel ? 4 : baseLimit);
+  const limit = panelParallelLimit(state);
   while (running.size < limit && queue.length) {
     const job = queue.shift();
     void runJob(job);
@@ -1358,7 +1629,7 @@ app.page('/', () => {
     headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' },
   });
 });
-for (const fileName of ['interactions.js', 'interactions.css', 'panel.css', 'panel-api.js', 'panel-state.js', 'setup.js', 'setup.css', 'agents-panel.js', 'agents-panel.css']) {
+for (const fileName of ['interactions.js', 'interactions.css', 'panel.css', 'panel-api.js', 'panel-state.js', 'setup.js', 'setup.css', 'agents-panel.js', 'agents-panel.css', 'mcp-layout-v4.js', 'mcp-layout-v4.css', 'settings-layout-v4.js', 'settings-layout-v4.css']) {
   app.page(`/${fileName}`, () => {
     const raw = readFileSync(join(__dirname, fileName), 'utf-8');
     const st = statSync(join(__dirname, fileName));
@@ -1482,6 +1753,7 @@ app.api('/api/state', async () => {
     release,
     stateRecovery: Boolean(state.stateRecovery),
     serviceStale: serviceMtime() !== loadedServiceMtime,
+    mcpReloadNeeded: isMcpReloadNeeded(),
     uiMtime: (() => { try { return Math.round(statSync(join(__dirname, 'index.html')).mtimeMs); } catch { return 0; } })(),
     hasKey: credential.configured === true,
     credential,
@@ -2029,6 +2301,71 @@ app.api('/api/workspace', (data) => {
   return { ok: true, ...workspaceView(state) };
 });
 
+app.api('/api/workspace/suggestions', () => {
+  state = loadState();
+  const recent = (Array.isArray(state.recentWorkspaces) ? state.recentWorkspaces : [])
+    .map((p) => String(p || '').trim())
+    .filter((p) => { try { return p && inspectWorkspacePath(p).valid; } catch { return false; } })
+    .slice(0, 12);
+  const seen = new Set(recent.map((p) => normalizeWsKeyPanel(p)));
+  const current = String(state.lastWorkspaceRoot || '').trim();
+  if (current && inspectWorkspacePath(current).valid && !seen.has(normalizeWsKeyPanel(current))) {
+    recent.unshift(resolve(current));
+    seen.add(normalizeWsKeyPanel(current));
+  }
+  const discovered = [];
+  const parents = new Set(recent.slice(0, 4).map((p) => dirname(resolve(p))));
+  for (const parent of parents) {
+    try {
+      if (!parent || !existsSync(parent)) continue;
+      for (const entry of readdirSync(parent, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const full = resolve(parent, entry.name);
+        const key = normalizeWsKeyPanel(full);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        discovered.push(full);
+        if (discovered.length >= 10) break;
+      }
+    } catch { /* ignore unreadable parent */ }
+    if (discovered.length >= 10) break;
+  }
+  return {
+    ok: true,
+    recent: recent.map((path) => ({ path, name: basename(path.replace(/[\\/]+$/, '')) || path })),
+    discovered: discovered.map((path) => ({ path, name: basename(path.replace(/[\\/]+$/, '')) || path })),
+  };
+});
+
+app.api('/api/workspace/pick', async () => {
+  if (process.platform !== 'win32') {
+    throw new ApiError(501, 'PICKER_UNSUPPORTED', 'Sélecteur natif disponible sous Windows uniquement ; colle le chemin manuellement.');
+  }
+  state = loadState();
+  const initial = String(state.lastWorkspaceRoot || '').trim();
+  const psScript = [
+    'Add-Type -AssemblyName System.Windows.Forms | Out-Null',
+    '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
+    '$dlg.Description = "Choisis le dossier de travail pour France Student [ATG]"',
+    '$dlg.ShowNewFolderButton = $false',
+    initial && existsSync(initial) ? `$dlg.SelectedPath = ${JSON.stringify(resolve(initial))}` : '',
+    '$top = New-Object System.Windows.Forms.Form; $top.TopMost = $true',
+    '$res = $dlg.ShowDialog($top)',
+    'if ($res -eq [System.Windows.Forms.DialogResult]::OK -and $dlg.SelectedPath) { [Console]::Out.Write($dlg.SelectedPath) }',
+  ].filter(Boolean).join('; ');
+  const selected = await new Promise((resolvePromise, rejectPromise) => {
+    execFile('powershell.exe', ['-NoProfile', '-STA', '-Command', psScript], { timeout: 120_000, windowsHide: false }, (err, stdout) => {
+      if (err) return rejectPromise(new ApiError(500, 'PICKER_FAILED', 'Impossible d’ouvrir le sélecteur de dossier.'));
+      resolvePromise(String(stdout || '').trim());
+    });
+  });
+  if (!selected) return { ok: true, cancelled: true, ...workspaceView(state) };
+  applyWorkspaceUpdate(state, selected, 'picker');
+  saveState(state);
+  logEvent('info', 'panel', 'workspace.set', `Workspace sélectionné : ${state.lastWorkspaceRoot}`);
+  return { ok: true, cancelled: false, ...workspaceView(state) };
+});
+
 app.api('/api/bridge-diagnostics', async () => {
   const probes = [
     ['Chrome', 'Extension testée 1.3.0', () => getChromeBridgeStatus(), (v) => [v.connected ? 'Connecté' : 'Sans liaison', v.extVersion]],
@@ -2048,15 +2385,82 @@ app.api('/api/bridge-diagnostics', async () => {
   };
 });
 
+function stopAllComputerJobs() {
+  let stopped = 0;
+  const queuedPc = [];
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const j = queue[i];
+    if (j?.liveComputerMode || (j?.pcAccess && j.pcAccess !== 'none')) {
+      queue.splice(i, 1);
+      queuedPc.push(j);
+    }
+  }
+  for (const j of queuedPc) {
+    j.error = 'Arrêt d’urgence du contrôle PC.';
+    finishJob(j, 'cancelled');
+    stopped++;
+  }
+  for (const [id, j] of jobs.entries()) {
+    if (j?.liveComputerMode || (j?.pcAccess && j.pcAccess !== 'none')) {
+      const ac = running.get(id);
+      if (ac) {
+        ac.abort();
+        stopped++;
+      }
+    }
+  }
+  // Cross-process cancel for active MCP server computer-use jobs
+  try {
+    for (const lj of readLiveJobs()) {
+      const lid = lj?.jobId || lj?.id;
+      if (lid && (lj.liveComputerMode || (Array.isArray(lj.computerSteps) && lj.computerSteps.length > 0))) {
+        requestCancelJob(lid);
+        if (lj.chatId) void cancelRemoteChatStream(fsJson, loadState(), lj.chatId);
+        stopped++;
+      }
+    }
+  } catch {}
+  return stopped;
+}
+
 app.api('/api/desktop-access', async (data) => {
-  if (data?.op === 'stop') return desktopAccess('stop');
+  if (data?.op === 'stop') {
+    const stopRes = desktopAccess('stop');
+    const abortedJobs = stopAllComputerJobs();
+    logEvent('warn', 'computer', 'computer.emergency_stop', `Arrêt d’urgence PC (${abortedJobs} job(s) interrompu(s)).`);
+    return { ...stopRes, abortedJobs, pendingApprovals: [], grant: getDesktopGrantView() };
+  }
+  if (data?.op === 'audit') {
+    return { ok: true, entries: readDesktopAudit({ limit: data?.limit ?? 40 }), grant: getDesktopGrantView() };
+  }
+  if (data?.op === 'approvals') {
+    return { ok: true, approvals: listDesktopActionApprovals(), grant: getDesktopGrantView() };
+  }
+  if (data?.op === 'approve' || data?.op === 'deny') {
+    const resolved = resolveDesktopActionApproval(data?.id, { approve: data.op === 'approve' });
+    return { ok: true, approval: resolved, approvals: listDesktopActionApprovals(), grant: getDesktopGrantView() };
+  }
+  if (data?.op === 'request_approval') {
+    if (loadState().computerUseEnabled === false) throw new Error('Bureau désactivé');
+    const approval = requestDesktopActionApproval({ action: data?.action, params: data?.params || {} });
+    return { ok: true, approval, approvals: listDesktopActionApprovals(), grant: getDesktopGrantView() };
+  }
   if (loadState().computerUseEnabled === false) throw new Error('Bureau désactivé');
   if (data?.op === 'list') {
     const res = await executeComputerAction({ action: 'windows' }, { localPreview: true });
-    return { windows: (res.windows || []).filter((w) => w.hwnd), grant: desktopAccess() };
+    return {
+      windows: (res.windows || []).filter((w) => w.hwnd),
+      grant: getDesktopGrantView(),
+      approvals: listDesktopActionApprovals(),
+      recentAudit: readDesktopAudit({ limit: 15 }),
+      pcProfile: getComputerControlProfile(),
+    };
   }
-  if (data?.op === 'allow') return desktopAccess('allow', data);
-  return desktopAccess();
+  if (data?.op === 'allow') {
+    const rawGrant = desktopAccess('allow', data);
+    return { ok: true, ...rawGrant, grant: getDesktopGrantView() };
+  }
+  return getDesktopGrantView();
 });
 
 projectActions(app, { workspaceView, modelCache: () => modelCache, profiles: ROUTING_PROFILES });
@@ -2093,11 +2497,27 @@ app.api('/api/computer', async (data) => {
     params.screenIndex = Number(state.selectedScreenIndex ?? 0) || 0;
   }
   const activeGrant = desktopAccess();
-  return await executeComputerAction(params, {
-    permissionMode: state.permissionMode || 'acceptEdits',
-    computerUseEnabled: state.computerUseEnabled !== false,
-    enforceGrant: Boolean(activeGrant?.until || data?.enforceGrant === true),
-  });
+  const previewReadOnly = new Set(['windows', 'screen_info', 'screenshot']);
+  const needsGrant = !previewReadOnly.has(String(params.action || '')) || Boolean(activeGrant?.until || data?.enforceGrant === true);
+  const wsInfo = workspaceView(state);
+  try {
+    return await executeComputerAction(params, {
+      permissionMode: state.permissionMode || 'acceptEdits',
+      computerUseEnabled: state.computerUseEnabled !== false,
+      enforceGrant: needsGrant,
+      workspaceRoot: wsInfo.workspaceRootConfirmed ? wsInfo.workspaceRoot : '',
+      approvalId: params.approvalId,
+    });
+  } catch (err) {
+    if (err?.code === 'APPROVAL_REQUIRED') {
+      if (err.approvalReason === 'missing_approval') {
+        const approval = requestDesktopActionApproval({ action: params.action, params });
+        return { ok: false, blocked: true, code: 'APPROVAL_REQUIRED', approval, error: err.message };
+      }
+      return { ok: false, blocked: true, code: 'APPROVAL_REQUIRED', approvalReason: err.approvalReason, error: err.message };
+    }
+    throw err;
+  }
 });
 
 app.api('/api/thinking', async (data) => {
@@ -2111,22 +2531,246 @@ app.api('/api/canvas', async (data) => {
   return await executeCanvasAction(data);
 });
 
-app.api('/api/agents', async (data) => {
+app.api('/api/agents', async (data, req) => {
+  if (req?.method && String(req.method).toUpperCase() !== 'POST') {
+    throw new ApiError(405, 'METHOD_NOT_ALLOWED', 'Méthode HTTP non autorisée : POST requis.');
+  }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    throw new ApiError(400, 'INVALID_JSON', 'Corps JSON objet attendu.');
+  }
   const op = String(data?.op || 'list').trim().toLowerCase();
   if (op === 'list') {
     const st = loadState();
     const cachedIds = Array.isArray(modelCache?.ids) ? modelCache.ids : [];
     const cred = await apiCredentialStatus(st);
-    const hasLiveConn = Boolean(st.hasKey || cred?.configured || cred?.hasKey || cachedIds.length > 0);
+    const configured = Boolean(st.hasKey || cred?.configured || cred?.hasKey);
+    const connectionState = cachedIds.length > 0 ? 'ready' : (configured ? 'configured' : 'disconnected');
+    const activeJobs = [...jobs.values()].filter((j) => j.agentId && !j.parentOrchestraId);
+    const activeAgents = [...new Set([...jobs.values()].map((j) => j.agentId).filter(Boolean))];
+    const activeMissions = activeJobs.map((j) => ({
+      id: j.id,
+      agentId: j.agentId,
+      agentName: j.agentName || j.agentId,
+      phase: j.phase || 'EXÉCUTION',
+      model: j.model || null,
+      task: String(j.task || '').slice(0, 220),
+      startedAt: j.startedAt || Date.now(),
+      orchestrated: Boolean(j.orchestraPlan || j.agentId === 'orchestre'),
+      orchestraPlan: j.orchestraPlan || null,
+      orchestraSteps: Array.isArray(j.orchestraSteps) ? j.orchestraSteps : [],
+    }));
+    const agentStats = {};
+    const recentRuns = {};
+    for (const h of Array.isArray(st.history) ? st.history : []) {
+      const aid = h?.agentId;
+      if (!aid || h.parentOrchestraId) continue;
+      if (!agentStats[aid]) {
+        agentStats[aid] = { runs: 0, okCount: 0, failCount: 0, lastAt: null, lastStatus: null, lastModel: null };
+        recentRuns[aid] = [];
+      }
+      const bucket = agentStats[aid];
+      bucket.runs += 1;
+      if (h.status === 'done') bucket.okCount += 1;
+      else if (h.status === 'error' || h.status === 'cancelled') bucket.failCount += 1;
+      if (!bucket.lastAt) {
+        bucket.lastAt = h.finishedAt || h.createdAt || null;
+        bucket.lastStatus = h.status || 'done';
+        bucket.lastModel = h.model || null;
+      }
+      if (recentRuns[aid].length < 3) {
+        recentRuns[aid].push({
+          id: h.jobId || h.id || '',
+          status: h.status || 'done',
+          model: h.model || 'Auto',
+          at: h.finishedAt || h.createdAt || null,
+          durationMs: Number(h.durationMs) || 0,
+          task: String(h.userTask || h.task || '').slice(0, 200),
+          verdict: h.orchestraVerdict || null,
+          filesCount: Array.isArray(h.filesWritten) ? h.filesWritten.length : 0,
+          filesWritten: Array.isArray(h.filesWritten) ? h.filesWritten.slice(0, 12) : [],
+          commandsCount: Array.isArray(h.commandsRun) ? h.commandsRun.length : 0,
+          summary: String(h.response || h.error || '').slice(0, 900),
+        });
+      }
+    }
     return {
       ok: true,
       agents: listAgents(),
       gallery: AGENT_ICON_GALLERY,
+      quickPrompts: AGENT_QUICK_PROMPTS,
+      templates: AGENT_ROLE_TEMPLATES,
       pcProfile: getComputerControlProfile(),
+      desktopGrant: getDesktopGrantView(),
+      storeMeta: getAgentsStoreMeta(),
+      maxPromptLen: MAX_PROMPT_LEN,
+      globalPermissionMode: PERMISSION_MODES.includes(st.permissionMode) ? st.permissionMode : 'acceptEdits',
+      useClientTools: st.useClientTools !== false,
+      computerUseEnabled: st.computerUseEnabled !== false,
       autoDelegate: st.autoDelegate !== false,
-      connected: hasLiveConn,
+      connectionState,
+      connected: connectionState === 'ready',
+      configured,
       modelCount: cachedIds.length,
+      activeAgents,
+      activeMissions,
+      agentStats,
+      recentRuns,
     };
+  }
+  if (op === 'pc_status') {
+    return {
+      ok: true,
+      desktopGrant: getDesktopGrantView(),
+      pcProfile: getComputerControlProfile(),
+      pendingApprovals: listDesktopActionApprovals(),
+      recentAudit: readDesktopAudit({ limit: 25 }),
+      fsConnectorAuthorized: getAuthorizationStatus().authorized,
+    };
+  }
+  if (op === 'pc_stop') {
+    desktopAccess('stop');
+    const abortedJobs = stopAllComputerJobs();
+    logEvent('warn', 'agents', 'agents.pc_stop', `Arrêt immédiat du contrôle PC demandé depuis le panneau Agents (${abortedJobs} job(s) interrompu(s)).`);
+    return { ok: true, abortedJobs, desktopGrant: getDesktopGrantView() };
+  }
+  if (op === 'conversations') {
+    const st = loadState();
+    const regFile = join(process.env.FS_ATG_STATE_DIR ? resolve(process.env.FS_ATG_STATE_DIR) : __dirname, '.fsatg_conversations.json');
+    const wsRoot = String(data?.workspaceRoot || st.lastWorkspaceRoot || '').trim();
+    const accountScope = resolveStableAccountScope(st);
+    const projectScope = resolveCanonicalProjectScope(wsRoot);
+    const registry = await inspectConversationRegistry({ registryFile: regFile, accountScope, projectScope, roleIds: DEFAULT_ROLE_IDS });
+    const authorization = getAuthorizationStatus();
+    const remote = data?.includeRemote === true
+      ? await inspectAccountChatQuotaReadOnly(st, fsJson).catch((err) => ({ available: false, informationalOnly: true, error: String(err?.message || err).slice(0, 140) }))
+      : null;
+    return { ok: true, authorization, registry, remote, workspaceRoot: wsRoot || null };
+  }
+  if (op === 'conversations_unlock') {
+    const regFile = join(process.env.FS_ATG_STATE_DIR ? resolve(process.env.FS_ATG_STATE_DIR) : __dirname, '.fsatg_conversations.json');
+    return await clearStaleConversationLock(regFile);
+  }
+  if (op === 'manual_missions_list') {
+    const st = loadState();
+    const ws = String(data?.workspaceRoot || st.lastWorkspaceRoot || '').trim();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const all = await listManualMissions({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      projectScope: resolveCanonicalProjectScope(ws),
+      workspaceRoot: ws,
+      includeArchived: data?.includeArchived === true,
+    });
+    const missions = await listManualMissions({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      projectScope: resolveCanonicalProjectScope(ws),
+      workspaceRoot: ws,
+      includeArchived: data?.includeArchived === true,
+      offset: data?.offset || 0,
+      limit: data?.limit || 0,
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, totalCount: all.length, missions, workspaceRoot: ws || null };
+  }
+  if (op === 'manual_mission_archive') {
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const mission = await archiveManualMission({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+      archived: data?.archived !== false,
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, mission };
+  }
+  if (op === 'manual_mission_create') {
+    const st = loadState();
+    const ws = String(data?.workspaceRoot || st.lastWorkspaceRoot || '').trim();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const mission = await createManualMission({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      projectScope: resolveCanonicalProjectScope(ws),
+      workspaceRoot: ws,
+      title: data?.title,
+      task: data?.task,
+      roleIds: data?.roleIds,
+      agents: listAgents(),
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, mission };
+  }
+  if (op === 'manual_mission_brief') {
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    return await buildManualStepBrief({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+      stepId: data?.stepId,
+      agents: listAgents(),
+      markCopied: data?.markCopied !== false,
+      newAttempt: data?.newAttempt === true,
+    });
+  }
+  if (op === 'manual_mission_import') {
+    const rawResp = data?.responseText;
+    if (typeof rawResp !== 'string') {
+      throw new ApiError(400, 'INVALID_PAYLOAD', 'Le champ responseText doit être une chaîne de caractères.');
+    }
+    if (Buffer.byteLength(rawResp, 'utf8') > MAX_RESPONSE_BYTES) {
+      throw new ApiError(413, 'PAYLOAD_TOO_LARGE', `Réponse trop volumineuse (max ${MAX_RESPONSE_BYTES} octets).`);
+    }
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const mission = await importManualStepResponse({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+      stepId: data?.stepId,
+      responseText: rawResp,
+      modelReported: data?.modelReported,
+      attemptId: data?.attemptId,
+      briefDigest: data?.briefDigest,
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, duplicate: Boolean(mission.duplicate), idempotent: Boolean(mission.idempotent), mission };
+  }
+  if (op === 'manual_mission_review') {
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const mission = await reviewManualStep({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+      stepId: data?.stepId,
+      verdict: data?.verdict,
+      note: data?.note,
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, mission };
+  }
+  if (op === 'manual_mission_step') {
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    return { ok: true, step: await getManualStepDetail({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+      stepId: data?.stepId,
+    }) };
+  }
+  if (op === 'manual_mission_cancel') {
+    const st = loadState();
+    const registryFile = manualMissionsRegistryPath(__dirname);
+    const mission = await cancelManualMission({
+      registryFile,
+      accountScope: resolveStableAccountScope(st),
+      missionId: data?.missionId,
+    });
+    return { ok: true, mode: 'manual-import', automaticDelegation: false, mission };
+  }
+  if (op === 'clone') {
+    const cloned = duplicateAgent(data?.id, { name: data?.name });
+    logEvent('info', 'agents', 'agents.clone', `Agent dupliqué : ${cloned.name} (${cloned.id})`);
+    return { ok: true, agent: cloned, agents: listAgents() };
   }
   if (op === 'save') {
     const saved = saveAgent(data?.agent || data);
@@ -2149,43 +2793,298 @@ app.api('/api/agents', async (data) => {
     return { ok: true, agent: restored, agents: listAgents() };
   }
   if (op === 'run') {
+    const reqId = typeof data?.requestId === 'string' ? data.requestId.trim() : '';
+    if (reqId) {
+      const now = Date.now();
+      for (const [k, v] of recentAgentRequests.entries()) {
+        if (now - v.at > 60_000) recentAgentRequests.delete(k);
+      }
+      const dup = recentAgentRequests.get(reqId);
+      if (dup) return dup.result;
+    }
     const agent = getAgent(data?.id);
     if (!agent) throw new ApiError(404, 'AGENT_NOT_FOUND', 'Agent introuvable.');
     if (!agent.enabled) throw new ApiError(400, 'AGENT_DISABLED', `L’agent « ${agent.name} » est désactivé.`);
     const userTask = String(data?.task || '').trim();
     if (!userTask) throw new ApiError(400, 'EMPTY_TASK', 'Indique une tâche à confier à cet agent.');
-    const brief = buildAgentExecutionBrief(agent, userTask);
-    const st = profileState(loadState(), brief.routingProfile);
-    const writeRequested = isWriteRequested(brief.permissionMode, brief.executionMode, st.useClientTools !== false);
-    const target = resolveTargetWorkspace(String(data?.workspaceRoot || '').trim(), st, { requireForWrite: writeRequested });
+    const rawSt = loadState();
+    const globalPermMode = PERMISSION_MODES.includes(rawSt.permissionMode) ? rawSt.permissionMode : 'acceptEdits';
+    const baseSt = profileState(rawSt, agent.routingProfile || 'auto');
+    const preBrief = buildAgentExecutionBrief(agent, userTask, {
+      globalPermissionMode: globalPermMode,
+      computerUseEnabled: rawSt.computerUseEnabled !== false,
+      useClientTools: rawSt.useClientTools !== false,
+    });
+    if (preBrief.pcAccess === 'autonomous') {
+      const grant = getDesktopGrantView();
+      if (!grant.active || !grant.allowInput) {
+        throw new ApiError(403, 'PC_GRANT_REQUIRED', 'Contrôle PC autonome bloqué : autorise d’abord une fenêtre cible (souris/clavier) depuis la fenêtre de lancement ou Réglages > Ponts locaux.');
+      }
+    }
+    const useOrchestra = agent.id === 'orchestre' && data?.orchestrate !== false;
+    if (useOrchestra) {
+      const authStatus = getAuthorizationStatus();
+      if (!authStatus.authorized) {
+        throw new ApiError(403, 'PROVIDER_NOT_AUTHORIZED', 'Délégation automatique multi-agent indisponible : aucune connexion France Student officiellement autorisée. Utilise le mode manuel (Copier brief / Importer réponse FS).');
+      }
+    }
+    const approvalOf = String(data?.approvalOf || '').trim();
+    if (approvalOf) {
+      const hs = loadState();
+      const before = (hs.history || []).length;
+      hs.history = (hs.history || []).filter((h) => !(String(h.jobId || h.id || '') === approvalOf && h.status === 'needs_approval'));
+      if (hs.history.length !== before) saveState(hs, { replaceHistory: true });
+    }
+    const writeRequested = isWriteRequested(preBrief.permissionMode, preBrief.executionMode, baseSt.useClientTools !== false);
+    const target = resolveTargetWorkspace(String(data?.workspaceRoot || '').trim(), baseSt, { requireForWrite: writeRequested });
+    const binding = rawSt.fsWorkspaceProjects?.[target.root];
+    const projectId = binding?.credentialVersion === rawSt.credentialVersion ? binding?.id || null : null;
+
+    if (useOrchestra) {
+      const specialists = listAgents().filter((a) => a.enabled && a.id !== 'orchestre');
+      const orchJobId = randomUUID().slice(0, 8);
+      const orchAc = new AbortController();
+      orchestraControllers.set(orchJobId, orchAc);
+      const team = await deferred.createTeam({
+        title: `Orchestre · ${userTask.split('\n')[0].slice(0, 64)}`,
+        credentialVersion: rawSt.credentialVersion,
+        members: [],
+      }).catch(() => null);
+      const orchJob = {
+        id: orchJobId,
+        teamId: team?.id || null,
+        title: `${ATG} [Orchestre] ${userTask.split('\n')[0].slice(0, 56)}`,
+        task: userTask,
+        rawTask: userTask,
+        agentId: agent.id,
+        agentName: agent.name,
+        agentPromptVersion: preBrief.agentPromptVersion,
+        workspaceRoot: target.root || undefined,
+        projectId,
+        executionMode: 'plan',
+        permissionMode: preBrief.permissionMode,
+        routingProfile: agent.routingProfile || 'auto',
+        orchestraSteps: [],
+        orchestraPlan: null,
+        orchestraVerdict: null,
+        status: 'running',
+        activityPhase: 'plan',
+        createdAt: Date.now(),
+        startedAt: Date.now(),
+        receivedChars: 0,
+        thoughts: [`Orchestre multi-agent démarré · ${specialists.length} spécialiste(s) actif(s)`],
+        activityLog: [{ at: Date.now(), kind: 'team', status: 'running', label: 'Orchestre · Planification', detail: `${specialists.length} spécialiste(s) actif(s)` }],
+        checklist: [],
+        filesWritten: [],
+        commandsRun: [],
+        response: '',
+        summary: 'Orchestre planifie la mission…',
+      };
+      jobs.set(orchJobId, orchJob);
+      logEvent('info', 'agents', 'agents.orchestra.start', `Mission multi-agent Orchestre lancée (${orchJobId})`, { specialists: specialists.map((s) => s.id) });
+
+      void (async () => {
+        try {
+          const outcome = await runOrchestratedMission({
+            userTask,
+            orchestraAgent: agent,
+            specialists,
+            workspaceRoot: target.root || '',
+            signal: orchAc.signal,
+            maxParallel: Math.min(2, panelParallelLimit(rawSt)),
+            allowFallback: false,
+            maxRepairPasses: rawSt.permissionMode === 'full' ? 1 : 0,
+            onEvent: (ev) => {
+              if (ev.type === 'plan.started') {
+                orchJob.summary = ev.label;
+                orchJob.thoughts.push(ev.label);
+              } else if (ev.type === 'plan.fallback') {
+                recordActivity(orchJob, 'Plan de repli déterministe', { kind: 'fallback', status: 'info', detail: ev.label });
+                orchJob.thoughts.push(ev.label);
+              } else if (ev.type === 'plan.created') {
+                orchJob.orchestraPlan = { goal: ev.plan.goal, summary: ev.plan.summary, fallback: Boolean(ev.fallbackUsed), steps: ev.plan.steps.map((s) => ({ id: s.id, agentId: s.agentId, agentName: s.agentName, title: s.title, dependsOn: s.dependsOn })) };
+                orchJob.checklist = ev.plan.steps.map((s) => ({ id: s.id, text: `${s.agentName} · ${s.title}`, status: 'pending' }));
+                orchJob.summary = ev.label;
+                recordActivity(orchJob, 'Plan multi-agent validé', { kind: 'plan', status: 'ok', detail: `${ev.plan.steps.length} étape(s)` });
+              } else if (ev.type === 'step.started') {
+                const ci = orchJob.checklist.find((c) => c.id === ev.step.id);
+                if (ci) ci.status = 'in_progress';
+                orchJob.summary = `Étape en cours : ${ev.step.agentName || ev.agent.name} — ${ev.step.title}`;
+                recordActivity(orchJob, `${ev.agent.name} · ${ev.step.title}`, { kind: 'team', status: 'running' });
+              } else if (ev.type === 'step.completed' || ev.type === 'step.skipped') {
+                const ci = orchJob.checklist.find((c) => c.id === ev.step.id);
+                if (ci) ci.status = ev.step.status;
+                orchJob.orchestraSteps = [...(orchJob.orchestraSteps || []), { id: ev.step.id, agentId: ev.step.agentId, agentName: ev.step.agentName, title: ev.step.title, status: ev.step.status, model: ev.step.model, requestedModel: ev.step.requestedModel ?? null, routedModel: ev.step.routedModel ?? null, reportedModel: ev.step.reportedModel ?? null, error: ev.step.error ?? null, filesCount: ev.step.filesWritten?.length || 0, commandsCount: ev.step.commandsRun?.length || 0 }];
+                orchJob.filesWritten = [...(orchJob.filesWritten || []), ...(ev.step.filesWritten || [])];
+                orchJob.commandsRun = [...(orchJob.commandsRun || []), ...(ev.step.commandsRun || [])];
+                recordActivity(orchJob, `${ev.step.agentName} · ${ev.step.title}`, { kind: 'team', status: ev.step.status === 'done' ? 'ok' : 'error', detail: ev.step.model || ev.step.status });
+              } else if (ev.type === 'repair.started') {
+                orchJob.summary = ev.label;
+                orchJob.thoughts.push(ev.label);
+                recordActivity(orchJob, ev.label, { kind: 'fallback', status: 'running' });
+              } else if (ev.type === 'synthesis.started') {
+                orchJob.activityPhase = 'response';
+                orchJob.summary = ev.label;
+                orchJob.thoughts.push(ev.label);
+              }
+              orchJob.thoughts = orchJob.thoughts.slice(-20);
+            },
+            executeStep: async ({ id, phase, agent: stepAgent, title, instruction, handoffContext, activeRoster, readOnly }) => {
+              if (orchAc.signal.aborted) return { status: 'cancelled', error: 'Mission annulée.' };
+              const latestSt = loadState();
+              if (agentPolicyFingerprint(latestSt) !== agentPolicyFingerprint(rawSt))
+                return { status: 'blocked', error: 'Compte ou politique globale modifié depuis la mission.' };
+              if (agentDispatchFingerprint(getAgent(agent.id)) !== agentDispatchFingerprint(agent))
+                return { status: 'blocked', error: 'Profil Orchestre modifié depuis la mission.' };
+              const currentStepAgent = getAgent(stepAgent.id);
+              if (!currentStepAgent?.enabled || agentDispatchFingerprint(currentStepAgent) !== agentDispatchFingerprint(stepAgent))
+                return { status: 'blocked', error: 'Profil spécialiste supprimé, désactivé ou modifié.' };
+              const latestGlobal = PERMISSION_MODES.includes(latestSt.permissionMode) ? latestSt.permissionMode : 'acceptEdits';
+              const stepSt = profileState(latestSt, stepAgent.routingProfile || 'auto');
+              const stepBrief = buildAgentExecutionBrief(currentStepAgent, instruction, {
+                globalPermissionMode: readOnly ? 'plan' : latestGlobal,
+                computerUseEnabled: !readOnly && latestSt.computerUseEnabled !== false,
+                useClientTools: latestSt.useClientTools !== false,
+                workspaceRoot: target.root || '',
+                handoffContext,
+                phase,
+                activeRoster: activeRoster || null,
+              });
+              const mutates = stepBrief.capabilities.writeFiles || stepBrief.capabilities.runCommands;
+              const childGuard = makeAgentDispatchGuard(currentStepAgent, rawSt, target, mutates);
+              const issue = agentDispatchProblem(childGuard, currentStepAgent, latestSt,
+                target.root ? inspectWorkspacePath(target.root) : null, workspaceView(latestSt).workspaceRootConfirmed);
+              if (issue) return { status: 'blocked', error: issue };
+              const childId = randomUUID().slice(0, 8);
+              const childJob = {
+                id: childId,
+                teamId: team?.id || null,
+                parentOrchestraId: orchJobId,
+                agentGuard: childGuard,
+                orchestraGuard: { id: agent.id, fingerprint: agentDispatchFingerprint(agent) },
+                stepId: id,
+                title: `${ATG} [${stepAgent.name}] ${title.slice(0, 48)}`,
+                task: stepBrief.task,
+                rawTask: stepBrief.rawTask,
+                agentId: stepAgent.id,
+                agentName: stepAgent.name,
+                agentPromptVersion: stepBrief.agentPromptVersion,
+                agentInstructions: stepBrief.agentInstructions,
+                workspaceRoot: target.root || undefined,
+                projectId,
+                explicitModel: stepBrief.explicitModel,
+                executionMode: stepBrief.executionMode,
+                permissionMode: stepBrief.permissionMode,
+                capabilities: stepBrief.capabilities,
+                reasoningEffort: stepSt.reasoningEffort || 'deep',
+                routingProfile: stepBrief.routingProfile,
+                webSearchMode: stepBrief.webSearch,
+                pcAccess: stepBrief.pcAccess,
+                liveComputerMode: false,
+                status: 'queued',
+                createdAt: Date.now(),
+                receivedChars: 0,
+                thoughts: [`Orchestre · ${phase} → ${stepAgent.name}`],
+                activityLog: [],
+                response: '',
+                summary: '',
+              };
+              jobs.set(childId, childJob);
+              queue.push(childJob);
+              pump();
+              const doneChild = await waitForJobDone(childId, orchAc.signal);
+              return {
+                id,
+                status: doneChild.status,
+                model: doneChild.reportedModel || null,
+                 requestedModel: doneChild.explicitModel || doneChild.requestedModel || null,
+                 routedModel: doneChild.routedModel || null,
+                 reportedModel: doneChild.reportedModel || null,
+                 modelEvidence: doneChild.reportedModel ? 'stream-result-model-field' : 'unconfirmed',
+                response: doneChild.response || '',
+                error: doneChild.error || null,
+                filesWritten: doneChild.filesWritten || [],
+                commandsRun: doneChild.commandsRun || [],
+              };
+            },
+          });
+          orchJob.orchestraVerdict = outcome.verdict;
+          orchJob.orchestraStatus = outcome.status || (outcome.cancelled ? 'cancelled' : outcome.ok ? 'done' : 'error');
+          orchJob.orchestraErrorCode = outcome.errorCode || null;
+          orchJob.response = String(outcome.synthesis || '').slice(0, 160_000);
+          orchJob.summary = orchJob.response.slice(0, 400);
+          orchJob.receivedChars = orchJob.response.length;
+          if (outcome.cancelled || orchAc.signal.aborted) {
+            finishJob(orchJob, 'cancelled');
+          } else if (orchJob.orchestraStatus === 'refused') {
+            orchJob.error = `Refus fournisseur (${orchJob.orchestraErrorCode || 'provider_refusal'}) : ${orchJob.summary}`;
+            finishJob(orchJob, 'error');
+          } else if (!outcome.ok && outcome.verdict === 'A_CORRIGER') {
+            orchJob.error = 'Mission terminée avec des défauts signalés (À CORRIGER).';
+            finishJob(orchJob, 'error');
+          } else {
+            if (!outcome.ok) orchJob.error = `Mission interrompue (${orchJob.orchestraStatus}) : ${orchJob.summary}`;
+            finishJob(orchJob, outcome.ok ? 'done' : 'error');
+          }
+        } catch (err) {
+          if (orchAc.signal.aborted) {
+            finishJob(orchJob, 'cancelled');
+          } else {
+            orchJob.error = err?.message || 'Erreur orchestration.';
+            finishJob(orchJob, 'error');
+          }
+        } finally {
+          orchestraControllers.delete(orchJobId);
+        }
+      })();
+
+      const out = { ok: true, jobId: orchJobId, agent: agent.name, orchestrated: true, teamId: team?.id || null };
+      if (reqId) recentAgentRequests.set(reqId, { at: Date.now(), result: out });
+      return out;
+    }
+
+    const brief = buildAgentExecutionBrief(agent, userTask, {
+      globalPermissionMode: globalPermMode,
+      computerUseEnabled: rawSt.computerUseEnabled !== false,
+      useClientTools: rawSt.useClientTools !== false,
+      workspaceRoot: target.root || '',
+    });
     const job = {
       id: randomUUID().slice(0, 8),
       title: `${ATG} [${agent.name}] ${userTask.split('\n')[0].slice(0, 56)}`,
       task: brief.task,
-      rawTask: userTask,
+      rawTask: brief.rawTask,
       agentId: agent.id,
       agentName: agent.name,
+      agentPromptVersion: brief.agentPromptVersion,
+      agentGuard: makeAgentDispatchGuard(agent, rawSt, target, Boolean(brief.capabilities.writeFiles || brief.capabilities.runCommands)),
+      agentInstructions: brief.agentInstructions,
       workspaceRoot: target.root || undefined,
+      projectId,
       explicitModel: brief.explicitModel,
+      approveModel: data?.approveModel || undefined,
       executionMode: brief.executionMode,
       permissionMode: brief.permissionMode,
       capabilities: brief.capabilities,
-      reasoningEffort: st.reasoningEffort || 'deep',
+      reasoningEffort: baseSt.reasoningEffort || 'deep',
       routingProfile: brief.routingProfile,
       webSearchMode: brief.webSearch,
+      pcAccess: brief.pcAccess,
       liveComputerMode: brief.pcAccess === 'autonomous',
       status: 'queued',
       createdAt: Date.now(),
       receivedChars: 0,
-      thoughts: [],
+      thoughts: [brief.cappedByGlobal ? `Permissions plafonnées par le réglage global (${globalPermMode}).` : `Agent actif · ${agent.name} (prompt v${brief.agentPromptVersion})`],
       response: '',
       summary: '',
     };
     jobs.set(job.id, job);
     queue.push(job);
     pump();
-    logEvent('info', 'agents', 'agents.run', `Mission lancée via ${agent.name} (${job.id})`);
-    return { ok: true, jobId: job.id, agent: agent.name };
+    logEvent('info', 'agents', 'agents.run', `Mission lancée via ${agent.name} (${job.id}) · mode=${brief.permissionMode}/${brief.executionMode} · capped=${brief.cappedByGlobal}`);
+    const out = { ok: true, jobId: job.id, agent: agent.name, orchestrated: false, permissionMode: brief.permissionMode, cappedByGlobal: brief.cappedByGlobal };
+    if (reqId) recentAgentRequests.set(reqId, { at: Date.now(), result: out });
+    return out;
   }
   throw new ApiError(400, 'UNKNOWN_OP', `Opération /api/agents inconnue : ${op}`);
 });
@@ -2253,6 +3152,14 @@ app.api('/api/undo/diff', (data) => {
 
 const CONFIG_EXPORT_VERSION = 1;
 
+app.api('/api/defaults-config', (data) => {
+  const op = String(data?.op || 'get').trim().toLowerCase();
+  if (op === 'get') return inspectFsAtgEnvironment();
+  const updated = updateFsAtgDefaults(data || {});
+  logEvent('info', 'panel', 'defaults.update', 'Dossiers partagés / constantes MCP mis à jour.');
+  return updated;
+});
+
 app.api('/api/config/export', () => {
   state = loadState();
   return {
@@ -2271,13 +3178,36 @@ app.api('/api/config/export', () => {
       tiers: state.tiers,
       allowedModels: state.allowedModels || [],
       blockedModels: state.blockedModels || [],
+      autoDelegate: state.autoDelegate !== false,
+      quotaStrategy: state.quotaStrategy || 'fs_priority',
+      actionMode: state.actionMode || null,
+      useClientTools: state.useClientTools !== false,
+      smartRouting: state.smartRouting !== false,
+      specialtyRouting: state.specialtyRouting !== false,
+      quotaSaver: state.quotaSaver !== false,
+      mistralFirstForSimple: state.mistralFirstForSimple !== false,
+      opusEconomyGuard: state.opusEconomyGuard !== false,
+      showReasoning: state.showReasoning !== false,
+      reuseChat: state.reuseChat !== false,
+      contextMode: state.contextMode || 'minimal',
+      contextCompactPercent: state.contextCompactPercent ?? 45,
+      autoPromptCompression: state.autoPromptCompression !== false,
+      autoSyncFsProject: Boolean(state.autoSyncFsProject),
+      compactUi: Boolean(state.compactUi),
+      webDomainPreset: state.webDomainPreset || 'open',
+      webSearchMode: state.webSearchMode || 'auto',
+      canvasMode: state.canvasMode || 'auto',
+      imageGenMode: state.imageGenMode || 'auto',
+      computerUseEnabled: state.computerUseEnabled !== false,
+      chromeExtensionEnabled: Boolean(state.chromeExtensionEnabled),
+      uiPrefs: state.uiPrefs || {},
     },
   };
 });
 
 app.api('/api/config/import', (data) => {
   const cfg = data?.config;
-  if (!cfg || typeof cfg !== 'object' || Number(cfg.fsatgConfigVersion) !== CONFIG_EXPORT_VERSION) {
+  if (!cfg || typeof cfg !== 'object' || ![1, 2].includes(Number(cfg.fsatgConfigVersion))) {
     throw new Error('Fichier de configuration invalide (fsatgConfigVersion attendu : 1).');
   }
   state = loadState();
@@ -2300,6 +3230,36 @@ app.api('/api/config/import', (data) => {
   if (typeof cfg.cutoffPercent === 'number') { state.cutoffPercent = Math.max(0, Math.min(90, cfg.cutoffPercent)); applied.push('cutoffPercent'); }
   if (typeof cfg.maxParallel === 'number') { state.maxParallel = Math.max(1, Math.min(6, cfg.maxParallel)); applied.push('maxParallel'); }
   if (typeof cfg.liquidGlass === 'boolean') { state.liquidGlass = cfg.liquidGlass; applied.push('liquidGlass'); }
+  const boolKeys = [
+    'autoDelegate', 'useClientTools', 'smartRouting', 'specialtyRouting',
+    'quotaSaver', 'mistralFirstForSimple', 'opusEconomyGuard', 'showReasoning',
+    'reuseChat', 'autoPromptCompression', 'autoSyncFsProject', 'compactUi',
+    'computerUseEnabled', 'chromeExtensionEnabled',
+  ];
+  for (const k of boolKeys) {
+    if (typeof cfg[k] === 'boolean') { state[k] = cfg[k]; applied.push(k); }
+  }
+  if (typeof cfg.quotaStrategy === 'string' && QUOTA_STRATEGIES.includes(normalizeQuotaStrategy(cfg.quotaStrategy, ''))) {
+    state.quotaStrategy = normalizeQuotaStrategy(cfg.quotaStrategy, 'fs_priority');
+    applied.push('quotaStrategy');
+  }
+  if (['review', 'auto', 'autonomous'].includes(cfg.actionMode)) { state.actionMode = cfg.actionMode; applied.push('actionMode'); }
+  if (['minimal', 'targeted', 'smart'].includes(cfg.contextMode)) { state.contextMode = cfg.contextMode; applied.push('contextMode'); }
+  if (typeof cfg.contextCompactPercent === 'number') {
+    state.contextCompactPercent = Math.max(45, Math.min(95, Math.round(cfg.contextCompactPercent)));
+    applied.push('contextCompactPercent');
+  }
+  if (typeof cfg.webDomainPreset === 'string' && WEB_SEARCH_PRESETS[cfg.webDomainPreset]) {
+    state.webDomainPreset = cfg.webDomainPreset;
+    applied.push('webDomainPreset');
+  }
+  if (cfg.webSearchMode !== undefined) { state.webSearchMode = normalizeTriggerMode(cfg.webSearchMode, 'auto'); state.enableWebSearch = state.webSearchMode !== 'off'; applied.push('webSearchMode'); }
+  if (cfg.canvasMode !== undefined) { state.canvasMode = normalizeTriggerMode(cfg.canvasMode, 'auto'); applied.push('canvasMode'); }
+  if (cfg.imageGenMode !== undefined) { state.imageGenMode = normalizeTriggerMode(cfg.imageGenMode, 'auto'); applied.push('imageGenMode'); }
+  if (cfg.uiPrefs && typeof cfg.uiPrefs === 'object' && !Array.isArray(cfg.uiPrefs)) {
+    state.uiPrefs = { ...(state.uiPrefs || {}), ...cfg.uiPrefs };
+    applied.push('uiPrefs');
+  }
   const cleanList = (a) => (Array.isArray(a) ? a.map((s) => String(s).trim()).filter(Boolean) : null);
   if (cfg.tiers && typeof cfg.tiers === 'object') {
     state.tiers = {
@@ -2314,6 +3274,7 @@ app.api('/api/config/import', (data) => {
   const blocked = cleanList(cfg.blockedModels);
   if (blocked) { state.blockedModels = blocked; applied.push('blockedModels'); }
   saveState(state);
+  try { syncAgentsRule(state.autoDelegate !== false, state.permissionMode, state.quotaStrategy); } catch { /* ignore */ }
   logEvent('info', 'panel', 'settings.import', `Configuration importée (${applied.join(', ') || 'rien'}).`);
   return { ok: true, applied };
 });
@@ -2407,7 +3368,10 @@ app.api('/api/beta-checks', async () => ({ checks: await checkBetaModules(loadSt
 
 app.api('/api/health', async () => {
   state = loadState();
-  const mediaCaps = await executeMediaAction({ action: 'capabilities' }, { mediaToolsEnabled: true }).catch(() => ({ ok: false }));
+  const [mediaCaps, studioCaps] = await Promise.all([
+    executeMediaAction({ action: 'capabilities' }, { mediaToolsEnabled: true }).catch(() => ({ ok: false })),
+    detectStudioCapabilities(state.lastWorkspaceRoot || '').catch(() => ({ ok: false, count: 0, installedCount: 0, usableCount: 0, list: [] })),
+  ]);
   return {
     ok: true,
     pluginVersion: readLocalPluginVersion(),
@@ -2415,6 +3379,13 @@ app.api('/api/health', async () => {
     platform: process.platform,
     arch: process.arch,
     media: mediaCaps,
+    studio: {
+      ok: Boolean(studioCaps.ok),
+      count: studioCaps.count || 0,
+      installedCount: studioCaps.installedCount || 0,
+      usableCount: studioCaps.usableCount || 0,
+      tools: (studioCaps.list || []).map((t) => ({ id: t.id, name: t.name, installed: Boolean(t.installed), usableNow: Boolean(t.usableNow) })),
+    },
     updateStatus: updateStatusCache,
     directChatsCount: Object.keys(state.directChats || {}).length,
   };
@@ -2899,8 +3870,13 @@ app.api('/api/models/test', async (data) => {
 });
 
 app.api('/api/cancel', (data) => {
-  const id = String(data?.id || '').trim();
+  const id = String(data?.id || data?.jobId || '').trim();
   if (!id) return { ok: false };
+  const orchCtrl = orchestraControllers.get(id);
+  if (orchCtrl) {
+    orchCtrl.abort();
+    return { ok: true, orchestraCancelled: true };
+  }
   const job = jobs.get(id);
   if (!job) {
     // Job belongs to MCP server (fs_delegate) -> write cross-process cancel signal AND cancel remote stream immediately!
@@ -3153,6 +4129,7 @@ app.api('/api/innovations/team', async (data) => {
       title: `${ATG} [${m.role}] ${(topic || chosenPreset.title).slice(0, 52)}`,
       task: `Rôle : ${m.role}. ${m.task}`,
       rawTask: m.task,
+      agentInstructions: `Tu es le spécialiste « ${m.role} » dans une équipe multi-agent en lecture seule. Analyse rigoureusement ta partie, cite des preuves concrètes et ne prétends jamais avoir modifié ou exécuté ce qui n’a pas été fait.`,
       workspaceRoot: wsRoot,
       explicitModel: m.assignedModel || undefined,
       executionMode: 'plan',
@@ -3349,11 +4326,18 @@ app.api('/api/mcp/configure', async (data) => {
   return await executeMcpHubAction({
     action: 'configure',
     connectorId,
+    name: data?.name,
+    category: data?.category,
+    description: data?.description,
     apiKeys: data?.apiKeys,
+    envKeys: data?.envKeys,
     command: data?.command,
     args: data?.args,
     url: data?.url,
+    headers: data?.headers,
     transport: data?.transport,
+    allowPrivateNetwork: data?.allowPrivateNetwork,
+    confirmShellCommand: data?.confirmShellCommand,
     enable: data?.enable !== false,
   }, { permissionMode: state.permissionMode || 'acceptEdits' });
 });
@@ -3369,8 +4353,12 @@ app.api('/api/mcp/add-custom', async (data) => {
     command: data?.command,
     args: data?.args,
     url: data?.url,
+    headers: data?.headers,
     transport: data?.transport,
     envKeys: data?.envKeys,
+    apiKeys: data?.apiKeys,
+    allowPrivateNetwork: data?.allowPrivateNetwork,
+    confirmShellCommand: data?.confirmShellCommand,
   }, { permissionMode: state.permissionMode || 'acceptEdits' });
 });
 

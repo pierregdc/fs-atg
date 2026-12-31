@@ -26,6 +26,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { syncAgentsRule } from './fs_core.mjs';
 import { logEvent } from './logger.mjs';
+import { resolveCmdExecution } from './process_runner.mjs';
 
 const execFileAsync = promisify(execFile);
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -299,8 +300,12 @@ export async function applyGithubUpdate({
 
       let npmInstalled = false;
       if (allowNpmInstall && (depsChanged || !existsSync(join(pluginDir, 'node_modules')))) {
-        const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-        await execFileAsync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
+        const npmExec = resolveCmdExecution(
+   process.platform === 'win32' ? 'npm.cmd' : 'npm',
+          ['install', '--omit=dev', '--no-audit', '--no-fund'],
+        );
+        await execFileAsync(npmExec.command, npmExec.args, {
+          windowsVerbatimArguments: Boolean(npmExec.verbatimArgs),
           cwd: pluginDir,
           timeout: 120_000,
           windowsHide: true,

@@ -16,3 +16,10 @@ dist/
 Thumbs.db
 
 .fsatg_*.json
+.fsatg*
+**/.fsatg*
+mcp_config.json
+mcp_config.json.*
+*.key
+eng.traineddata
+OCR-LICENSE.txt

@@ -5,6 +5,7 @@ import net from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findChromiumExecutable } from './browser_auth.mjs';
+import { findStudioBinary } from './studio_tools.mjs';
 import { logEvent } from './logger.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -294,7 +295,13 @@ export async function executeBrowserAction(params = {}) {
   }
 
   if (action === 'status') {
-    return { ok: true, ...getBrowserSessionStatus() };
+    const agentBrowserPath = await findStudioBinary(['agent-browser']).catch(() => null);
+    return {
+      ok: true,
+      ...getBrowserSessionStatus(),
+      agentBrowserInstalled: Boolean(agentBrowserPath),
+      agentBrowserPath,
+    };
   }
   if (action === 'close') {
     return await closeBrowserSession();

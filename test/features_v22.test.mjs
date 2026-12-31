@@ -176,8 +176,8 @@ test('v2.3.0 : executeSystemAction overview retourne les métriques CPU/RAM/OS',
 });
 
 test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/SSE, IDE auto-detect)', async (t) => {
-  assert.ok(MCP_HUB_CATALOG.length >= 14 && MCP_HUB_CATALOG.length <= 22, `Attendu 14..22 connecteurs productivité, reçu ${MCP_HUB_CATALOG.length}`);
-  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 4);
+  assert.ok(MCP_HUB_CATALOG.length >= 25 && MCP_HUB_CATALOG.length <= 32, `Attendu 25..32 connecteurs productivité, reçu ${MCP_HUB_CATALOG.length}`);
+  assert.equal(Object.keys(MCP_HUB_CATEGORIES).length, 5);
   const ids = MCP_HUB_CATALOG.map((c) => c.id);
   for (const mustHave of ['git', 'fetch', 'documents', 'sqlite', 'context7', 'sequential-thinking', 'github', 'postgres']) {
     assert.ok(ids.includes(mustHave), `Connecteur productivité manquant : ${mustHave}`);
@@ -194,10 +194,11 @@ test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/
   const code = await executeMcpHubAction({ action: 'list', category: 'code' }, hubOpts);
   assert.equal(code.ok, true);
   assert.ok(code.count >= 4);
+  const baseEnabled = code.enabledCount;
 
   const en1 = await executeMcpHubAction({ action: 'enable', connectorId: 'github' }, hubOpts);
   assert.equal(en1.enabled, true);
-  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, 7);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled + 1);
 
   // Ajout d'un serveur MCP Streamable HTTP personnalisé + garde-fous anti-SSRF et anti-shell
   await assert.rejects(
@@ -228,12 +229,12 @@ test('v4.0.0 : Hub MCP productivité (18 connecteurs, 4 catégories, stdio/HTTP/
 
   const dis1 = await executeMcpHubAction({ action: 'disable', connectorId: 'github' }, hubOpts);
   assert.equal(dis1.enabled, false);
-  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, 7);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled + 1);
 
   const rm1 = await executeMcpHubAction({ action: 'remove_custom', connectorId: 'custom-remote' }, hubOpts);
   assert.equal(rm1.ok, true);
   assert.equal(rm1.removed, true);
-  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, 6);
+  assert.equal((await executeMcpHubAction({ action: 'list' }, hubOpts)).enabledCount, baseEnabled);
 
   const localScan = await executeMcpHubAction({ action: 'detect_local', workspaceRoot: dir }, hubOpts);
   assert.equal(localScan.ok, true);
